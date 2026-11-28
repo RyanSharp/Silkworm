@@ -134,6 +134,25 @@ class Seen:
                 jsonstore.save(self._path, d)
             return float(d["since"])
 
+    def mark_many(self, keys, at: float) -> float | None:
+        """Each of `keys` read as of `at` (Mark all read, scoped to the
+        threads the page counted), in one save. `at` never later than now,
+        as mark_all. The watermark given, or None when it could not be
+        stored."""
+        with self._lock:
+            d = self._loaded()
+            if self._data is None:
+                return None
+            at = min(float(at), self._clock())
+            threads, moved = d["threads"], False
+            for key in keys:
+                if at > float(threads.get(key) or 0.0):
+                    threads[key] = at
+                    moved = True
+            if moved:
+                jsonstore.save(self._path, d)
+            return at
+
     def baseline_idle(self, entries: dict, idle_s: float = IDLE_BASELINE_S) -> int:
         """Once per seen.json: every thread untouched for `idle_s` is marked
         read now, so threads nobody opened in days stop counting. Recorded

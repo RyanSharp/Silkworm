@@ -1337,6 +1337,11 @@ def test_unread_mark_all_and_the_idle_baseline():
         with urllib.request.urlopen(req, timeout=5) as r:
             ans = json.loads(r.read())
         check("POST /api/seen {action: all} is stored", ans.get("ok") and ans.get("since"), ans)
+        def post(body):
+            req = urllib.request.Request(f"http://127.0.0.1:{srv.server_address[1]}/api/seen", method="POST",
+                                         data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return json.loads(r.read())
         V._seen.clear()                          # the other device's dashboard, as it were
         rows = {r["key"]: r["unread"] for r in V.load_sessions()["sessions"]}
         check("...and every thread is read, read back from seen.json",
@@ -1348,6 +1353,28 @@ def test_unread_mark_all_and_the_idle_baseline():
         rows = {r["key"]: r["unread"] for r in V.load_sessions()["sessions"]}
         check("a new reply after it: that thread is unread by one",
               rows == {"D1:1.0": 1, "D1:2.0": 0, "D1:3.0": 0}, rows)
+        # Mark all read from today's page: only the keys it counted (the
+        # conversations), so the task run keeps its count.
+        stamp = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+        for sid in ("sb", "sc"):
+            with open(proj / f"{sid}.jsonl", "a") as f:
+                f.write(_uline("assistant", stamp(time.time() + 1), "newer"))
+            os.utime(proj / f"{sid}.jsonl", (time.time() + 3, time.time() + 3))
+        rows = {r["key"]: r["unread"] for r in V.load_sessions()["sessions"]}
+        check("(the fixture: a new reply in the second conversation and in the task run)",
+              rows["D1:2.0"] == 1 and rows["D1:3.0"] == 1, rows)
+        check("{action: all, keys} not a list of thread keys is refused",
+              post({"action": "all", "keys": "D1:2.0", "ts": time.time()}).get("ok") is False)
+        # The page read the list after those replies: the store's clock is
+        # moved on so a read "now + 2" is not clamped back before them.
+        V.seen_store()._clock = lambda: time.time() + 10
+        ans = post({"action": "all", "keys": ["D1:2.0", "gone-since-the-poll"], "ts": time.time() + 2})
+        V._seen.clear()
+        rows = {r["key"]: r["unread"] for r in V.load_sessions()["sessions"]}
+        check("{action: all, keys} marks those keys and leaves the rest (the task run) unread",
+              ans.get("ok") and rows["D1:2.0"] == 0 and rows["D1:3.0"] == 1, (ans, rows))
+        check("...a key gone since the page's poll is skipped, not a refusal of the rest",
+              ans.get("keys") == 1 and "gone-since-the-poll" not in json.loads((tmp / "seen.json").read_text())["threads"], ans)
     finally:
         V.LOOPBACK, V.TOKEN, V.SESSIONS_FILE, V.PROJECTS_DIR, V.ENV_FILE, V.bot_call = saved
         V._seen.clear()
@@ -1538,6 +1565,11 @@ const order = () => byId("list").children.filter(c => M.cards.has && [...M.cards
   out.orderAll = order();
   M.setUnreadOnly(true); await flushAsync();
   out.orderUnread = order();
+  M.setKind("task"); await flushAsync();
+  out.orderUnreadRuns = order(); out.barRuns = byId("kindfilter").innerHTML;
+  M.setKind("thread"); M.toggleHidden(); await flushAsync();
+  out.orderUnreadHidden = order();
+  M.toggleHidden(); await flushAsync();
   M.setUnreadOnly(false); await flushAsync();
   M.setUnreadFirst(true); await flushAsync();
   out.orderFirst = order();
@@ -1594,6 +1626,7 @@ const order = () => byId("list").children.filter(c => M.cards.has && [...M.cards
   out.markAllPosts = calls.filter(c => c.url === "/api/seen").slice(allBefore).map(c => c.body);
   out.titleAllRead = document.title;
   out.dotsAllRead = [...M.cards.values()].some(c => c.innerHTML.includes('class="unread"'));
+  out.runAfterAll = M.unreadOf(M.sessions().find(s => s.key === "R"));
   // Refused: the counts come back.
   const was2 = answer;
   answer = (url, b) => url === "/api/seen" ? {ok: false, error: "no"} : was2(url, b);
@@ -1631,6 +1664,7 @@ def test_unread_dot_filter_and_badge_in_the_page():
     dom = MOTION_HARNESS[:MOTION_HARNESS.index("(0, eval)(SRC")]
     expose = """
 ;globalThis.__m = {loadList, markSeen, markAllRead, setUnreadOnly, setUnreadFirst, renderList, cards: cardEls,
+  unreadOf, sessions() { return lastSessions; }, setKind, toggleHidden,
   setActive(key, msgs, atBottom) { active = lastSessions.find(x => x.key === key);
     tview = {key, sid: "", cursor: 1, busy: false, error: false, msgs, files: []}; pinned = atBottom; },
   clearActive() { active = null; }};"""
@@ -1652,9 +1686,14 @@ def test_unread_dot_filter_and_badge_in_the_page():
     check("the app icon's badge is the same total (cleared before, while the list was empty)",
           o["badge"][-1] == ["set", 2] and ["set", 2] not in o["badge"][:-1]
           and all(b == ["clear"] for b in o["badge"][:-1]), o["badge"])
-    check("the Unread filter counts the unread threads shown", "Unread <b>3</b>" in o["filterBar"], o["filterBar"])
+    check("the Unread filter counts as the badge does: conversations, not the unread task run",
+          "Unread <b>2</b>" in o["filterBar"], o["filterBar"])
     check("the list is newest first", o["orderAll"] == ["A", "B", "D"], o["orderAll"])
     check("Unread narrows it to the unread", o["orderUnread"] == ["A", "D"], o["orderUnread"])
+    check("...but has no say over Task runs: they are listed, and its buttons are not offered",
+          o["orderUnreadRuns"] == ["R"] and "setUnreadOnly" not in o["barRuns"], (o["orderUnreadRuns"], o["barRuns"]))
+    check("...and with hidden ones shown, a hidden unread conversation is listed too",
+          "C" in o["orderUnreadHidden"] and "R" not in o["orderUnreadHidden"], o["orderUnreadHidden"])
     check("unread first puts them on top, newest first within", o["orderFirst"] == ["A", "D", "B"], o["orderFirst"])
     check("...and is remembered on the device", o["remembered"] == "1")
     check("read at the bottom: the newest message drawn is posted for that thread",
@@ -1677,6 +1716,9 @@ def test_unread_dot_filter_and_badge_in_the_page():
     check("...posts once, {action: all}, as of when the list on screen was read",
           len(o["markAllPosts"]) == 1 and o["markAllPosts"][0]["action"] == "all"
           and abs(o["markAllPosts"][0]["ts"] - time.time()) < 120, o["markAllPosts"])
+    check("...naming the unread conversations only: not the task run, not the hidden one",
+          sorted(o["markAllPosts"][0].get("keys") or []) == ["A", "B"], o["markAllPosts"])
+    check("...and the task run keeps its count", o["runAfterAll"] == 41, o["runAfterAll"])
     check("...and every row clears at once: only Needs you is left",
           o["titleAllRead"] == "(3) Silkworm — Sessions" and not o["dotsAllRead"], o["titleAllRead"])
     check("...refused, what it cleared comes back (B, with a new reply; the rest were read by the first)",

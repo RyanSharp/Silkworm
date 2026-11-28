@@ -512,13 +512,27 @@ def mark_seen(payload: dict) -> dict:
     """POST /api/seen: the owner has read `key` down to `ts` (the newest
     message the page has drawn, by the transcript's own clock)."""
     if payload.get("action") == "all":
-        # Mark all read: every thread, on every device (seen.json, here).
+        # Mark all read, on every device (seen.json, here). The page sends
+        # the `keys` it counted -- the conversations, by the app badge's rule
+        # -- and only those are marked; task runs keep their dots. A page
+        # from before `keys` sends none: everything, as it always did.
         seen = seen_store()
         if seen is None:
             return {"ok": False, "error": "no threads"}
         at = unread.parse_ts(payload.get("ts"))
         if at is None:
             return {"ok": False, "error": "needs the time the list was read"}
+        keys = payload.get("keys")
+        if keys is not None:
+            known = raw_sessions()
+            if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
+                return {"ok": False, "error": "keys must be the threads to mark"}
+            # One gone since the page's last poll needs no marking: the rest still are.
+            keys = [k for k in keys if k in known]
+            held = seen.mark_many(keys, at)
+            if held is None:
+                return {"ok": False, "error": seen.error or "could not save"}
+            return {"ok": True, "keys": len(keys)}
         held = seen.mark_all(at)
         if held is None:
             return {"ok": False, "error": seen.error or "could not save"}
@@ -4692,8 +4706,16 @@ function needsYouCount() {
   const inbox = needInbox !== null && Date.now() - needInboxAt < 120000 ? needInbox : 0;
   return Math.max(inbox, needTasks);
 }
+// The one rule for what counts as unread: a conversation (not a task run, not
+// put away) with replies not yet read. (A task run still shows its dot, and
+// "unread first" still lifts it: those describe the row, not the count.) The app badge, the title, the list's
+// Unread filter and its count, the sidebar's Threads count and Mark all read
+// all go by it, so no two of them disagree.
+function unreadConversation(s) {
+  return !putAway(s) && (s.kind || "thread") === "thread" && unreadOf(s) > 0;
+}
 function unreadConversations(sessions) {
-  return (sessions || []).filter(s => !putAway(s) && (s.kind || "thread") === "thread" && unreadOf(s) > 0).length;
+  return (sessions || []).filter(unreadConversation).length;
 }
 function showUnreadTotal(sessions) {
   const n = unreadConversations(sessions) + needsYouCount();
@@ -4747,7 +4769,8 @@ function markSeen() {
 let listAt = 0;                  // when loadList last had the server's answer
 function markAllRead() {
   const marked = [];
-  for (const s of lastSessions || []) if (unreadOf(s)) { readHere.set(s.key, {base: s.unread}); marked.push(s.key); }
+  for (const s of lastSessions || []) if (unreadConversation(s)) { readHere.set(s.key, {base: s.unread}); marked.push(s.key); }
+  if (!marked.length) return Promise.resolve();
   const redraw = () => {
     renderKindFilter(lastSessions);
     renderList(lastSessions.filter(matchesKind));
@@ -4761,7 +4784,7 @@ function markAllRead() {
   };
   // As of when the list on screen was counted: a reply since, never shown, stays unread.
   return fetch("/api/seen", {method: "POST", headers: {"Content-Type": "application/json"},
-                             body: JSON.stringify({action: "all", ts: listAt / 1000})})
+                             body: JSON.stringify({action: "all", keys: marked, ts: listAt / 1000})})
     .then(r => r.json().catch(() => ({ok: false, error: `refused (${r.status})`})))
     .then(r => { if (!r || r.ok === false) failed(r && r.error); else loadList(); })
     .catch(() => failed("could not reach the dashboard"));
@@ -4770,7 +4793,10 @@ function markAllRead() {
 function matchesKind(s) {
   if (isPinned(s)) return true;
   if (!showHidden && (s.hidden || s.shelved)) return false;
-  if (unreadOnly && !unreadOf(s) && !(active && active.key === s.key)) return false;
+  // Unread narrows to conversations with unread replies (hidden ones too, when
+  // shown); it has no say over Task runs, where its buttons are not offered.
+  if (unreadOnly && threadKind !== "task" && !((s.kind || "thread") === "thread" && unreadOf(s) > 0)
+      && !(active && active.key === s.key)) return false;
   return threadKind === "all" || (s.kind || "thread") === threadKind;
 }
 
@@ -4837,16 +4863,16 @@ function renderKindFilter(sessions) {
   const kindBtns = kinds.length < 2 ? "" :
     btn("all", "All", sessions.length) +
     kinds.map(k => btn(k, KIND_LABEL[k] || k, counts[k])).join("");
-  const nUnread = sessions.filter(s => !putAway(s) && unreadOf(s)).length;
+  const nUnread = unreadConversations(sessions);
   // Only while there is something unread (or a toggle is on): with nothing
   // to narrow or reorder, they are noise.
-  const unreadBtns = nUnread || unreadOnly || unreadFirst
+  const unreadBtns = threadKind !== "task" && (nUnread || unreadOnly || unreadFirst)
     ? `<button class="${unreadOnly ? "on" : ""}" onclick="setUnreadOnly(${!unreadOnly})"
-         title="only threads with replies you have not read">Unread <b>${nUnread}</b></button>` +
+         title="only conversations with replies you have not read">Unread <b>${nUnread}</b></button>` +
       `<button class="${unreadFirst ? "on" : ""}" onclick="setUnreadFirst(${!unreadFirst})"
          title="threads with unread replies at the top">unread first</button>` +
       (nUnread ? `<button onclick="markAllRead()"
-         title="every thread read, on the phone and the laptop alike">Mark all read</button>` : "")
+         title="every conversation read, on the phone and the laptop alike (task runs are left as they are)">Mark all read</button>` : "")
     : "";
   const nHidden = sessions.filter(putAway).length;
   const oldRuns = sessions.filter(
@@ -10376,7 +10402,7 @@ function deskSync() {
   const put = (id, v) => { const el = document.getElementById(id); if (el && el.textContent !== v) el.textContent = v; };
   put("snc-inbox", num("inboxcount") || num("homecount"));
   put("snc-tasks", num("taskbadge"));
-  const unread = lastSessions.filter(s => unreadOf(s)).length;
+  const unread = unreadConversations(lastSessions);
   put("snc-threads", unread ? String(unread) : "");
   const dot = document.getElementById("botdot"), sdot = document.getElementById("sndot");
   if (dot && sdot && sdot.className !== dot.className) sdot.className = dot.className;

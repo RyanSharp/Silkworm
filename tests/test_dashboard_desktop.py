@@ -143,7 +143,8 @@ function threadCard(key) {
 ;globalThis.__d = {deskSync, deskNav, deskQuery, deskSection, kMove, kCurrent, kList, openTaskPage, toggleTasks,
   closePanels, ctxRun, deskKeys, deskSettings, openLink, closeModal, boardIsOpen, pendingGone,
   get active() { return active; }, set active(v) { active = v; },
-  get taskPageId() { return taskPageId; }, set boardProject(v) { boardProject = v; }};`);
+  get taskPageId() { return taskPageId; }, set boardProject(v) { boardProject = v; },
+  set sessions(v) { lastSessions = v; }};`);
 const D = globalThis.__d, out = {};
 out.tlistFit = {css: html.style["--tlist-w"], kept: store["sw-tlist-w"]};
 const flushAsync = async () => { for (let i = 0; i < 12; i++) await new Promise(r => setImmediate(r)); };
@@ -158,6 +159,15 @@ const on = () => ["inbox", "threads", "projects", "trader", "tasks", "spend", "l
   D.deskSync();
   out.home = {on: on(), inbox: byId("snc-inbox").textContent, tasks: byId("snc-tasks").textContent,
               dot: byId("sndot").className, url: location.search};
+  // Threads counts as the app badge does: unread conversations, not task runs, not hidden ones.
+  D.sessions = [{key: "c1", kind: "thread", unread: 3}, {key: "c2", unread: 1}, {key: "c3", kind: "thread", unread: 0},
+                {key: "r1", kind: "task", unread: 9}, {key: "h1", kind: "thread", unread: 2, hidden: true}];
+  D.deskSync();
+  out.threadsCount = byId("snc-threads").textContent;
+  D.sessions = [{key: "r1", kind: "task", unread: 9}];
+  D.deskSync();
+  out.threadsCountRunsOnly = byId("snc-threads").textContent;
+  D.sessions = [];
   D.deskNav("tasks"); await flushAsync();
   out.tasks = {on: on(), open: shown("taskmodal"), url: location.search};
   D.deskNav("trader"); await flushAsync();
@@ -349,6 +359,9 @@ def test_desktop_sidebar_split_and_url():
     check("home: Needs you is the section, with its count; Tasks carries the badge's",
           o["home"]["on"] == ["inbox"] and o["home"]["inbox"] == "12" and o["home"]["tasks"] == "8", o["home"])
     check("the sidebar's dot is the bot's", o["home"]["dot"] == "on", o["home"])
+    check("the sidebar's Threads count is the app badge's rule: unread conversations, not task runs or hidden ones",
+          o["threadsCount"] == "2", o["threadsCount"])
+    check("...so only task runs unread leaves it blank", o["threadsCountRunsOnly"] == "", o["threadsCountRunsOnly"])
     check("Tasks opens the task panel and marks Tasks; the address says so",
           o["tasks"] == {"on": ["tasks"], "open": True, "url": "?view=tasks"}, o["tasks"])
     check("Trader opens alone: Tasks is shut on the way", o["trader"]["open"] and o["trader"]["tasksClosed"]
