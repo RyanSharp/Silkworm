@@ -1541,14 +1541,14 @@ const sess = (key, unread, extra) => Object.assign({key, title: "T " + key, kind
   resume_cmd: "", slack_link: "", hidden: false, unread}, extra || {});
 let rows = [sess("A", 3), sess("B", 0), sess("C", 2, {hidden: true}), sess("D", 1, {updated: 1794000000}),
             sess("R", 40, {kind: "task", updated: 1793000000})];
-let counts = {};
+let counts = {}, need;
 const badge = [];
 Object.defineProperty(globalThis, "navigator", {value: {vibrate() { return true; },
   setAppBadge(n) { badge.push(["set", n]); return Promise.resolve(); },
   clearAppBadge() { badge.push(["clear"]); return Promise.resolve(); }}, configurable: true});
 answer = (url, b) => url.startsWith("/api/sessions") ? {bot_online: true, sessions: rows.map(r => Object.assign({}, r)), slack: {}}
   : url === "/api/seen" ? {ok: true}
-  : b && b.action === "counts" ? {ok: true, counts} : BASE(url, b);
+  : b && b.action === "counts" ? Object.assign({ok: true, counts}, need === undefined ? {} : {need}) : BASE(url, b);
 const flushAsync = async () => { for (let i = 0; i < 8; i++) await new Promise(r => setImmediate(r)); };
 const card = key => M.cards.get(key);
 const order = () => byId("list").children.filter(c => M.cards.has && [...M.cards.values()].includes(c))
@@ -1634,6 +1634,33 @@ const order = () => byId("list").children.filter(c => M.cards.has && [...M.cards
   M.markAllRead(); await flushAsync();
   out.titleAllRefused = document.title;
   answer = was2;
+  // Needs you's own count, sent with the task counts: it, not the task states
+  // alone, while the inbox is off screen (2 + 1 here, 12 with plans, health
+  // and stranded branches).
+  const lead = t => +((/^\((\d+)\)/.exec(t) || [0, 0])[1]);
+  out.beforeNeed = lead(document.title);
+  need = 12; await M.loadList(); await flushAsync();
+  out.withNeed = lead(document.title);
+  // The inbox drawn from the bot more recently than that poll: its count.
+  M.setInbox(9, Date.now() + 1000); M.showUnreadTotal(); out.inboxNewer = lead(document.title);
+  // A later poll is newer than that drawing: the bot's count again.
+  M.setInbox(9, Date.now() - 1000); need = 11; await M.loadList(); await flushAsync();
+  out.pollNewer = lead(document.title);
+  // Dismissed here and still waiting on its Undo: the bot still counts it, the badge does not.
+  M.setInbox(null, 0); M.setInboxData({groups: [{items: [{id: "tsk_x"}, {id: "tsk_y"}]}]});
+  M.pend("tsk_x", false); M.pend("tsk_q", false); M.pend("tsk_y", true);
+  await M.loadList(); await flushAsync();
+  out.undoWaiting = lead(document.title);
+  M.unpend(); M.setInboxData(null);
+  // The bot could not count this time (null): the last count is not kept.
+  need = null; await M.loadList(); await flushAsync();
+  out.needNull = lead(document.title);
+  // A bot that sends none: the task states, or a fresh inbox's if larger.
+  need = 11; await M.loadList(); await flushAsync();
+  need = undefined; M.setInbox(null, 0); await M.loadList(); await flushAsync();
+  out.noNeed = lead(document.title);
+  M.setInbox(9, Date.now()); M.showUnreadTotal(); out.noNeedInbox = lead(document.title);
+  M.setInbox(null, 0);
   counts = {};
   rows = rows.map(r => Object.assign(r, {unread: 0}));
   badge.length = 0;
@@ -1667,7 +1694,12 @@ def test_unread_dot_filter_and_badge_in_the_page():
   unreadOf, sessions() { return lastSessions; }, setKind, toggleHidden,
   setActive(key, msgs, atBottom) { active = lastSessions.find(x => x.key === key);
     tview = {key, sid: "", cursor: 1, busy: false, error: false, msgs, files: []}; pinned = atBottom; },
-  clearActive() { active = null; }};"""
+  clearActive() { active = null; },
+  setInbox(n, at) { needInbox = n; needInboxAt = at; },
+  setInboxData(d) { inboxData = d; },
+  pend(id, sent) { pendingGone.set(id, {id, sent}); },
+  unpend() { pendingGone.clear(); },
+  showUnreadTotal() { showUnreadTotal(lastSessions); }};"""
     d = Path(tempfile.mkdtemp())
     (d / "dash.js").write_text(js)
     (d / "drive.js").write_text(dom + "(0, eval)(SRC + " + json.dumps(expose) + ");\nconst M = globalThis.__m;\n"
@@ -1677,6 +1709,19 @@ def test_unread_dot_filter_and_badge_in_the_page():
         check("the unread harness runs the page's script", False, p.stderr.strip()[-900:])
         return
     o = json.loads(p.stdout)
+    base = o["beforeNeed"] - 3                     # conversations unread at that point
+    check("the badge counts Needs you as the bot counts it, while the inbox is off screen",
+          o["withNeed"] == base + 12, o)
+    check("a drawn inbox newer than the last poll counts instead (what you just dismissed is gone)",
+          o["inboxNewer"] == base + 9, o)
+    check("and a later poll is the bot's count again", o["pollNewer"] == base + 11, o)
+    check("an inbox item dismissed here, its Undo still showing, is off the bot's count "
+          "(one sent already, or not on Needs you, is not)", o["undoWaiting"] == base + 11 - 1, o)
+    check("a poll whose bot could not count drops the last count for the task states",
+          o["needNull"] == base + 3, o)
+    check("a bot that sends no `need` leaves the task states, even after one that did",
+          o["noNeed"] == base + 3, o)
+    check("or a fresh inbox's count when larger", o["noNeedInbox"] == base + 9, o)
     check("an unread thread's row has the dot and its count", o["dotA"], o)
     check("the dot sits inside the title, which a phone sizes to the row less its ×", o["dotInTitle"])
     check("...and reads as unread; a read one has neither",

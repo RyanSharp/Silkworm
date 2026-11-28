@@ -4697,14 +4697,27 @@ function sortShown(shown) {
 // put away, so they are not counted either. Summing every reply in every
 // thread came to 500-odd on 2026-11-28.
 let badgeShown = null;
-// The Needs-you count: the tasks' needs-you states, polled with this list,
-// or the inbox's own count (those plus plans, health and stranded branches)
-// when it was drawn in the last two minutes -- it is polled only while on
-// screen, so an older one may be stale. Whichever is larger.
-let needInbox = null, needInboxAt = 0, needTasks = 0;
+// The Needs-you count: the inbox's own (the tasks' needs-you states plus
+// plans, health decisions and stranded branches). The bot sends it as `need`
+// with the task counts polled with this list, so it is right while the inbox
+// is off screen; the inbox's drawn count wins when it came from the bot more
+// recently (it also leaves out what you just dismissed and can still undo).
+// The bot's count still has what you dismissed here and can still undo (it
+// is not sent until the Undo runs out), so those of the inbox's items are
+// taken off it. A bot that sends no `need` (older, or it could not count),
+// leaves the task states alone, or the inbox's count when drawn in the last
+// two minutes, whichever is larger.
+let needInbox = null, needInboxAt = 0, needTasks = 0, needServer = null, needServerAt = 0;
+function undoneHere() {
+  if (!inboxData || !pendingGone.size) return 0;
+  const ids = new Set(inboxItems(inboxData).map(it => it.id));
+  return [...pendingGone.values()].filter(q => !q.sent && ids.has(q.id)).length;
+}
 function needsYouCount() {
-  const inbox = needInbox !== null && Date.now() - needInboxAt < 120000 ? needInbox : 0;
-  return Math.max(inbox, needTasks);
+  const inboxFresh = needInbox !== null && Date.now() - needInboxAt < 120000;
+  if (needServer !== null)
+    return inboxFresh && needInboxAt >= needServerAt ? needInbox : Math.max(0, needServer - undoneHere());
+  return Math.max(inboxFresh ? needInbox : 0, needTasks);
 }
 // The one rule for what counts as unread: a conversation (not a task run, not
 // put away) with replies not yet read. (A task run still shows its dot, and
@@ -7020,11 +7033,17 @@ async function renderHolding() {
         : `<span class="b" title="${tip}">${label}</span>`;
     }).join("");
 }
-function updateTaskBadge(counts) {
+// `inboxNeed`: the bot's Needs-you count, sent with `counts` (null from a bot
+// older than it, or one that could not build it).
+function updateTaskBadge(counts, inboxNeed) {
   const need = ["proposed", "awaiting_approval", "needs_input", "failed"]
     .reduce((n, k) => n + ((counts || {})[k] || 0), 0);
   document.getElementById("taskbadge").textContent = need ? String(need) : "";
   needTasks = need;
+  // Not a number: none this time, so not the last one either -- a count the
+  // bot can no longer make must not hold the badge where it was.
+  needServer = typeof inboxNeed === "number" ? inboxNeed : null;
+  needServerAt = Date.now();
   if (lastSessions) showUnreadTotal(lastSessions);
 }
 async function refreshTaskBadge() {
@@ -7032,7 +7051,7 @@ async function refreshTaskBadge() {
   let r = await taskRead(withTurns({action: "counts"}));
   // A bot older than `counts` refuses it; the whole list still has them.
   if (!r.ok) r = await taskCall(withTurns({action: "list"}));
-  if (r.ok) updateTaskBadge(r.counts);
+  if (r.ok) updateTaskBadge(r.counts, r.need);
 }
 function toggleLearn() {
   const m = document.getElementById("learnmodal");

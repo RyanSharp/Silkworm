@@ -82,6 +82,18 @@ class TTLCache:
             self._data[key] = (now, value)
         return value
 
+    def peek(self, key):
+        """The value for `key` if it is fresh, else None; never computes."""
+        now = self._clock()
+        with self._lock:
+            hit = self._data.get(key)
+            return hit[1] if hit and now - hit[0] < self.ttl else None
+
+    def latest(self):
+        """The newest value under any key, however old; None if none yet."""
+        with self._lock:
+            return max(self._data.values(), key=lambda v: v[0])[1] if self._data else None
+
     def clear(self) -> None:
         with self._lock:
             self._data.clear()

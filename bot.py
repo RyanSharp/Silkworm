@@ -2906,6 +2906,34 @@ def board_survey() -> list:
                              lambda: unmerged_survey(recs))
 
 
+_survey_refresh = threading.Lock()
+
+
+def board_survey_now() -> list:
+    """The survey for the badge's poll, which comes every five seconds from
+    every open page: the cached one while fresh, else the last one while a
+    fresh one is built on its own thread -- one at a time, so a slow git does
+    not start a survey per poll, and the poll never waits on it. Only the
+    first ever is waited for."""
+    recs = list(task_store.all().values())
+    hit = _board_survey.peek(board.survey_key(recs))
+    if hit is not None:
+        return hit
+    last = _board_survey.latest()
+    if last is None:
+        return board_survey()
+    if _survey_refresh.acquire(blocking=False):
+        def refresh():
+            try:
+                board_survey()
+            except Exception as e:
+                log.warning("branch survey for the badge: %s", e)
+            finally:
+                _survey_refresh.release()
+        threading.Thread(target=refresh, daemon=True, name="survey-refresh").start()
+    return last
+
+
 def board_release(slug: str):
     """A project's release plan per target, cached; None without a
     release.toml. Read-only: never runs a preview or ship command."""
@@ -3167,6 +3195,15 @@ def handle_tasks(payload: dict, _decided: dict | None = None) -> dict:
     # the whole goal and reply come from `task` when a row is opened.
     rows = ((lambda ts: [board.panel_row(t) for t in ts]) if payload.get("slim")
             else (lambda ts: ts))
+    def _inbox(survey=None) -> dict:
+        # Needs you (inbox.py), as the home screen draws it and the badge
+        # counts it. Read-only; the branch survey is the board's cached one.
+        everyone = project_store.all()
+        return inbox.build(
+            task_store.all().values(), unmerged_rows=(survey or board_survey)(), shelved=shelved,
+            plan=OPERATOR.plan(), health_rows=health_rows() or (),
+            operator_thread=OPERATOR.thread() or "",
+            project_titles={p["slug"]: p.get("title") or p["slug"] for p in everyone})
     if action == "list":
         state = payload.get("state")
         items = (task_store.by_state(state) if state
@@ -3180,7 +3217,17 @@ def handle_tasks(payload: dict, _decided: dict | None = None) -> dict:
     if action == "counts":
         # The dashboard's badge, polled every five seconds: the counts and
         # nothing else, where `list` would hand it two hundred whole tasks.
-        return {"ok": True, "counts": task_store.counts(turns, shelved)}
+        # `need` is Needs you's own count (plans, health decisions and
+        # stranded branches as well as the tasks' states), so the badge is
+        # right while the inbox is off screen and not polled: the task counts
+        # alone said 7 against its 12 on 2026-11-28. None when it could not
+        # be built -- the page then falls back to the task counts.
+        try:
+            need = _inbox(board_survey_now)["count"]
+        except Exception as e:
+            log.warning("counts: could not count Needs you: %s", e)
+            need = None
+        return {"ok": True, "counts": task_store.counts(turns, shelved), "need": need}
     if action == "watching":
         # Scheduled wake-ups specifically, not everything parked in `blocked`:
         # a quota-blocked retry is the system waiting on itself, while a watch
@@ -3275,12 +3322,7 @@ def handle_tasks(payload: dict, _decided: dict | None = None) -> dict:
     if action == "inbox":
         # The dashboard's home screen: everything waiting on you, grouped by
         # project (inbox.py). Read-only; the survey is the board's cached one.
-        everyone = project_store.all()
-        return {"ok": True, **inbox.build(
-            task_store.all().values(), unmerged_rows=board_survey(), shelved=shelved,
-            plan=OPERATOR.plan(), health_rows=health_rows() or (),
-            operator_thread=OPERATOR.thread() or "",
-            project_titles={p["slug"]: p.get("title") or p["slug"] for p in everyone})}
+        return {"ok": True, **_inbox()}
     if action == "recommend":
         return recommend_task(payload)
     if action == "fixes-base":

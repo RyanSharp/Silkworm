@@ -638,7 +638,8 @@ def test_task_panel_slim_rows():
           and all(set(t) == set(B.ROW_FIELDS) | {"result", "more", "why"} for t in r["tasks"]))
     check("list without it is unchanged", "goal" in handle({"action": "list"})["tasks"][0])
     c = handle({"action": "counts"})
-    check("counts is the counts alone", c == {"ok": True, "counts": ts.counts()}, str(c)[:200])
+    check("counts is the counts and Needs you's count alone",
+          set(c) == {"ok", "counts", "need"} and c["counts"] == ts.counts(), str(c)[:200])
     check("attention takes slim too",
           all("goal" not in t for t in handle({"action": "attention", "slim": True})["tasks"]))
 
@@ -1811,6 +1812,79 @@ def _inbox_fixture():
                     project_titles={"alpha": "Alpha", "beta": "Beta", "mondays": "Mondays"},
                     registry=registry)
     return st, ids, built, registry
+
+
+def test_the_badge_poll_carries_needs_yous_own_count():
+    import inbox as I
+    import tasks as T
+    import board as B
+    print("\nthe badge's poll (`counts`) carries the inbox's own count, not the task states alone")
+    st, ids, _, _ = _inbox_fixture()
+    unmerged = [{"id": ids["landing"], "commits": 2, "branch": "silkworm/" + ids["landing"],
+                 "local": True}]
+    plan = {"id": "pl_1", "thread": "D1:1.0", "at": 50.0, "entries": [
+        {"n": 1, "name": "tailscale-on", "args": []}]}
+    rows = [{"project": "alpha", "check": "ci", "status": "fail", "summary": "red"}]
+    want = I.build(st.all().values(), unmerged_rows=unmerged, plan=plan, health_rows=rows,
+                   operator_thread="D1:1.0")
+    ns = dict(task_store=st, tasks=T, board=B, inbox=I, log=logging.getLogger("t"),
+              board_survey=lambda: unmerged, board_survey_now=lambda: unmerged,
+              health_rows=lambda: rows,
+              OPERATOR=types.SimpleNamespace(plan=lambda: plan, thread=lambda: "D1:1.0"),
+              project_store=types.SimpleNamespace(all=lambda: []))
+    handle = _bot_func("handle_tasks", **ns)
+    c = handle({"action": "counts"})
+    states = sum(c["counts"].get(k, 0) for k in ("proposed", "awaiting_approval", "needs_input", "failed"))
+    check("`need` is what the inbox itself lists", c["need"] == want["count"]
+          == handle({"action": "inbox"})["count"], (c.get("need"), want["count"]))
+    check("which is more than the task states (the plan, the stranded branch)",
+          (c["need"] or 0) > states, (c["need"], states))
+    broken = _bot_func("handle_tasks", **{**ns, "board_survey_now": lambda: 1 / 0})
+    c = broken({"action": "counts"})
+    check("the inbox not building costs only `need`, never the counts",
+          c["ok"] and c["need"] is None and c["counts"] == st.counts(), c)
+
+
+def test_the_badges_survey_never_waits_and_runs_one_at_a_time():
+    import threading as th
+    import board as B
+    print("\nthe badge's survey: the cached one, else the last while one fresh one is built")
+    now = [1000.0]
+    cache = B.TTLCache(ttl=60, clock=lambda: now[0])
+    recs = {"a": {"id": "a", "state": "done", "updated": 1}}
+    gate, started, runs = th.Event(), th.Semaphore(0), []
+
+    def survey(rs):
+        runs.append(1)
+        started.release()
+        gate.wait(5)
+        return [f"survey {len(runs)}"]
+    ns = {"task_store": types.SimpleNamespace(all=lambda: recs), "board": B, "_board_survey": cache,
+          "unmerged_survey": survey, "threading": th, "log": logging.getLogger("t")}
+    lift({"board_survey_now", "board_survey", "_survey_refresh"}, ns=ns)
+    check("a fresh-cache miss computes nothing via peek, and there is nothing to show yet",
+          cache.peek(B.survey_key(recs.values())) is None and cache.latest() is None)
+    gate.set()
+    check("the first ever is waited for", ns["board_survey_now"]() == ["survey 1"] and len(runs) == 1)
+    check("while fresh, the cached one, computing nothing", ns["board_survey_now"]() == ["survey 1"]
+          and len(runs) == 1)
+    gate.clear(); now[0] += 61
+    got = [ns["board_survey_now"]() for _ in range(5)]
+    check("stale: the last one at once, every poll, while one refresh runs",
+          started.acquire(timeout=5) and got == [["survey 1"]] * 5 and len(runs) == 2, (got, runs))
+    gate.set()
+    for _ in range(100):
+        if cache.peek(B.survey_key(recs.values())):
+            break
+        time.sleep(0.02)
+    check("and the next poll has the fresh one", ns["board_survey_now"]() == ["survey 2"]
+          and len(runs) == 2, runs)
+    recs["b"] = {"id": "b", "state": "done", "updated": 2}       # a task finished: a new key
+    gate.clear()
+    first = ns["board_survey_now"]()
+    check("a finished task's write is a miss too: the last one while it is redone",
+          first == ["survey 2"] and started.acquire(timeout=5), first)
+    gate.set()
 
 
 def test_inbox_lists_everything_waiting_on_you():

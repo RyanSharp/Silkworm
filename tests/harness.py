@@ -137,7 +137,7 @@ STAND_INS = {
 #: route does not drive -- declared absent (see lift) rather than supplied.
 #: A test that drives one of these routes supplies the name instead.
 TASK_ROUTES = ("CLAUDE_CWD", "HEALTH_WARN_DAYS", "_spend", "_with_costs", "approve_task",
-               "board_release", "board_release_tags", "board_survey", "decide_findings", "land_or_drop", "operator_refused",
+               "board_release", "board_release_tags", "board_survey", "board_survey_now", "decide_findings", "land_or_drop", "operator_refused",
                "refile_to_land", "link_base_fix",
                "project_store", "run_email_ingest", "stop_task", "task_changes", "task_contained",
                "tell_thread", "tidy_checkout")
