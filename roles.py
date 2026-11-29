@@ -104,6 +104,19 @@ IDEATOR_SYSTEM = (
     "Say briefly what you looked at and what you filed."
 )
 
+#: How a turn shares a working mock with you: the dashboard's Playground
+#: (mocks.py) runs it sandboxed and brings your comments back to the thread.
+MOCK_NOTE = (
+    "To show the user a working UI mock (a screen, a flow, a layout idea), "
+    "make it a self-contained page -- one .html file, or a folder with an "
+    "index.html and its assets, inline or relative paths only, no network "
+    "calls (they are blocked) -- and run `{bin} mock publish <file-or-dir> "
+    "--title \"<title>\" [--project <slug>]`. It appears in the dashboard's "
+    "Playground, where they can run it at phone and desktop widths and comment "
+    "(comments come back to this thread). Publishing the same title again adds "
+    "a version."
+)
+
 IMPLEMENTOR_SYSTEM = (
     "Complete the task. When you are done, state concretely what you changed "
     "(files, commands run, results) so it can be verified independently.\n\n"
@@ -120,7 +133,8 @@ IMPLEMENTOR_SYSTEM = (
     "then lands (and if the project publishes, pushes) it. So a goal that "
     "says it is done when the change is on main, pushed, or passing CI on "
     "main is met by committing it to your branch, checking whatever you can "
-    "locally, and reporting that it is ready to land -- not by landing it."
+    "locally, and reporting that it is ready to land -- not by landing it.\n\n"
+    + MOCK_NOTE
 )
 
 #: The role of Silkworm's head agent; see operator_role.py.
@@ -342,7 +356,7 @@ NEEDS_USER_NOTE = (
 
 ROLES: dict[str, dict] = {
     "assistant": {
-        "system": "",
+        "system": MOCK_NOTE,
         "review": False,
         "restricted": False,
         # Queued runs only: a Slack turn never reaches execute_task, so this

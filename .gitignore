@@ -31,3 +31,4 @@ live.json
 outages.json
 watchdog.json
 seen.json
+mocks/

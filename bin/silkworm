@@ -14,6 +14,8 @@
     silkworm email                  scan Gmail now and propose tasks
     silkworm defer <delay> <goal>   schedule a later turn (from inside a turn)
     silkworm task <goal>            file scoped work as a task (from inside a turn)
+    silkworm mock publish <file-or-dir> --title <t> [--project P]
+                                    share a working mock in the dashboard's Playground
     silkworm watching               scheduled wake-ups and when they fire
     silkworm status --json          the board, branches, revision, drain and wake-ups, as JSON
     silkworm health [--project P] [--json] [--probe] [--brief]  the latest project health checks (CI, …),
@@ -1277,6 +1279,64 @@ EXIT_OK, EXIT_REFUSED, EXIT_USAGE, EXIT_UNREACHABLE = 0, 1, 2, 3
 
 class BotUnreachable(Exception):
     """The bot could not be asked at all -- not the same as it saying no."""
+
+
+MOCK_USAGE = ("usage: silkworm mock publish <file.html | folder with index.html> "
+              "--title \"<title>\" [--project <slug>]")
+
+
+def do_mock(argv) -> int:
+    """`mock publish`: share a self-contained mock in the dashboard's
+    Playground. The bot makes the copy (mocks.py) -- this only names the path
+    -- and stamps it with this turn's task and thread, so the Playground can
+    link back here and your comments on it come to this thread. Publishing
+    the same title again adds a version. Exit status."""
+    if not argv or argv[0] != "publish":
+        print(MOCK_USAGE)
+        return 2
+    path, title, project = "", "", ""
+    i = 1
+    while i < len(argv):
+        a = argv[i]
+        if a in ("--title", "--project"):
+            if i + 1 >= len(argv):
+                print(f"not published: {a} needs a value\n{MOCK_USAGE}")
+                return 2
+            if a == "--title":
+                title = argv[i + 1]
+            else:
+                project = argv[i + 1]
+            i += 2
+        elif a.startswith("--"):
+            print(f"not published: unknown option {a}\n{MOCK_USAGE}")
+            return 2
+        elif path:
+            print(f"not published: one file or folder at a time\n{MOCK_USAGE}")
+            return 2
+        else:
+            path = a
+            i += 1
+    if not path or not title.strip():
+        print(MOCK_USAGE)
+        return 2
+    src = Path(path).expanduser()
+    if not src.exists():
+        print(f"not published: {path} does not exist")
+        return 1
+    r = bot_call("/mocks", {"action": "publish", "path": str(src.absolute()),
+                            "title": title, "project": project,
+                            "key": os.environ.get("SILKWORM_THREAD", "")}, timeout=60)
+    if not r:
+        print("not published: the bot did not answer")
+        return 1
+    if not r.get("ok"):
+        print(f"not published: {r.get('error') or 'refused'}")
+        return 1
+    print(f"published {r['title']!r} as {r['id']} v{r['version']}"
+          + (" (new)" if r.get("new") else " (a new version)")
+          + (f" under {r['project']}" if r.get("project") else "")
+          + f" — open it in the dashboard: {r['link']}")
+    return 0
 
 
 def caller(payload: dict) -> dict:
@@ -3185,6 +3245,8 @@ def main() -> None:
         do_file_task(args[1:])   # args[0] is the subcommand
     elif cmd == "defer":
         do_defer(args[1:])          # args[0] is the subcommand itself
+    elif cmd == "mock":
+        raise SystemExit(do_mock(args[1:]))   # args[0] is the subcommand itself
     elif cmd == "email":
         print(f"{WORM} scanning Gmail…")
         r = bot_call("/tasks", {"action": "ingest-email"}, timeout=600)

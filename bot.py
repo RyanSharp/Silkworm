@@ -55,6 +55,7 @@ import inbox
 import spend
 import jsonstore
 import learnings_git
+import mocks
 import repos
 import revision
 import roles
@@ -4657,6 +4658,75 @@ def run_plan_entry(plan_id: str, entry: dict, by: str, via: str) -> dict:
     return {"ok": bool(rec.get("ok")), "exit": rec.get("exit"), "tail": rec.get("tail") or ""}
 
 
+#: The Playground's mocks (mocks.py): the bot is the one writer.
+MOCKS = mocks.MockStore(BASE_DIR / "mocks")
+
+
+def mock_thread(key: str, caller_task: str) -> str:
+    """The thread a mock published now belongs to -- where "made by" links
+    and your comments on it go -- or "". Not simply the thread the request
+    names: a turn's environment is its own to change, and a comment is
+    posted there. So it is the thread of the task the bot has running under
+    `caller_task`, else `key` only if the bot has a turn running on it now --
+    and never the operator's thread, whose messages it acts on."""
+    running = task_store.by_state(tasks.RUNNING)
+    mine = [t for t in running if caller_task and t.get("id") == caller_task]
+    if mine:
+        key = mine[0].get("thread") or ""
+    elif not any(t.get("thread") == key for t in running):
+        key = ""
+    if not re.fullmatch(r"[A-Z0-9]+:[0-9.]+", key or "") or key == OPERATOR.thread():
+        return ""
+    return key
+
+
+def handle_mocks(payload: dict) -> dict:
+    """Route for /mocks -- `silkworm mock publish` and the Playground.
+
+    publish: {path, title, project?, key, caller_task}. The CLI only names a
+    path (a turn runs in a worktree; the store is this install's); the copy is
+    made here, by mocks.collect's rules. The thread and task are the turn's
+    own, from the environment the bot gave it -- what "made by" links to.
+    comment: {id, v?, text}. Only recorded here; the page posts the same note
+    into the mock's thread through /api/send, the dashboard's own send.
+    """
+    action = str(payload.get("action") or "")
+    try:
+        if action == "publish":
+            key = mock_thread(str(payload.get("key") or "").strip(),
+                              str(payload.get("caller_task") or ""))
+            want = str(payload.get("project") or "").strip()
+            if want:
+                slug = project_store.slug_for(want)
+                if not slug or not project_store.get(slug):
+                    return {"ok": False, "error": f"no project {want!r}"}
+            else:
+                slug = ((store.get(key) or {}).get("project") or "") if key else ""
+            out = MOCKS.publish(str(payload.get("path") or ""), str(payload.get("title") or ""),
+                                project=slug, task=str(payload.get("caller_task") or ""),
+                                thread=key, by=str(payload.get("caller_role") or ""))
+            rec = out["mock"]
+            log.info("mocks: %s v%d published (%s)", rec["id"], out["version"],
+                     rec.get("project") or "no project")
+            return {"ok": True, "id": rec["id"], "version": out["version"], "new": out["new"],
+                    "title": rec["title"], "project": rec.get("project") or "",
+                    "link": f"/?view=playground&mock={rec['id']}&v={out['version']}"}
+        if action == "comment":
+            out = MOCKS.comment(str(payload.get("id") or ""), str(payload.get("text") or ""),
+                                v=payload.get("v"), by="you")
+            thread = out["mock"].get("thread") or ""
+            # Never into the operator's thread, whatever the record says.
+            if thread and thread == OPERATOR.thread():
+                thread = ""
+            return {"ok": True, "comment": out["comment"], "thread": thread}
+    except mocks.Refused as e:
+        return {"ok": False, "error": str(e)}
+    except OSError as e:
+        return {"ok": False, "error": f"could not store it: {e}"}
+    return {"ok": False, "error": f"unknown action {action!r}"}
+
+
+
 #: Every run of a named op (ops.py), and every refusal of a well-formed one.
 OPS_LOG = BASE_DIR / "logs" / "ops.jsonl"
 
@@ -4905,6 +4975,7 @@ server.route("/ops", handle_ops)
 server.route("/defer", handle_defer)
 server.route("/file-task", handle_file_task)
 server.route("/hide", handle_hide)
+server.route("/mocks", handle_mocks)
 
 approvals: ApprovalManager | None = None
 if CLAUDE_APPROVAL_MODE == "slack":
@@ -5048,6 +5119,9 @@ def handle_prompt(event: dict, say, client) -> None:
     system_note += "\n\n" + defer.HOW_TO.format(bin=SILKWORM_BIN)
     system_note += "\n\n" + scoping.HOW_TO.format(bin=SILKWORM_BIN,
                                                    max=scoping.MAX_PER_TURN)
+    if role_name != roles.OPERATOR:
+        # The assistant's role prompt, which a Slack turn otherwise never reads.
+        system_note += "\n\n" + roles.MOCK_NOTE.replace("{bin}", SILKWORM_BIN)
     learn_block = render_block(learnings.applicable(str(cwd)))
     if learn_block:
         system_note += "\n\n" + learn_block

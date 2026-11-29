@@ -43,7 +43,7 @@ def test_desktop_css_is_scoped_to_wide_screens():
     wide = block[block.index("@media (min-width: 1024px)"):]
     for rule in ("body { padding-left: var(--side-w); }",
                  "#sidenav { display: flex;",
-                 "#taskmodal, #boardmodal, #learnmodal, #tradermodal { left: var(--side-w); top: var(--head-h);",
+                 "#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal { left: var(--side-w); top: var(--head-h);",
                  "body.tsplit #taskmodal { right: auto; width: var(--tlist-w);",
                  "body.tsplit #boardmodal { left: calc(var(--side-w) + var(--tlist-w)); }",
                  ".listcol { width: var(--list-w); }",
@@ -67,13 +67,13 @@ def test_desktop_markup():
     V, css, js = _page()
     print("\nthe sidebar names every section; every icon-only button says what it does")
     side = V.PAGE[V.PAGE.index('<aside id="sidenav"'):V.PAGE.index("</aside>")]
-    for sec in ("inbox", "threads", "projects", "trader", "tasks", "spend", "learnings"):
+    for sec in ("inbox", "threads", "projects", "trader", "playground", "tasks", "spend", "learnings"):
         check(f"the sidebar has {sec}", f'id="sn-{sec}" onclick="deskNav(\'{sec}\')"' in side)
     check("...with counts for Needs you, Threads and Tasks",
           all(f'id="snc-{k}"' in side for k in ("inbox", "threads", "tasks")))
     check("...and Search, Settings and Shortcuts at its foot",
           'onclick="deskSearch()"' in side and 'onclick="deskSettings()"' in side and 'onclick="deskKeys()"' in side)
-    check("every sidebar item has a tooltip", side.count('class="snitem"') == len(re.findall(r'class="snitem"[^>]*title="', side)) == 10)
+    check("every sidebar item has a tooltip", side.count('class="snitem"') == len(re.findall(r'class="snitem"[^>]*title="', side)) == 11)
     check("the grips are separators a keyboard can reach",
           all(re.search(rf'id="{g}" class="grip" role="separator"[^>]*tabindex="0"', V.PAGE) for g in ("listgrip", "taskgrip")))
     body = V.PAGE[V.PAGE.index("<body>"):V.PAGE.index("<script>", V.PAGE.index("<body>"))]

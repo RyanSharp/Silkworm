@@ -3930,9 +3930,10 @@ def test_researcher_is_a_role_you_can_file():
     check("and says how to file next steps, with the real binary",
           '/opt/sw/bin/silkworm task "' in prompt and "{bin}" not in prompt)
     check("and to say which were not filed", "not filed" in prompt)
-    check("other roles' prompts are untouched by the bin substitution",
-          R.system_prompt("implementor", bin="/x") == R.IMPLEMENTOR_SYSTEM
-          and R.system_prompt("assistant", bin="/x") == "")
+    check("other roles' prompts take the bin substitution only where they name the CLI",
+          R.system_prompt("implementor", bin="/x") == R.IMPLEMENTOR_SYSTEM.replace("{bin}", "/x")
+          and R.system_prompt("assistant", bin="/x") == R.MOCK_NOTE.replace("{bin}", "/x")
+          and "{bin}" not in R.system_prompt("assistant", bin="/x"))
     check("the in-turn filing instructions offer it, with what it means",
           "implementor|assistant|researcher" in S.HOW_TO
           and "findings you will review and decide on" in S.HOW_TO)

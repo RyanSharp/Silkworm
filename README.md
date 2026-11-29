@@ -981,6 +981,29 @@ normally, and the reply says `✋ Not landed: <reason>.` with the same reason
 stored on the record. A project that never turned auto-merge on gets neither the
 reply nor the record: its branch is simply the deliverable.
 
+## The Playground: mocks agents share
+
+A turn that wants to show you a working UI mock publishes it:
+
+    silkworm mock publish <file.html | folder with index.html> --title "Onboarding" [--project P]
+
+The bot copies it (regular files only: no symlinks, hard links or dotfiles; at
+most 25 MB and 400 files) into `mocks/<id>/v<n>/`, stamped with the turn's
+task and thread. The same title in the same project again is a new version.
+The dashboard's Playground (sidebar on a laptop, a tab on the phone's home)
+lists them newest first, filterable by project, and runs one full-screen with
+a 375 / 1280 width toggle, a version picker, a link to the task and thread
+that made it, and a Comment box: your note is kept on the mock and posted into
+that thread (as a plain message, never with your operator grant).
+
+A mock is untrusted code. It runs only in an iframe with
+`sandbox="allow-scripts"` (never `allow-same-origin`), from `/mocks/raw/`,
+whose every response carries a CSP that sandboxes it even opened on its own,
+blocks every connection (`connect-src 'none'`) and limits loading to the
+mock's own folder. Any request that looks like a mock's (`Origin: null`, or a
+cross-site non-document request) is refused on every other route. Every other
+`.html` artifact is still download-only.
+
 ## Watching something over time
 
 Ask for "keep an eye on the deploy and tell me when it's done" and Silkworm

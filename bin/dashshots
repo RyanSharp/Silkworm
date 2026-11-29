@@ -82,6 +82,8 @@ from pathlib import Path
 from urllib.parse import quote
 
 REPO = Path(__file__).resolve().parent.parent
+#: --mocks: the mocks store the copy's Playground shows (default: the install's).
+MOCKS_SRC = None
 SWIFT_SRC = REPO / "bin" / "websnap.swift"
 FORBIDDEN_DEVICES = {"Cadence Test iPhone 17"}
 DEVICES = {375: ("Silkworm Shots 375", "iPhone SE (3rd generation)"),
@@ -591,6 +593,11 @@ def start_dashboard(source: Path, home: Path, tmp: Path, bot_port: int, port: in
     for name in ("sessions.json", "operator.json", "tasks.json"):
         if (home / name).exists():
             shutil.copy2(home / name, tmp / name)
+    # The Playground's mocks (mocks.py): --mocks names a store, else the
+    # install's own. A copy, like everything else here.
+    mocks_src = MOCKS_SRC or home / "mocks"
+    if mocks_src.is_dir():
+        shutil.copytree(mocks_src, tmp / "mocks")
     own_turn(tmp / "sessions.json")
     seed_seen(home, tmp)
     (tmp / ".env").write_text(f"APPROVAL_PORT={bot_port}\n")
@@ -655,6 +662,18 @@ def get_json(url: str, payload=None):
 def pick_examples(base: str, project: str) -> dict:
     """A long conversation and a task with a review, from the copy's own data."""
     out = {"thread": "", "card": "", "task": ""}
+    try:
+        with urllib.request.urlopen(base + "/api/mocks", timeout=10) as r:
+            ms = json.loads(r.read()).get("mocks") or []
+        # The newest with more than one version, and one titled as the probe.
+        multi = [m for m in ms if len(m.get("versions") or []) > 1]
+        if multi or ms:
+            out["mock"] = (multi or ms)[0]["id"]
+        probe = [m for m in ms if "probe" in (m.get("title") or "").lower()]
+        if probe:
+            out["mock_probe"] = probe[0]["id"]
+    except Exception:
+        pass
     try:
         sys.path.insert(0, str(REPO))
         import operator_role
@@ -827,6 +846,15 @@ def views(ex: dict, project: str) -> list[tuple[str, str]]:
         ("trader-activity", "/?view=trader&tab=activity"),
         ("trader-plumbing", "/?view=trader&tab=plumbing"),
         ("trader-shadow", "/?view=trader&tab=shadow"),
+        # The Playground (mocks.py): the list, a mock running, its comments,
+        # and a 1280 mock on a phone / a 375 one on a laptop.
+        ("playground", "/?view=playground"),
+        *([("mock", f"/?view=playground&mock={quote(ex['mock'])}"),
+           ("mock-comments", f"/?view=playground&mock={quote(ex['mock'])}&comments=1"),
+           ("mock-phone", f"/?view=playground&mock={quote(ex['mock'])}&w=phone"),
+           ("mock-desktop", f"/?view=playground&mock={quote(ex['mock'])}&w=desktop"),
+           ("mock-v1", f"/?view=playground&mock={quote(ex['mock'])}&v=1")] if ex.get("mock") else []),
+        *([("mock-probe", f"/?view=playground&mock={quote(ex['mock_probe'])}")] if ex.get("mock_probe") else []),
         # The light theme (⋯ › Theme), a list, a thread and a board in it.
         ("light-inbox", "/?theme=light"),
         ("light-sessions", "/?view=threads&theme=light"),
@@ -1133,6 +1161,7 @@ def main():
     ap.add_argument("--before", default="",
                     help="also shoot this checkout's visualizer.py, each view right before --source's")
     ap.add_argument("--project", default="silkworm")
+    ap.add_argument("--mocks", default="", help="a mocks store (mocks.py) for the Playground views")
     ap.add_argument("--wait", type=float, default=5.0, help="seconds per view to settle")
     ap.add_argument("--list", action="store_true", help="print the views and exit")
     ap.add_argument("--trader-fixture", default="",
@@ -1155,6 +1184,9 @@ def main():
     ap.add_argument("--trader-live", action="store_true",
                     help="draw the trader view from the real trader checkout, not the fixture")
     a = ap.parse_args()
+    if a.mocks:
+        global MOCKS_SRC
+        MOCKS_SRC = Path(a.mocks).resolve()
     if a.trader_fixture:
         global TRADER_FIXTURE
         TRADER_FIXTURE = Path(a.trader_fixture).resolve()

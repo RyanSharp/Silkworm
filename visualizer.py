@@ -26,15 +26,17 @@ import urllib.request
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse, parse_qs, unquote
 
 import email.header
+import hmac
 import secrets
 import shutil
 
 import dashowner
 import envfile
 import jsonstore
+import mocks
 import operator_role
 import procs
 import redaction
@@ -151,6 +153,9 @@ self.addEventListener("fetch", event => {
   // Only page loads. /api/* and every action go to the network untouched,
   // and fail the way they would without a worker.
   if (req.mode !== "navigate") return;
+  // A mock's frame (/mocks/raw/): the browser's, untouched -- its headers are
+  // what sandbox it, and nothing of it is ever this worker's to answer.
+  if (String(req.url || "").replace(/^[a-z]+:\/\/[^/]+/i, "").startsWith("/mocks/raw/")) return;
   // Network first; the cache is only ever the offline page.
   event.respondWith(fetch(req).catch(async () => {
     try {
@@ -1387,6 +1392,146 @@ def allowed_download(path_str: str) -> Path | None:
     return None
 
 
+# --- the Playground's mocks -------------------------------------------------
+# Untrusted code (mocks.py says who publishes them), so served nothing like
+# the dashboard: only under /mocks/raw/, only into an iframe whose sandbox is
+# allow-scripts alone -- never allow-same-origin, which would hand the mock
+# this page's origin, its cookies and its /api -- and every response, the
+# page and each asset, under MOCK_CSP. Its `sandbox` directive makes even a
+# mock opened on its own (a tab, not the frame) an opaque origin; its
+# connect-src 'none' stops fetch, XHR, WebSockets and EventSource outright;
+# form-action and the absent allow-top-navigation keep it from posting or
+# leaving. And should a request still go out (an <img> pointed at /api/...),
+# from_mock() below refuses it before any route runs.
+
+MOCKS = mocks.MockStore(BASE_DIR / "mocks")
+
+#: Where a mock may load from: its own version's directory and nothing else
+#: on this server, named in full -- inside a sandboxed (opaque-origin)
+#: document WebKit matches 'self' to nothing, and elsewhere 'self' would be
+#: the whole dashboard. `{src}` is that directory, under http and https (serve
+#: answers https; the server itself sees http).
+MOCK_CSP_TEMPLATE = "; ".join([
+    "sandbox allow-scripts",
+    "default-src 'none'",
+    "script-src {src} 'unsafe-inline' 'unsafe-eval' blob:",
+    "style-src {src} 'unsafe-inline'",
+    "img-src {src} data: blob:",
+    "font-src {src} data:",
+    "media-src {src} data: blob:",
+    "connect-src 'none'",
+    "form-action 'none'",
+    "frame-src 'none'",
+    "worker-src 'none'",
+    "manifest-src 'none'",
+    "base-uri 'none'",
+    "frame-ancestors 'self'",
+])
+#: A Host header fit to be written into a policy: no spaces, quotes or ';'.
+HOST_RE = re.compile(r"^[A-Za-z0-9.-]+(:[0-9]{1,5})?$|^\[[0-9A-Fa-f:.]+\](:[0-9]{1,5})?$")
+
+
+def mock_csp(host: str, prefix: str) -> str:
+    """The policy for a file under `prefix` (/mocks/raw/<cap>/<id>/<v>/),
+    asked for at `host`. A host it cannot vouch for gets no source at all:
+    the mock's own assets then fail to load, which is the safe way to fail."""
+    host = (host or "").strip()
+    src = f"http://{host}{prefix} https://{host}{prefix}" if HOST_RE.match(host) else "'none'"
+    return MOCK_CSP_TEMPLATE.format(src=src)
+
+
+#: The policy with no host: what the suite and a reader see as the shape.
+MOCK_CSP = mock_csp("", "/")
+#: On every /mocks/raw/ response, beside the CSP.
+MOCK_HEADERS = {
+    "Content-Security-Policy": MOCK_CSP,      # replaced per request by mock_csp()
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), usb=(), payment=()",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    # A version never changes once published.
+    "Cache-Control": "private, max-age=3600",
+}
+#: The iframe's sandbox: scripts, and nothing else. The page draws exactly
+#: this (playFrame), and the suite holds it to it.
+MOCK_SANDBOX = "allow-scripts"
+
+MOCK_TYPES = {
+    ".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+    ".mjs": "text/javascript; charset=utf-8", ".json": "application/json",
+    ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
+    ".ico": "image/x-icon", ".woff": "font/woff", ".woff2": "font/woff2",
+    ".ttf": "font/ttf", ".otf": "font/otf", ".mp4": "video/mp4", ".webm": "video/webm",
+    ".mp3": "audio/mpeg", ".wav": "audio/wav", ".txt": "text/plain; charset=utf-8",
+}
+
+#: What a mock's path carries in place of a login: the frame's own requests
+#: come from an opaque origin, so a SameSite cookie never goes with them.
+#: Good for one version's files and nothing else.
+MOCK_KEY = (hashlib.sha256(b"silkworm-mocks\0" + TOKEN.encode()).digest() if TOKEN
+            else secrets.token_bytes(32))
+
+
+def mock_cap(mid: str, v) -> str:
+    return hmac.new(MOCK_KEY, f"{mid}/{v}".encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def mock_url(mid: str, v, rel: str = "index.html") -> str:
+    return f"/mocks/raw/{mock_cap(mid, v)}/{mid}/{v}/{rel}"
+
+
+def parse_mock_path(path: str):
+    """/mocks/raw/<cap>/<id>/<v>/<rel> as (id, v, rel) when its cap is good."""
+    parts = path.split("/", 6)
+    if len(parts) < 6 or parts[:3] != ["", "mocks", "raw"]:
+        return None
+    cap, mid, v = parts[3], parts[4], parts[5]
+    rel = parts[6] if len(parts) > 6 else ""
+    if not mocks.ID_RE.match(mid) or not re.fullmatch(r"[0-9]{1,6}", v):
+        return None
+    if not hmac.compare_digest(cap, mock_cap(mid, int(v))):
+        return None
+    # "my photo.png" is asked for as my%20photo.png. Decoded before
+    # file_path's checks, which are what keep it inside the version.
+    return mid, int(v), unquote(rel) or "index.html"
+
+
+def from_mock(headers, path: str) -> str:
+    """Why a request looks like a mock's, on a route that is not a mock's
+    file -- or "". A sandboxed frame is an opaque origin: its requests say
+    `Origin: null`, and arrive cross-site. The dashboard's own never do, and
+    a person's link from elsewhere is a cross-site *document* (a tab or the
+    page), which this lets through."""
+    if path.startswith("/mocks/raw/"):
+        return ""
+    if (headers.get("Origin") or "").strip().lower() == "null":
+        return "Refused: a request from a sandboxed page (a mock)."
+    site = (headers.get("Sec-Fetch-Site") or "").strip().lower()
+    dest = (headers.get("Sec-Fetch-Dest") or "").strip().lower()
+    if site == "cross-site" and dest not in ("", "document"):
+        return f"Refused: a cross-site {dest} request (a mock's, or another page's)."
+    return ""
+
+
+def mocks_listing(project: str | None = None) -> dict:
+    """/api/mocks: every mock, newest first, with the URL of each version."""
+    try:
+        data = MOCKS.load(repair=False)
+    except jsonstore.CorruptStore as e:
+        return {"ok": False, "error": f"the mocks store cannot be read: {e}", "mocks": []}
+    out = []
+    for rec in mocks.listing(data, project):
+        vs = [dict(v, url=mock_url(rec["id"], v.get("v"), v.get("entry") or "index.html"))
+              for v in rec.get("versions") or []]
+        out.append({k: rec.get(k) for k in ("id", "title", "project", "created", "updated",
+                                            "task", "thread")}
+                   | {"versions": vs, "comments": rec.get("comments") or []})
+    projects = sorted({r.get("project") or "" for r in data.values() if isinstance(r, dict)})
+    return {"ok": True, "mocks": out, "projects": projects, "sandbox": MOCK_SANDBOX}
+
+
 #: Images the page draws itself -- a thumbnail on the message, the viewer.
 #: Only these are ever served inline: anything else (an .html, an .svg, which
 #: could run script as this page) is only ever a download.
@@ -1826,11 +1971,56 @@ class Handler(BaseHTTPRequestHandler):
                 return value
         return ""
 
+    def _refused_mock(self, url) -> bool:
+        """True (and refused) if this request is a mock's reaching past its
+        own files -- see from_mock. Before any route, and before the gate."""
+        why = from_mock(self.headers, url.path)
+        if why:
+            self._send(403, (why + "\n").encode(), "text/plain; charset=utf-8")
+            return True
+        return False
+
+    def _serve_mock(self, url) -> None:
+        """A file of a published mock, under MOCK_HEADERS -- the only way any
+        of a mock's bytes leave this server. Its path's cap stands in for the
+        token (see MOCK_KEY); serve's owner check still applies first."""
+        refusal = tailnet_refusal(self.headers)
+        if refusal:
+            self._send(403, (refusal + "\n").encode(), "text/plain; charset=utf-8", MOCK_HEADERS)
+            return
+        got = parse_mock_path(url.path)
+        p = MOCKS.file_path(*got) if got else None
+        if p is None:
+            self._send(404, b"no such mock file", "text/plain; charset=utf-8", MOCK_HEADERS)
+            return
+        try:
+            size = p.stat().st_size
+        except OSError:
+            self._send(404, b"no such mock file", "text/plain; charset=utf-8", MOCK_HEADERS)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", MOCK_TYPES.get(p.suffix.lower(), "application/octet-stream"))
+        self.send_header("Content-Length", str(size))
+        self.send_header("X-Silkworm-Build", BUILD)
+        mid, v, _ = got
+        prefix = f"/mocks/raw/{mock_cap(mid, v)}/{mid}/{v}/"
+        host = self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or ""
+        for k, val in dict(MOCK_HEADERS, **{"Content-Security-Policy": mock_csp(host, prefix)}).items():
+            self.send_header(k, val)
+        self.end_headers()
+        if self.command != "HEAD":
+            self._stream(p, 0, size)
+
     def do_GET(self):
         url = urlparse(self.path)
-        qs = parse_qs(url.query)
+        if url.path.startswith("/mocks/raw/"):      # its own gate: _serve_mock
+            self._serve_mock(url)
+            return
         if not self._authed(url):
             return
+        if self._refused_mock(url):
+            return
+        qs = parse_qs(url.query)
         if url.path == "/":
             cookie = {}
             if not LOOPBACK and qs.get("token", [""])[0] == TOKEN:
@@ -1894,6 +2084,9 @@ class Handler(BaseHTTPRequestHandler):
             self._cached(trader_status())
         elif url.path == "/api/search":
             self._json(search(qs.get("q", [""])[0]))
+        elif url.path == "/api/mocks":
+            # Read here, not through the bot: the Playground opens with it down.
+            self._cached(mocks_listing(qs["project"][0] if "project" in qs else None))
         elif url.path == "/api/artifacts":
             self._cached(artifacts(qs.get("key", [""])[0]))
         elif url.path == "/download":
@@ -1937,7 +2130,12 @@ class Handler(BaseHTTPRequestHandler):
         # Only a video's inline answer: a player may ask its size and type
         # first. Behind the same gate as GET; anything else is not offered.
         url = urlparse(self.path)
+        if url.path.startswith("/mocks/raw/"):      # its own gate: _serve_mock
+            self._serve_mock(url)
+            return
         if not self._authed(url):
+            return
+        if self._refused_mock(url):
             return
         qs = parse_qs(url.query)
         p = allowed_download(qs.get("path", [""])[0]) if url.path == "/download" else None
@@ -1953,6 +2151,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         url = urlparse(self.path)
         if not self._authed(url):
+            return
+        if self._refused_mock(url):
             return
         forged = cross_site_refusal(self.headers) if proxied(self.headers) else ""
         if forged:
@@ -1977,10 +2177,14 @@ class Handler(BaseHTTPRequestHandler):
             # grant for a message to the operator only on what is said here,
             # never on what the page sent (dashowner.verify).
             payload.pop("dashboard_owner", None)
-            owner, why = self._owner()
+            # A comment on a mock carries words an agent chose (the mock's
+            # name, the thread it named): it goes as a plain message, never
+            # with your grant.
+            mock_comment = bool(payload.pop("mock_comment", None))
+            owner, why = (None, "a mock comment") if mock_comment else self._owner()
             if owner:
                 payload["dashboard_owner"] = owner
-            elif proxied(self.headers):
+            elif proxied(self.headers) and not mock_comment:
                 log_owner_refusal(why)
             # A !command is waited on for its replies (bot.WEB_COMMAND_WAIT_S),
             # and attached files travel inside the request.
@@ -2036,6 +2240,16 @@ class Handler(BaseHTTPRequestHandler):
             self._json(answer or {"ok": False, "error": "bot is offline"})
         elif url.path == "/api/release":
             answer = bot_call("/release", payload, timeout=30)
+            self._json(answer or {"ok": False, "error": "bot is offline"})
+        elif url.path == "/api/mocks":
+            # Only a comment: publishing is a turn's (`silkworm mock publish`),
+            # never something the page -- or anything posing as it -- can do.
+            if payload.get("action") != "comment":
+                self._json({"ok": False, "error": "the Playground only takes comments"})
+                return
+            answer = bot_call("/mocks", {"action": "comment", "id": payload.get("id"),
+                                         "v": payload.get("v"), "text": payload.get("text")},
+                              timeout=10)
             self._json(answer or {"ok": False, "error": "bot is offline"})
         elif url.path == "/api/summaries":
             # Generating a summary runs a model, so allow a generous timeout.
@@ -2821,6 +3035,53 @@ PAGE = r"""<!doctype html>
                    white-space: pre-wrap; margin-top: var(--sp-1); }
   #tproj { background: var(--bg); color: var(--ink); border: 1px solid var(--line);
            border-radius: var(--r-md); font: inherit; font-size: var(--fs-sm); padding: var(--sp-1) var(--sp-2); }
+  /* the Playground: mocks agents published (mocks.py), each run sandboxed */
+  #playmodal { position: fixed; inset: 0; background: var(--scrim); z-index: 40;
+               display: none; align-items: flex-start; justify-content: center; padding: var(--sp-8) var(--sp-4); }
+  #playmodal .box { background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-lg);
+                    width: min(1180px, 100%); max-height: 90vh; overflow: auto; padding: var(--sp-5) var(--sp-5); }
+  #playmodal .asof { font: var(--fs-xs) var(--mono); color: var(--muted); font-weight: var(--fw-regular); }
+  .pl-bar { display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; margin: 0 0 var(--sp-4); }
+  .pl-bar select { background: var(--panel); color: var(--ink); border: 1px solid var(--line);
+                   border-radius: var(--r-md); font: inherit; font-size: var(--fs-sm); padding: var(--sp-1) var(--sp-2);
+                   min-height: var(--tap); }
+  .pl-bar .hint { color: var(--muted); font-size: var(--fs-sm); flex: 1 1 260px; }
+  .pl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: var(--sp-3); }
+  .pl-card { display: flex; flex-direction: column; gap: var(--sp-1); text-align: left; background: var(--panel);
+             border: 1px solid var(--line); border-radius: var(--r-lg); padding: var(--sp-3) var(--sp-4);
+             color: var(--ink); font: inherit; cursor: pointer; min-height: var(--tap); }
+  .pl-card:hover { border-color: var(--accent-line); }
+  .pl-card .t { font-weight: var(--fw-semi); font-size: var(--fs-base); overflow-wrap: anywhere; }
+  .pl-card .m { color: var(--muted); font-size: var(--fs-xs); font-family: var(--mono); overflow-wrap: anywhere; }
+  .pl-card .c { color: var(--muted); font-size: var(--fs-sm); }
+  /* a mock open: the whole screen, its toolbar over the running frame */
+  #mockview { position: fixed; inset: 0; z-index: 60; background: var(--sunken); display: none;
+              flex-direction: column; }
+  #mockview.open { display: flex; }
+  .mv-bar { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; background: var(--bg);
+            border-bottom: 1px solid var(--line); padding: max(var(--sp-2), env(safe-area-inset-top)) max(var(--sp-3), env(safe-area-inset-right)) var(--sp-2) max(var(--sp-3), env(safe-area-inset-left)); }
+  .mv-title { font-weight: var(--fw-semi); flex: 1 1 160px; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+              white-space: nowrap; }
+  .mv-title .m { color: var(--muted); font: var(--fs-xs) var(--mono); font-weight: var(--fw-regular); }
+  .mv-bar select { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-md);
+                   font: inherit; font-size: var(--fs-sm); padding: var(--sp-1) var(--sp-2); min-height: var(--tap); }
+  .mv-bar .seg button { min-height: var(--tap); }
+  .mv-from { font-size: var(--fs-xs); color: var(--muted); }
+  .mv-from a { color: var(--gold); cursor: pointer; }
+  .mv-body { flex: 1; display: flex; min-height: 0; }
+  .mv-stage { flex: 1; overflow: auto; display: flex; justify-content: center; align-items: flex-start; min-width: 0;
+              padding: var(--sp-3); }
+  .mv-stage iframe { border: 1px solid var(--line); background: white; border-radius: var(--r-md);
+                     transform-origin: top left; flex: none; box-shadow: var(--el-2); }
+  .mv-side { width: min(340px, 100%); border-left: 1px solid var(--line); background: var(--bg); display: none;
+             flex-direction: column; padding: var(--sp-3); gap: var(--sp-2); overflow: auto; }
+  #mockview.comments .mv-side { display: flex; }
+  .mv-side h3 { margin: 0; font-size: var(--fs-base); }
+  .mv-note { background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--r-md);
+             padding: var(--sp-2) var(--sp-25); font-size: var(--fs-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .mv-note .m { display: block; color: var(--muted); font: var(--fs-2xs) var(--mono); margin-bottom: var(--sp-05); }
+  .mv-side textarea { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-md);
+                      font: inherit; font-size: var(--fs-base); min-height: calc(var(--tap) * 2.5); padding: var(--sp-2); resize: vertical; }
   /* the Trader view: read-only, drawn from trader's own status document */
   #tradermodal { position: fixed; inset: 0; background: var(--scrim); z-index: 40;
                  display: none; align-items: flex-start; justify-content: center; padding: var(--sp-8) var(--sp-4); }
@@ -3229,18 +3490,18 @@ PAGE = r"""<!doctype html>
      Tasks, Projects, Learnings, Trader and the forms are one kind of thing:
      a sheet over a dimmed backdrop, its title row stuck to the top while
      the rest scrolls under it, ✕ in that row. */
-  #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box {
+  #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box {
     --box-pt: var(--sp-4); --box-px: var(--sp-6);
     padding: 0 var(--box-px) var(--sp-6); box-shadow: var(--el-3); overscroll-behavior: contain; }
   #fmodal .fbox { box-shadow: var(--el-3); border-color: var(--line); overscroll-behavior: contain; }
-  :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal) .box > h2 { position: sticky; top: 0; z-index: 3; background: var(--bg);
+  :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal) .box > h2 { position: sticky; top: 0; z-index: 3; background: var(--bg);
               display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap;
               margin: 0 calc(-1 * var(--box-px)) var(--sp-3);
               padding: var(--box-pt) calc(var(--box-px) + var(--tap) + var(--sp-2)) var(--sp-3) var(--box-px);
               border-bottom: 1px solid var(--line-soft); font-weight: var(--fw-semi); }
   /* ✕ rides the title row: in the flow but taking no room (a float beside
      a flex title would push the title's full-bleed edge in), stuck with it */
-  :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal) .box > .xclose { --xtop: calc(var(--box-pt) - var(--sp-05)); position: sticky; top: var(--xtop); z-index: 4;
+  :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal) .box > .xclose { --xtop: calc(var(--box-pt) - var(--sp-05)); position: sticky; top: var(--xtop); z-index: 4;
                    float: none; display: flex; width: var(--tap);
                    margin: var(--xtop) 0 calc(-1 * (var(--tap) + var(--xtop))) auto; }
   input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
@@ -3286,9 +3547,9 @@ PAGE = r"""<!doctype html>
   @keyframes toast-out { to { opacity: 0; transform: translate(-50%, 10px) scale(.98); } }
   /* a sheet opening: the backdrop fades, the sheet rises (a full-height
      sheet slides up on a phone); the panel over the board slides in */
-  #taskmodal, #boardmodal, #learnmodal, #tradermodal, #fmodal, #alertsheet.open {
+  #taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #fmodal, #alertsheet.open {
     animation: fade-in var(--dur-2) var(--ease-std); }
-  #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #fmodal .fbox {
+  #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #fmodal .fbox {
     animation: sheet-in var(--dur-3) var(--ease-out); }
   #bdetail { animation: from-right var(--dur-3) var(--ease-out); box-shadow: var(--el-3); }
   /* ...and closing: a copy of it (closeSheet) leaves the way it came */
@@ -3482,16 +3743,16 @@ PAGE = r"""<!doctype html>
     .listtop { display: none; }      /* Needs you and + New thread live in the sidebar */
 
     /* the panels are pages beside the sidebar: no backdrop, no floating box */
-    #taskmodal, #boardmodal, #learnmodal, #tradermodal { left: var(--side-w); top: var(--head-h); padding: 0;
+    #taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal { left: var(--side-w); top: var(--head-h); padding: 0;
       background: var(--bg); align-items: stretch; justify-content: stretch; z-index: 40; }
-    #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box {
+    #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box {
       --box-pt: var(--sp-4); --page-max: var(--doc-max);
       --box-px: max(var(--sp-8), calc((100vw - var(--side-w) - var(--page-max)) / 2));
       width: 100%; max-width: none; max-height: none; height: 100%; border: 0; border-radius: 0; box-shadow: none;
       animation: view-in var(--dur-2) var(--ease-out); --view-dx: 0px; }
-    #boardmodal .box, #tradermodal .box { --page-max: var(--wide-max); }
+    #boardmodal .box, #tradermodal .box, #playmodal .box { --page-max: var(--wide-max); }
     #boardmodal .box.pagemode { --page-max: var(--doc-max); }
-    :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal) .box > h2 { font-size: var(--fs-xl); }
+    :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal) .box > h2 { font-size: var(--fs-xl); }
     .bcols { grid-template-columns: repeat(5, minmax(0, 1fr)); overflow-x: visible; }
     .bfilters input { width: auto; flex: 0 1 320px; }
     .pcards { grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); gap: var(--sp-4); }
@@ -3776,20 +4037,30 @@ PAGE = r"""<!doctype html>
     #composer label.attach { padding: 0; }
 
     /* panels: whole-screen sheets, scrolling inside, closed by their ✕ */
-    #taskmodal, #boardmodal, #learnmodal, #tradermodal, #fmodal { padding: 0; }
-    #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #fmodal .fbox {
+    #taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #fmodal { padding: 0; }
+    #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #fmodal .fbox {
       width: 100%; max-width: 100%; height: 100%; max-height: none; border-radius: 0;
       border: 0; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; box-shadow: none;
       padding: var(--safe-t) var(--safe-r) calc(var(--sp-5) + var(--safe-b)) var(--safe-l);
       animation-name: sheet-up; }
-    #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box {
+    #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box {
       --box-pt: var(--safe-t); --box-px: var(--safe-l); padding-top: 0; }
     .sheet-ghost > .box, .sheet-ghost > .fbox { animation-name: sheet-down !important; }
-    #taskmodal h2, #boardmodal h2, #learnmodal h2, #tradermodal h2 { font-size: var(--fs-xl); gap: var(--sp-2); }
-    :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal) .box > h2 { min-height: calc(var(--box-pt) + var(--tap) + var(--sp-25)); padding-right: calc(var(--box-px) + var(--tap)); }
+    #taskmodal h2, #boardmodal h2, #learnmodal h2, #tradermodal h2, #playmodal h2 { font-size: var(--fs-xl); gap: var(--sp-2); }
+    :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal) .box > h2 { min-height: calc(var(--box-pt) + var(--tap) + var(--sp-25)); padding-right: calc(var(--box-px) + var(--tap)); }
     #tradermodal .box { --box-px: max(var(--sp-3), var(--safe-l)); padding-left: max(var(--sp-3), var(--safe-l)); padding-right: max(var(--sp-3), var(--safe-r)); }
     .xclose { position: sticky; top: 0; z-index: 2; }
-    :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal) .box > .xclose { --xtop: calc(var(--box-pt) - var(--sp-05)); }
+    :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal) .box > .xclose { --xtop: calc(var(--box-pt) - var(--sp-05)); }
+    /* a mock on a phone: the frame takes the width, comments a sheet over it */
+    .mv-stage { padding: 0; }
+    .mv-stage iframe { border: 0; border-radius: 0; box-shadow: none; }
+    .mv-from { flex-basis: 100%; }
+    .mv-bar { gap: var(--sp-15); }
+    #mvcbtn .lbl { display: none; }
+    .mv-side { position: absolute; left: 0; right: 0; bottom: 0; width: auto; max-height: 60%; border-left: 0;
+               border-top: 1px solid var(--line); box-shadow: var(--el-3);
+               padding-bottom: calc(var(--sp-3) + env(safe-area-inset-bottom)); }
+    #mockview .mv-body { position: relative; }
     /* the Trader's tabs: one row, scrolled sideways inside itself */
     .tr-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: var(--sp-1) 0 var(--sp-2);
                overscroll-behavior-x: contain; }
@@ -3917,6 +4188,7 @@ PAGE = r"""<!doctype html>
     <button class="snitem" id="sn-threads" onclick="deskNav('threads')" title="Threads — the conversations">💬<span class="snl">Threads</span><span class="sncount" id="snc-threads"></span></button>
     <button class="snitem" id="sn-projects" onclick="deskNav('projects')" title="Projects — boards and backlogs">🗂<span class="snl">Projects</span></button>
     <button class="snitem" id="sn-trader" onclick="deskNav('trader')" title="Trader — read-only status">📈<span class="snl">Trader</span></button>
+    <button class="snitem" id="sn-playground" onclick="deskNav('playground')" title="Playground — mocks agents shared, running live">🧪<span class="snl">Playground</span><span class="sncount" id="snc-playground"></span></button>
     <button class="snitem" id="sn-tasks" onclick="deskNav('tasks')" title="Tasks — the work Silkworm manages">📋<span class="snl">Tasks</span><span class="sncount" id="snc-tasks"></span></button>
     <button class="snitem" id="sn-spend" onclick="deskNav('spend')" title="Spend — per project per week">💰<span class="snl">Spend</span></button>
     <button class="snitem" id="sn-learnings" onclick="deskNav('learnings')" title="Learnings — what threads are told">🧠<span class="snl">Learnings</span></button>
@@ -3949,6 +4221,7 @@ PAGE = r"""<!doctype html>
   <div class="hmore" onclick="closeMenu()">
   <button class="ghost hbtn" onclick="toggleLearn()" title="learnings">🧠<span class="lbl"> Learnings</span></button>
   <button class="ghost hbtn" onclick="toggleTrader()" title="trader: is it OK, and what is it doing (read-only)">📈<span class="lbl"> Trader</span></button>
+  <button class="ghost hbtn" onclick="togglePlay()" title="playground: mocks agents shared, running live">🧪<span class="lbl"> Playground</span></button>
   <button class="ghost hbtn wide" onclick="nameAllThreads()" title="name every untitled thread">✎ Name untitled</button>
   <button class="ghost hbtn" id="notifybtn" onclick="enableNotifications()" title="Enable notifications">🔔<span class="lbl" id="notifylbl"> Notify</span></button>
   <button class="ghost hbtn" id="notifyset" onclick="notifySettings()" title="notification settings: kinds, projects, quiet hours">🔕<span class="lbl"> Quiet hours</span></button>
@@ -3960,7 +4233,7 @@ PAGE = r"""<!doctype html>
 <div id="searchresults"></div>
 <div class="layout">
   <div class="listcol">
-    <div id="hometabs" class="seg" role="tablist"><button id="htinbox" class="on" role="tab" onclick="setHome('inbox')">Needs you<span id="inboxcount"></span></button><button id="htthreads" role="tab" onclick="setHome('threads')">Threads</button></div>
+    <div id="hometabs" class="seg" role="tablist"><button id="htinbox" class="on" role="tab" onclick="setHome('inbox')">Needs you<span id="inboxcount"></span></button><button id="htthreads" role="tab" onclick="setHome('threads')">Threads</button><button id="htplay" role="tab" onclick="togglePlay()" title="mocks agents shared">Playground</button></div>
     <div id="inboxphone" class="inbox"></div>
     <div class="listtop"><button class="ghost" id="homebtn" onclick="goHome()" title="what needs you">📥 Needs you<span id="homecount"></span></button><button class="act" onclick="newThreadForm()">+ New thread</button></div>
     <details id="dashm"><summary id="dashsum">📊 Stats</summary><div id="dashphone"></div></details>
@@ -4066,6 +4339,34 @@ PAGE = r"""<!doctype html>
 </div>
 <div id="bdetail"></div>
 <div id="fmodal" onclick="if(event.target.id==='fmodal')closeModal()"><div class="fbox" id="fbox"></div></div>
+<div id="playmodal" onclick="if(event.target.id==='playmodal')togglePlay()">
+  <div class="box">
+    <button class="ghost xclose" onclick="togglePlay()" title="close">✕</button>
+    <h2>🧪 Playground <span class="asof" id="plcount"></span></h2>
+    <div class="pl-bar"><select id="plproj" onchange="setPlayProject(this.value)" aria-label="project"><option value="*">All projects</option></select><span class="hint">Mocks agents shared with <code>silkworm mock publish</code>. Each runs sandboxed: it cannot reach the dashboard, its cookies or the network.</span></div>
+    <div id="pllist"><div class="hint">Reading the mocks…</div></div>
+  </div>
+</div>
+<div id="mockview" role="dialog" aria-label="mock" aria-hidden="true">
+  <div class="mv-bar">
+    <button class="ghost xclose" onclick="closeMock()" title="close (Esc)">✕</button>
+    <div class="mv-title" id="mvtitle"></div>
+    <div class="seg" id="mvwidth" role="tablist" aria-label="width"><button id="mvw-phone" role="tab" onclick="setMockWidth('phone')">📱 375</button><button id="mvw-desktop" role="tab" onclick="setMockWidth('desktop')">🖥 1280</button></div>
+    <select id="mvver" onchange="setMockVersion(this.value)" aria-label="version"></select>
+    <button class="ghost" id="mvcbtn" onclick="toggleMockComments()" title="comment">💬<span class="lbl"> Comment</span><span id="mvccount"></span></button>
+    <span class="mv-from" id="mvfrom"></span>
+  </div>
+  <div class="mv-body">
+    <div class="mv-stage" id="mvstage"></div>
+    <aside class="mv-side" id="mvside">
+      <h3>Comments</h3>
+      <div id="mvnotes"></div>
+      <textarea id="mvtext" placeholder="Your note — it goes to the thread that made this mock"></textarea>
+      <button class="act" id="mvsend" onclick="sendMockComment()">Send to thread</button>
+      <div class="hint" id="mvstatus" role="status"></div>
+    </aside>
+  </div>
+</div>
 <div id="tradermodal" onclick="if(event.target.id==='tradermodal')toggleTrader()">
   <div class="box">
     <button class="ghost xclose" onclick="toggleTrader()" title="close">✕</button>
@@ -4754,10 +5055,11 @@ function unreadOf(s) {
 // Something over the open thread: a panel, a form, the alerts, the image
 // viewer, the attachments drawer. The thread under it is not being read.
 function threadCovered() {
-  for (const id of ["fmodal", "taskmodal", "boardmodal", "learnmodal", "tradermodal"]) {
+  for (const id of ["fmodal", "taskmodal", "boardmodal", "learnmodal", "tradermodal", "playmodal"]) {
     const el = document.getElementById(id);
     if (el && el.style.display === "flex") return true;
   }
+  if (mockIsOpen()) return true;
   const sheet = document.getElementById("alertsheet");
   return !!(sheet && sheet.classList.contains("open")) || viewerIsOpen() || drawerIsOpen();
 }
@@ -7439,6 +7741,213 @@ async function delLearning(id) {
   const r = await learnCall({action: "delete", id});
   if (r.ok) renderLearnings();
 }
+
+// --- the Playground ---
+// Mocks agents published (`silkworm mock publish`, mocks.py), newest first,
+// each opening over the whole screen and running live. A mock is untrusted
+// code: it runs only in playFrame's iframe, sandboxed to scripts alone --
+// never allow-same-origin, which would give it this page's origin, cookies
+// and /api -- from /mocks/raw/, whose every response carries the CSP that
+// blocks all its connections (visualizer.MOCK_CSP). Nothing of a mock is
+// ever put into this page itself.
+const MOCK_SANDBOX = "allow-scripts";
+const MOCK_WIDTHS = {phone: 375, desktop: 1280};
+let playAnswer = null, playProject = null, mockOpen = null, playAsk = 0;
+function playIsOpen() { return panelOpen("playmodal"); }
+function mockIsOpen() {
+  const v = document.getElementById("mockview");
+  return !!(v && v.classList && v.classList.contains("open"));
+}
+function togglePlay() {
+  const m = document.getElementById("playmodal");
+  const open = !playIsOpen();
+  showSheet(m, open);
+  if (open) { skelIfEmpty(document.getElementById("pllist"), "row", 3); refreshPlay(); }
+}
+function setPlayProject(v) { playProject = v === "*" ? null : v; drawPlay(); return refreshPlay(); }
+async function refreshPlay() {
+  const ask = ++playAsk;
+  let a;
+  try { a = await readJSON("/api/mocks"); }
+  catch (e) { a = {ok: false, error: "the dashboard did not answer (" + (e && e.message || e) + ")", mocks: []}; }
+  if (ask !== playAsk) return a;
+  playAnswer = a || {ok: false, error: "no answer", mocks: []};
+  drawPlay();
+  return playAnswer;
+}
+function playMocks() {
+  const all = (playAnswer && playAnswer.mocks) || [];
+  return playProject === null ? all : all.filter(m => (m.project || "") === playProject);
+}
+function mockThreadTitle(key) {
+  const s = key && lastSessions.find(x => x.key === key);
+  return s && s.title ? s.title : "";
+}
+function playCard(m) {
+  const last = (m.versions || [])[m.versions.length - 1] || {};
+  const n = (m.versions || []).length, c = (m.comments || []).length;
+  const from = m.task ? m.task : m.thread ? (mockThreadTitle(m.thread) || "a thread") : "";
+  return `<button class="pl-card" data-mock="${esc(m.id)}" onclick="openMock(this.dataset.mock)">`
+    + `<span class="t">${esc(m.title || m.id)}</span>`
+    + `<span class="m">${esc(m.project || "no project")} · v${n} · ${age(m.updated || last.created || 0)}</span>`
+    + `<span class="c">${n > 1 ? n + " versions" : "1 version"}${c ? " · 💬 " + c : ""}${from ? " · from " + esc(from) : ""}</span>`
+    + `</button>`;
+}
+function drawPlay() {
+  const a = playAnswer || {};
+  const sel = document.getElementById("plproj");
+  if (sel) {
+    const opts = [["*", "All projects"]].concat((a.projects || []).map(p => [p, p || "No project"]));
+    const want = playProject === null ? "*" : playProject;
+    setHTML(sel, opts.map(([v, l]) => `<option value="${esc(v)}"${v === want ? " selected" : ""}>${esc(l)}</option>`).join(""));
+    sel.value = want;
+  }
+  const list = playMocks();
+  const cnt = document.getElementById("plcount");
+  if (cnt) cnt.textContent = a.ok ? list.length + (list.length === 1 ? " mock" : " mocks") : "";
+  const side = document.getElementById("snc-playground");
+  if (side) side.textContent = "";
+  const el = document.getElementById("pllist");
+  if (!el) return;
+  if (!a.ok) { setHTML(el, `<div class="hint">Can't read the mocks: ${esc(a.error || "unknown")}</div>`); return; }
+  if (!list.length) {
+    setHTML(el, `<div class="hint">${playProject === null ? "No mocks yet." : "No mocks in this project."} `
+      + `An agent shares one with <code>silkworm mock publish &lt;file-or-dir&gt; --title "…"</code>.</div>`);
+    return;
+  }
+  setHTML(el, `<div class="pl-grid">${list.map(playCard).join("")}</div>`);
+}
+// The frame a mock runs in: nothing else ever holds one.
+function playFrame(url, w) {
+  return `<iframe id="mvframe" sandbox="${MOCK_SANDBOX}" referrerpolicy="no-referrer" `
+    + `src="${esc(url)}" title="mock" style="width:${w}px"></iframe>`;
+}
+async function openMock(id, v, w, comments) {
+  if (!playAnswer || !(playAnswer.mocks || []).some(m => m.id === id)) await refreshPlay();
+  const m = ((playAnswer && playAnswer.mocks) || []).find(x => x.id === id);
+  if (!m) { toast("No mock " + id + " (unpublished, or another dashboard's)"); return; }
+  const vs = (m.versions || []).map(x => x.v);
+  const want = parseInt(v, 10);
+  mockOpen = {id, v: vs.includes(want) ? want : vs[vs.length - 1],
+              w: MOCK_WIDTHS[w] ? w : (desk() ? "desktop" : "phone")};
+  const view = document.getElementById("mockview");
+  view.classList.add("open");
+  if (view.setAttribute) view.setAttribute("aria-hidden", "false");
+  view.classList.toggle("comments", !!comments);
+  mvSay("");
+  drawMock(true);
+}
+function mockRec() {
+  return mockOpen && ((playAnswer && playAnswer.mocks) || []).find(x => x.id === mockOpen.id);
+}
+function drawMock(reload) {
+  const m = mockRec();
+  if (!m) return;
+  const ver = (m.versions || []).find(x => x.v === mockOpen.v) || {};
+  document.getElementById("mvtitle").innerHTML = `${esc(m.title)} <span class="m">${esc(m.project || "no project")} · v${mockOpen.v}</span>`;
+  setHTML(document.getElementById("mvver"), (m.versions || []).slice().reverse().map(x =>
+    `<option value="${x.v}"${x.v === mockOpen.v ? " selected" : ""}>v${x.v} · ${age(x.created || 0)}</option>`).join(""));
+  document.getElementById("mvver").value = String(mockOpen.v);
+  for (const k of Object.keys(MOCK_WIDTHS)) {
+    const b = document.getElementById("mvw-" + k);
+    if (b) { b.className = k === mockOpen.w ? "on" : ""; if (b.setAttribute) b.setAttribute("aria-selected", String(k === mockOpen.w)); }
+  }
+  const task = ver.task || m.task, thread = ver.thread || m.thread;
+  const links = [];
+  if (task) links.push(`<a data-href="/?task=${encodeURIComponent(task)}" onclick="openFromMock(this.dataset.href)">task ${esc(task)}</a>`);
+  if (thread) links.push(`<a data-href="/?thread=${encodeURIComponent(thread)}" onclick="openFromMock(this.dataset.href)">${esc(mockThreadTitle(thread) || "its thread")}</a>`);
+  setHTML(document.getElementById("mvfrom"), links.length ? "made in " + links.join(" · ") : "made outside a thread");
+  const notes = (m.comments || []).slice().reverse();
+  setHTML(document.getElementById("mvnotes"), notes.length ? notes.map(c =>
+    `<div class="mv-note"><span class="m">v${c.v} · ${age(c.at || 0)}</span>${esc(c.text || "")}</div>`).join("")
+    : `<div class="hint">No comments yet.</div>`);
+  const cc = document.getElementById("mvccount");
+  if (cc) cc.textContent = (m.comments || []).length ? " (" + m.comments.length + ")" : "";
+  const stage = document.getElementById("mvstage"), w = MOCK_WIDTHS[mockOpen.w];
+  const f = document.getElementById("mvframe");
+  if (reload || !f || f.dataset.src !== ver.url) {
+    stage.innerHTML = playFrame(ver.url || "about:blank", w);
+    const nf = document.getElementById("mvframe");
+    if (nf) nf.dataset.src = ver.url || "";
+  }
+  fitMock();
+}
+// The frame at its width; narrower than that, scaled down to fit the stage
+// (a 1280 layout on a phone), never stretched.
+function fitMock() {
+  const f = document.getElementById("mvframe"), stage = document.getElementById("mvstage");
+  if (!f || !stage || !mockOpen) return;
+  const w = MOCK_WIDTHS[mockOpen.w];
+  const pad = phone() ? 0 : 24;
+  const room = Math.max(1, (stage.clientWidth || w) - pad), tall = Math.max(200, (stage.clientHeight || 600) - pad);
+  const k = Math.min(1, room / w);
+  f.style.width = w + "px";
+  f.style.height = Math.round(tall / k) + "px";
+  f.style.transform = k < 1 ? `scale(${k})` : "none";
+  // A scaled element keeps its layout box: what it would have taken unscaled.
+  f.style.marginRight = k < 1 ? Math.round(w * k - w) + "px" : "0";
+  f.style.marginBottom = k < 1 ? Math.round(tall - tall / k) + "px" : "0";
+}
+if (typeof window !== "undefined" && window.addEventListener)
+  window.addEventListener("resize", () => { if (mockIsOpen()) fitMock(); });
+function setMockWidth(w) { if (mockOpen && MOCK_WIDTHS[w]) { mockOpen.w = w; drawMock(false); } }
+function setMockVersion(v) { if (mockOpen) { mockOpen.v = parseInt(v, 10); drawMock(true); } }
+function toggleMockComments() {
+  const view = document.getElementById("mockview");
+  view.classList.toggle("comments");
+  fitMock();
+  if (view.classList.contains("comments")) { const t = document.getElementById("mvtext"); if (t && t.focus && !phone()) t.focus(); }
+}
+function closeMock() {
+  const view = document.getElementById("mockview");
+  if (!view) return;
+  view.classList.remove("open", "comments");
+  if (view.setAttribute) view.setAttribute("aria-hidden", "true");
+  // The mock stops running: its frame goes with the view.
+  const stage = document.getElementById("mvstage");
+  if (stage) stage.innerHTML = "";
+  mockOpen = null;
+}
+function openFromMock(href) {
+  closeMock();
+  if (playIsOpen()) togglePlay();
+  openTarget(href);
+}
+// Your note: kept on the mock, and posted into the thread that made it --
+// through /api/send, the dashboard's own send, so it is a message there like
+// any you type.
+// Said in the comments panel: the toast sits under the open mock.
+function mvSay(msg) { const el = document.getElementById("mvstatus"); if (el) el.textContent = msg; }
+async function sendMockComment() {
+  const m = mockRec(), box = document.getElementById("mvtext"), btn = document.getElementById("mvsend");
+  const text = box ? box.value.trim() : "";
+  if (!m || !text) return;
+  btn.disabled = true; mvSay("Sending…");
+  try {
+    let r;
+    try {
+      const res = await fetch("/api/mocks", {method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({action: "comment", id: m.id, v: mockOpen.v, text})});
+      r = await res.json();
+    } catch (e) { r = {ok: false, error: "could not reach the dashboard"}; }
+    if (!r.ok) { mvSay("Not saved: " + (r.error || "unknown")); return; }
+    const thread = r.thread || m.thread;
+    if (thread) {
+      // Your words and the mock's id -- never its title, which the agent
+      // chose -- and sent without your grant (mock_comment; see /api/send).
+      const sent = await sendOnce({key: thread, client_id: newClientId(), mock_comment: true,
+        text: `💬 Comment on mock ${m.id} v${mockOpen.v} (Playground):\n\n${text}`});
+      mvSay(sent.ok ? "Comment sent to its thread" : "Saved, but not sent to the thread: " + (sent.error || "unknown"));
+    } else mvSay("Saved (no thread made this mock, so it went nowhere else)");
+    box.value = "";
+    await refreshPlay();
+    drawMock(false);
+  } finally { btn.disabled = false; }
+}
+if (typeof document !== "undefined" && document.addEventListener)
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && mockIsOpen() && !typingIn(e.target)) { e.preventDefault(); closeMock(); if (desk()) deskSync(); }
+  });
 
 // --- trader ---
 // Read-only: trader's scripts/trader_status.py prints one status document, the
@@ -10239,6 +10748,8 @@ if (window.addEventListener)
 //   ?view=project&slug=<slug>[&sec=<section>]  the project's own page, at a section
 //   ?view=board&slug=<slug | all | unfiled>  its board, every project's, or the unfiled lane's
 //   ?view=trader[&tab=sleeves|activity|plumbing|shadow]
+//   ?view=playground[&project=<slug>][&mock=<id>[&v=<n>][&w=phone|desktop][&comments=1]]
+//                                         the mocks agents shared; one running full-screen
 //   ?view=spend[&sec=weeks|top|roles]     what was spent, per project per week
 //   ?card=<task id>                       a task's detail, over the board
 //   ?modal=new-thread | new-project | new-task | settings&slug= | release&slug= | alerts
@@ -10340,6 +10851,10 @@ async function openLink(q) {
   } else if (view === "trader") {
     traderTab = trTabName(q.get("tab") || "");
     if (!traderIsOpen()) toggleTrader(); else trTab(traderTab);
+  } else if (view === "playground") {
+    playProject = q.has("project") ? q.get("project") : null;
+    if (!playIsOpen()) togglePlay(); else refreshPlay();
+    if (q.get("mock")) await openMock(q.get("mock"), q.get("v"), q.get("w"), !!q.get("comments"));
   }
   if (card) openCard(card);
   if (modal === "new-thread") newThreadForm();
@@ -10597,9 +11112,10 @@ function store() {
 // filled in, files picked, a message still on its way -- or any panel open,
 // since the reload brings back only the thread (a task opened from a
 // notification, say, which is exactly how an idle app comes back).
-const PANELS = ["fmodal", "taskmodal", "boardmodal", "learnmodal", "tradermodal"];
+const PANELS = ["fmodal", "taskmodal", "boardmodal", "learnmodal", "tradermodal", "playmodal"];
 function midTask() {
   if (staged.reply.length || staged.nt.length) return true;
+  if (mockIsOpen()) return true;
   for (const id of PANELS) {
     const el = document.getElementById(id);
     if (el && el.style.display === "flex") return true;
@@ -10689,7 +11205,7 @@ function panelOpen(id) {
 }
 // Which list j/k walk when no panel is open: Needs you (home) or the threads.
 let deskRegion = "inbox", kselKey = "";
-const DESK_SECTIONS = ["inbox", "threads", "projects", "trader", "tasks", "spend", "learnings"];
+const DESK_SECTIONS = ["inbox", "threads", "projects", "trader", "playground", "tasks", "spend", "learnings"];
 // The sidebar item for what is on screen.
 function deskSection() {
   if (boardIsOpen()) {
@@ -10699,6 +11215,7 @@ function deskSection() {
   }
   if (panelOpen("taskmodal")) return "tasks";
   if (traderIsOpen()) return "trader";
+  if (playIsOpen()) return "playground";
   if (panelOpen("learnmodal")) return "learnings";
   return active ? "threads" : "inbox";
 }
@@ -10707,6 +11224,7 @@ function closePanels(keep) {
   if (keep !== "tasks" && panelOpen("taskmodal")) showSheet(document.getElementById("taskmodal"), false);
   if (keep !== "board" && boardIsOpen()) { closeBoard(); taskPageId = null; spendOpen = false; }
   if (keep !== "trader" && traderIsOpen()) toggleTrader();
+  if (keep !== "playground" && playIsOpen()) togglePlay();
   if (keep !== "learnings" && panelOpen("learnmodal")) toggleLearn();
   closeCtx();
 }
@@ -10730,6 +11248,7 @@ function deskNav(k) {
     }
   } else if (k === "spend") { closePanels("board"); openSpend(); }
   else if (k === "trader") { closePanels("trader"); if (!traderIsOpen()) toggleTrader(); }
+  else if (k === "playground") { closePanels("playground"); if (!playIsOpen()) togglePlay(); }
   else if (k === "learnings") { closePanels("learnings"); if (!panelOpen("learnmodal")) toggleLearn(); }
   deskSync();
 }
@@ -10756,6 +11275,10 @@ function deskQuery() {
   } else if (traderIsOpen()) {
     q.set("view", "trader");
     if (traderTab && traderTab !== "summary") q.set("tab", traderTab);
+  } else if (playIsOpen() || mockIsOpen()) {
+    q.set("view", "playground");
+    if (playProject !== null) q.set("project", playProject);
+    if (mockOpen) { q.set("mock", mockOpen.id); q.set("v", String(mockOpen.v)); q.set("w", mockOpen.w); }
   } else if (panelOpen("learnmodal")) q.set("view", "learnings");
   else if (active) q.set("thread", active.key);
   // The viewer, over what it was opened from: its file, to come back to.
@@ -10900,6 +11423,7 @@ function deskSearch() {
 // the search field close themselves (their own listeners); this goes first
 // (capture), only to stand back for them.
 function deskEscape(e) {
+  if (mockIsOpen()) return;          // its own Escape closes it (the Playground)
   const t = e.target;
   if (t && t.id === "search") return;
   if (typingIn(t)) { if (t.id !== "reply" && t.blur) t.blur(); return; }
@@ -10910,6 +11434,7 @@ function deskEscape(e) {
   if (document.body.classList.contains("tsplit")) { taskPageId = null; taskPageData = null; closeBoard(); return deskSync(); }
   if (boardIsOpen()) { closeBoard(); taskPageId = null; spendOpen = false; return deskSync(); }
   if (traderIsOpen()) { toggleTrader(); return deskSync(); }
+  if (playIsOpen()) { togglePlay(); return deskSync(); }
   if (panelOpen("learnmodal")) { toggleLearn(); return deskSync(); }
   if (panelOpen("taskmodal")) { toggleTasks(); return deskSync(); }
   if (kselKey) kSelect(null);
