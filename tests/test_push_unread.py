@@ -1651,7 +1651,38 @@ const order = () => byId("list").children.filter(c => M.cards.has && [...M.cards
   M.pend("tsk_x", false); M.pend("tsk_q", false); M.pend("tsk_y", true);
   await M.loadList(); await flushAsync();
   out.undoWaiting = lead(document.title);
-  M.unpend(); M.setInboxData(null);
+  M.unpend();
+  // Plans cleared here (Not now), through planClear itself. Waiting on the
+  // bot: the bot still counts it, the drawn inbox does not, nor the badge.
+  const planIt = (id, extra) => Object.assign({id, kind: "plan", label: "Ops plan", title: "The plan", line: "",
+    actions: [], at: 1, thread: "", entries: [{n: 1, command: "x"}]}, extra || {});
+  const tskX = {id: "tsk_x", kind: "approval", label: "A", title: "X", line: "", actions: []};
+  M.setInboxData({groups: [{project: "p", title: "P", items: [tskX, planIt("p1"), planIt("p2"), planIt("p3")]}]});
+  const was3 = answer;
+  let planAnswer = {ok: true};
+  answer = (url, b) => url === "/api/plan" ? planAnswer
+    : b && b.action === "inbox" ? new Error("kept") : was3(url, b);
+  let release; gate = new Promise(r => release = r);
+  let pr = M.planClear("p1");
+  const tick = async () => { const t = Date.now(); while (Date.now() < t + 3) await new Promise(r => setImmediate(r)); };
+  await tick(); M.badge(11); await tick(); out.planPending = lead(document.title);
+  gate = null; release(); await pr; await flushAsync();
+  // Answered: the poll from before it still had the plan, so it stays off ...
+  M.showUnreadTotal(); out.planAnsweredOldPoll = lead(document.title);
+  // ... and a poll since, which no longer has it, is the bot's count as it is.
+  await tick(); M.badge(10); out.planAnsweredNewPoll = lead(document.title);
+  // Refused: back on the count.
+  planAnswer = {ok: false, error: "no"};
+  await M.planClear("p2"); await flushAsync();
+  await tick(); M.badge(10); out.planRefused = lead(document.title);
+  // The × on a plan the bot no longer counts (answered): nothing taken off.
+  M.setPlanView({id: "p3", status: "answered", runnable: false, running: false, entries: []});
+  planAnswer = {ok: true}; gate = new Promise(r => release = r);
+  pr = M.planClear("p3");
+  await tick(); M.badge(10); out.planStale = lead(document.title);
+  gate = null; release(); await pr; await flushAsync();
+  M.setPlanView(null); answer = was3;
+  M.setInboxData(null);
   // The bot could not count this time (null): the last count is not kept.
   need = null; await M.loadList(); await flushAsync();
   out.needNull = lead(document.title);
@@ -1699,6 +1730,9 @@ def test_unread_dot_filter_and_badge_in_the_page():
   setInboxData(d) { inboxData = d; },
   pend(id, sent) { pendingGone.set(id, {id, sent}); },
   unpend() { pendingGone.clear(); },
+  planClear(id) { return planClear(id, "decline", planNow(planCard(id))); },
+  setPlanView(v) { planView = v; },
+  badge(need) { updateTaskBadge({}, need); },
   showUnreadTotal() { showUnreadTotal(lastSessions); }};"""
     d = Path(tempfile.mkdtemp())
     (d / "dash.js").write_text(js)
@@ -1717,6 +1751,12 @@ def test_unread_dot_filter_and_badge_in_the_page():
     check("and a later poll is the bot's count again", o["pollNewer"] == base + 11, o)
     check("an inbox item dismissed here, its Undo still showing, is off the bot's count "
           "(one sent already, or not on Needs you, is not)", o["undoWaiting"] == base + 11 - 1, o)
+    check("a plan cleared here, the bot not yet answering, is off the bot's count as the drawn inbox leaves it "
+          "out: the badge does not go back and forth with the polls", o["planPending"] == base + 10, o)
+    check("...answered, it stays off a poll from before the answer", o["planAnsweredOldPoll"] == base + 10, o)
+    check("...and a poll since (no plan) is the bot's count as it is", o["planAnsweredNewPoll"] == base + 10, o)
+    check("a refused clear puts it back on the count", o["planRefused"] == base + 10, o)
+    check("the × on a plan the bot no longer counts takes nothing off", o["planStale"] == base + 10, o)
     check("a poll whose bot could not count drops the last count for the task states",
           o["needNull"] == base + 3, o)
     check("a bot that sends no `need` leaves the task states, even after one that did",

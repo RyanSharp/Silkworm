@@ -4703,15 +4703,27 @@ let badgeShown = null;
 // is off screen; the inbox's drawn count wins when it came from the bot more
 // recently (it also leaves out what you just dismissed and can still undo).
 // The bot's count still has what you dismissed here and can still undo (it
-// is not sent until the Undo runs out), so those of the inbox's items are
-// taken off it. A bot that sends no `need` (older, or it could not count),
+// is not sent until the Undo runs out), and a plan you cleared here (Not now,
+// its ×) until the bot answers the clear, so those of the inbox's items are
+// taken off it -- as the drawn count leaves them out, or the badge would go
+// back and forth with each poll while the inbox is on screen. (Not every plan
+// the inbox leaves out: one it no longer offers -- answered, expired,
+// replaced -- the bot has stopped counting too.) A bot that sends no `need` (older, or it could not count),
 // leaves the task states alone, or the inbox's count when drawn in the last
 // two minutes, whichever is larger.
+// Plans cleared here (planClear) that the bot counted when cleared: plan id
+// -> when the bot's answer came (0 while it has not). Off its count until a
+// poll answered after that, which no longer has them.
+const planClearing = new Map();
 let needInbox = null, needInboxAt = 0, needTasks = 0, needServer = null, needServerAt = 0;
 function undoneHere() {
-  if (!inboxData || !pendingGone.size) return 0;
-  const ids = new Set(inboxItems(inboxData).map(it => it.id));
-  return [...pendingGone.values()].filter(q => !q.sent && ids.has(q.id)).length;
+  if (!inboxData || (!pendingGone.size && !planClearing.size)) return 0;
+  return inboxItems(inboxData).filter(it => {
+    const q = pendingGone.get(it.id);
+    if (q && !q.sent) return true;
+    const at = it.kind === "plan" ? planClearing.get(it.id) : undefined;
+    return at !== undefined && (at === 0 || needServerAt < at);
+  }).length;
 }
 function needsYouCount() {
   const inboxFresh = needInbox !== null && Date.now() - needInboxAt < 120000;
@@ -7044,6 +7056,7 @@ function updateTaskBadge(counts, inboxNeed) {
   // bot can no longer make must not hold the badge where it was.
   needServer = typeof inboxNeed === "number" ? inboxNeed : null;
   needServerAt = Date.now();
+  for (const [id, at] of planClearing) if (at && at <= needServerAt) planClearing.delete(id);
   if (lastSessions) showUnreadTotal(lastSessions);
 }
 async function refreshTaskBadge() {
@@ -9794,6 +9807,10 @@ async function planPress(el) {
 async function planClear(id, kind, c) {
   if (!id || (c && c.running)) return;
   planHidden.add(id);
+  // Only one the bot still counts (waiting for you): a spent, answered or
+  // expired plan's × clears what the bot already leaves out.
+  const counted = !!(c && c.runnable && !c.running);
+  if (counted) planClearing.set(id, 0);
   planTicks.delete(id);
   drawPlan();
   planAsk++;                 // a read sent before this press must not draw it back
@@ -9802,6 +9819,10 @@ async function planClear(id, kind, c) {
     r = await (await fetch("/api/plan", {method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({action: kind, plan_id: id})})).json();
   } catch (e) { r = {ok: false, error: "could not reach the dashboard"}; }
+  if (counted) {
+    if (r && r.ok) planClearing.set(id, Date.now());
+    else planClearing.delete(id);
+  }
   if (r && "plan" in r) planView = r.plan || null;
   if (!r || !r.ok) {
     planHidden.delete(id);
