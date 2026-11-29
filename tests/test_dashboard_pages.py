@@ -836,7 +836,7 @@ def test_dashboard_polls_without_redrawing():
                  "transcriptHead", "messageHtml", "drawerHtml", "openSession"):
         check(f"{name}() is defined", re.search(rf"function\s+{name}\b", js) is not None)
     check("the transcript's parts are in the page",
-          all(f'id="{i}"' in V.PAGE for i in ("thead", "tmsgs", "tlive", "attdrawer", "imgview")))
+          all(f'id="{i}"' in V.PAGE for i in ("thead", "tmsgs", "tlive", "attdrawer", "mview")))
     node = shutil.which("node")
     if not node:
         print("  … node not installed — cannot run the page's own javascript")
@@ -3801,12 +3801,11 @@ def test_dashboard_task_page_renders():
           "1-shot-375.png" in im and "<img " in im and "2-yours.png" not in im and "0-old.png" not in im
           and "notes.txt" not in im and "demo.mp4" not in im, im[:400])
     vi = sec(m, "videos")
-    check("its own videos play on the page: a player with a still, seekable source and its Download kept",
-          '<video controls playsinline preload="metadata"' in vi
-          and 'poster="/thumb?path=%2Fa%2F4-demo.mp4"' in vi
-          and 'src="/download?inline=1&amp;path=%2Fa%2F4-demo.mp4#t=0.1"' in vi
-          and 'href="/download?path=%2Fa%2F4-demo.mp4" download="demo.mp4"' in vi
-          and ">Download<" in vi and "3.0 MB" in vi
+    check("its own videos are tiles that open the viewer on the page's own media: still, play badge, name",
+          "<video" not in vi and 'class="athumb vtile" data-path="/a/4-demo.mp4" data-ctx="task"' in vi
+          and 'onclick="openMedia(this.dataset.path, this.dataset.ctx, true)"' in vi
+          and 'src="/thumb?path=%2Fa%2F4-demo.mp4"' in vi and 'class="vplay"' in vi
+          and "<figcaption>demo.mp4</figcaption>" in vi
           and "5-yours.mov" not in vi and "notes.txt" not in vi, vi[:600])
     co = sec(m, "cost")
     check("cost: the total with its reviews, each run and each review",

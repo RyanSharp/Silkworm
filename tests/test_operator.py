@@ -2059,6 +2059,7 @@ out.reopenPushes = pushed.length;
 P.closeSession();
 out.afterBack = {reading: classes.has("reading"), backs, active: P.getActive()};
 P.setActive({key: "k"}); P.showReading();
+history.state = null;                 // the system back lands on the list's entry
 winListeners.popstate();
 out.afterGesture = {reading: classes.has("reading"), active: P.getActive()};
 wide = true; pushed.length = 0;
@@ -2132,7 +2133,7 @@ globalThis.getComputedStyle = () => ({lineHeight: "22px", paddingTop: "10px", pa
 (0, eval)(__JS__ + `
 ;globalThis.__p = {chatItems, toolsLabel, chatHtml, drawChat, toggleTools, chatOpen, chatEls,
   toggleCall, callOpen, fmtMs, placeFiles, drawerHtml, openDrawer, closeDrawer, drawerIsOpen,
-  threadFiles, renderChips, addFiles, dropFile, staged, viewImage, closeViewer, viewerIsOpen,
+  threadFiles, renderChips, addFiles, dropFile, staged, openMedia, closeViewer, viewerIsOpen,
   alertParts, renderAlerts, alertCount: () => alertList.length, defaultKind, setKind,
   kind: () => threadKind, chatHead, growReply, jumpTo, keepEnd, cardHtml, freshAges, transcriptHead,
   answeredAgo: s => readCache.set("/api/sessions", {etag: "x", data: {}, at: Date.now() - s * 1000}),
@@ -2499,7 +2500,7 @@ P.drawChat(fbox, fmsgs, "s", files);
 const ub = fbox.children[0]._inner, ab = fbox.children[1]._inner, tb = fbox.children[2]._inner;
 out.inline = {
   noteGone: !ub.includes("The user attached") && ub.includes("what is wrong here?"),
-  thumb: /<button type="button" class="athumb" data-path="\/up\/1-shot.png"[^>]*onclick="viewImage\(this.dataset.path\)"/.test(ub)
+  thumb: /<button type="button" class="athumb" data-path="\/up\/1-shot.png"[^>]*onclick="openMedia\(this.dataset.path, this.dataset.ctx, true\)"/.test(ub)
          && ub.includes('src="/thumb?path=%2Fup%2F1-shot.png"') && ub.includes('loading="lazy"')
          && ub.includes('width="96" height="96"'),
   chip: ub.includes('<a class="fchip" href="/download?path=%2Fup%2F1-notes.txt" download="notes.txt"')
@@ -2511,8 +2512,9 @@ out.inline = {
 };
 // The viewer opens on the image, at full size, inline.
 P.setActive({key: "k"});
-P.viewImage("/art/2-fixed.png");
-out.viewer = {open: P.viewerIsOpen(), src: byId("imgviewimg").src, name: byId("imgviewname")._inner};
+P.openMedia("/art/2-fixed.png");
+out.viewer = {open: P.viewerIsOpen(), src: (byId("mviewstage").children[0] || {attrs: {}}).attrs.src,
+              name: byId("mviewname")._inner};
 P.closeViewer();
 out.viewerClosed = P.viewerIsOpen();
 // The header: Attachments (N), on a laptop and a phone.
@@ -2763,7 +2765,7 @@ def test_viz_phone_chat():
           all(o["inline"].values()), str(o["inline"]))
     check("an image opens the viewer at full size, inline, and closes",
           o["viewer"]["open"] and o["viewer"]["src"] == "/download?inline=1&path=%2Fart%2F2-fixed.png"
-          and "2 / 2" in o["viewer"]["name"] and o["viewerClosed"] is False, str(o["viewer"]))
+          and "2 of 2" in o["viewer"]["name"] and o["viewerClosed"] is False, str(o["viewer"]))
     check("the thread's header offers Attachments (N), on a phone and a laptop",
           'aria-label="Attachments (5)">📎 5<' in o["headFiles"]
           and "📎 Attachments (5)" in o["toolbarFiles"], o["headFiles"][-300:])
@@ -2781,7 +2783,7 @@ def test_viz_phone_chat():
           and re.search(r"\.athumb img \{[^}]*object-fit: cover; opacity: 0;", css) is not None)
     check("the drawer slides by transform, the viewer fades by opacity",
           re.search(r"#attdrawer \.box \{[^}]*transform: translateX\(100%\)", css) is not None
-          and re.search(r"#imgview \{[^}]*opacity: 0;", css) is not None)
+          and re.search(r"#mview \{[^}]*opacity: 0;", css) is not None)
     check("the thread's file list no longer sits under the chat", 'id="tfiles"' not in V.PAGE)
 
 

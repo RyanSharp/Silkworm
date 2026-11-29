@@ -1,16 +1,14 @@
 // The dashboard's video probe: injected by `bin/dashshots --video-probe` into
 // a copy of the dashboard (never the real one), ahead of the page's own
-// script. With ?vprobe=1 it waits for the page to draw its <video> players,
-// takes the first of each kind (.mp4, .mov, .m4v, .webm), and in the
-// browser's own player: plays it (muted, as a script may without a tap),
+// script. With ?vprobe=1 it waits for the thread's files, opens the first
+// video of each kind (.mp4, .mov, .m4v, .webm) in the dashboard's viewer, and
+// in the browser's own player there: plays it (muted, as a script may without a tap),
 // seeks to 60% of its length, and checks it plays on from there. Each
 // answer goes to the harness (the stand-in bot, __BOT__) as a JSON line, and
 // the lot is written over the page, for the screenshot.
 (function () {
   if (!/[?&]vprobe=1/.test(location.search)) return;
   const BOT = "__BOT__";
-  // Read now: the page takes its query off the address bar once it has it.
-  const DRAWER = /[?&]drawer=1/.test(location.search);
   const log = e => fetch(BOT + "/probe/log", {method: "POST", mode: "no-cors", body: JSON.stringify(e)})
     .catch(() => {});
   const sleep = ms => new Promise(ok => setTimeout(ok, ms));
@@ -36,38 +34,39 @@
   // come later anyway.
   addEventListener("DOMContentLoaded", async () => {
     try {
-      overlay(["video probe: waiting for the page's players…"]);
+      // Videos play in the viewer only: each kind's first is opened in it
+      // (from the thread's files, as its tile would), and probed there.
+      overlay(["video probe: waiting for the thread's files…"]);
       let vids = [];
       for (let i = 0; i < 240 && !vids.length; i++) {
         await sleep(250);
-        if (i % 8 === 0) overlay([`video probe: waiting for the page's players… ${i / 4}s`]);
-        vids = Array.from(document.querySelectorAll("video"));
-        // A thread whose transcript is gone is slow to say so, past the
-        // deep link's wait for &drawer=1: its files are read, so open it here.
-        if (!vids.length && i > 40 && DRAWER && typeof tview !== "undefined"
-            && (tview.files || []).length && typeof openDrawer === "function" && !drawerIsOpen()) openDrawer();
+        if (i % 8 === 0) overlay([`video probe: waiting for the thread's files… ${i / 4}s`]);
+        if (typeof tview !== "undefined" && typeof isVideo === "function")
+          vids = (tview.files || []).filter(f => f.exists && isVideo(f));
       }
       const kinds = {};
-      for (const v of vids) {
-        const m = (v.getAttribute("src") || "").match(/\.(mp4|mov|m4v|webm)#/i);
-        if (m && !kinds[m[1].toLowerCase()]) kinds[m[1].toLowerCase()] = v;
+      for (const f of vids) {
+        const m = (f.name || "").match(/\.(mp4|mov|m4v|webm)$/i);
+        if (m && !kinds[m[1].toLowerCase()]) kinds[m[1].toLowerCase()] = f;
       }
-      const lines = [`video probe: ${vids.length} players on the page`];
+      const lines = [`video probe: ${vids.length} videos in the thread`];
       if (!vids.length) {
-        // What the page had got to (its globals: one lexical scope for all
-        // classic scripts), so a probe that found nothing says why.
         const t = typeof tview !== "undefined" ? tview : {};
         lines.push("open: " + (typeof active !== "undefined" && active ? active.key : "none")
                    + ` · read: key ${t.key} cursor ${t.cursor} error ${t.error} busy ${t.busy}`
-                   + ` files ${(t.files || []).length} · drawer ${typeof drawerIsOpen === "function" && drawerIsOpen()}`);
+                   + ` files ${(t.files || []).length}`);
       }
       overlay(lines);
       const results = [];
-      for (const [kind, v] of Object.entries(kinds)) {
-        const name = decodeURIComponent((v.getAttribute("src").match(/path=([^#&]+)/) || ["", ""])[1]).split("/").pop();
+      for (const [kind, f] of Object.entries(kinds)) {
+        const name = f.name;
         const r = {kind, name};
+        openMedia(f.path, "thread");
+        await sleep(300);
+        const v = viewerVideo();
+        r.viewer = viewerIsOpen() && !!v;
+        if (!v) { r.ok = false; results.push(r); log({phase: "video", ...r}); lines.push(`✘ .${kind} ${name}: no player in the viewer`); continue; }
         v.muted = true;
-        if (v.scrollIntoView) v.scrollIntoView({block: "center"});
         if (v.readyState < 1) r.metadata = await once(v, "loadedmetadata", 30000);
         r.duration = r1(v.duration);
         try { await v.play(); r.played = true; } catch (e) { r.played = false; r.play_error = String(e); }
@@ -83,7 +82,7 @@
         v.pause();
         r.ready_state = v.readyState;
         r.error = v.error ? v.error.code : null;
-        r.ok = !!(r.played && r.seeked && r.played_to > 0.1 && Math.abs(v.currentTime - target) < 3
+        r.ok = !!(r.viewer && r.played && r.seeked && r.played_to > 0.1 && Math.abs(v.currentTime - target) < 3
                   && r.after > r.seeked_to && r.error === null);
         results.push(r);
         log({phase: "video", ...r});

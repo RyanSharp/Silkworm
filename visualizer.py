@@ -13,6 +13,7 @@ import gzip
 import hashlib
 import json
 import os
+import stat
 import re
 import socket
 import socketserver
@@ -1297,8 +1298,83 @@ def artifacts(key: str) -> list[dict]:
         out.append({**rec, "exists": p.is_file(),
                     "size": p.stat().st_size if p.is_file() else 0,
                     "image": p.suffix.lower() in INLINE_IMAGES,
-                    "video": p.suffix.lower() in INLINE_VIDEOS})
+                    "video": p.suffix.lower() in INLINE_VIDEOS,
+                    **({"duration": d} if (d := video_duration(p)) else {})})
     return out
+
+
+#: Durations already read, by path, mtime and size: a thread's files are
+#: polled, and a recording does not change.
+_DURATIONS: dict = {}
+
+
+def video_duration(p: Path) -> float | None:
+    """A .mp4/.m4v/.mov's length in seconds, from its movie header (moov's
+    mvhd atom -- at the start or, as a screen recording has it, after the
+    media); None for anything else, or a file it cannot read. Never more
+    than a few small reads, whatever the file's size."""
+    if p.suffix.lower() not in (".mp4", ".m4v", ".mov"):
+        return None
+    try:
+        st = p.stat()
+    except OSError:
+        return None
+    if not stat.S_ISREG(st.st_mode):
+        return None
+    key = (str(p), st.st_mtime_ns, st.st_size)
+    if key in _DURATIONS:
+        return _DURATIONS[key]
+    out = None
+    try:
+        with p.open("rb") as fh:
+            out = _mvhd_seconds(fh, 0, st.st_size, depth=0)
+    except (OSError, ValueError):
+        out = None
+    if len(_DURATIONS) > 2000:
+        _DURATIONS.clear()
+    _DURATIONS[key] = out
+    return out
+
+
+def _mvhd_seconds(fh, start: int, end: int, depth: int) -> float | None:
+    """The movie header's duration among the atoms from `start` to `end`,
+    looking inside moov (one level down) only."""
+    pos, seen = start, 0
+    while pos + 8 <= end and seen < 4096:
+        seen += 1
+        fh.seek(pos)
+        head = fh.read(8)
+        if len(head) < 8:
+            return None
+        size, kind = int.from_bytes(head[:4], "big"), head[4:8]
+        body = pos + 8
+        if size == 1:
+            big = fh.read(8)
+            if len(big) < 8:
+                return None
+            size, body = int.from_bytes(big, "big"), pos + 16
+        elif size == 0:
+            size = end - pos
+        if size < body - pos or pos + size > end:
+            return None
+        if kind == b"moov" and depth == 0:
+            return _mvhd_seconds(fh, body, pos + size, depth + 1)
+        if kind == b"mvhd" and depth == 1:
+            fh.seek(body)
+            v = fh.read(32)
+            if len(v) < 20:
+                return None
+            if v[0] == 1:
+                if len(v) < 32:
+                    return None
+                scale, dur = int.from_bytes(v[20:24], "big"), int.from_bytes(v[24:32], "big")
+            else:
+                scale, dur = int.from_bytes(v[12:16], "big"), int.from_bytes(v[16:20], "big")
+            if not scale or dur in (0, 0xFFFFFFFF, 0xFFFFFFFFFFFFFFFF):
+                return None
+            return round(dur / scale, 2)
+        pos += size
+    return None
 
 
 def allowed_download(path_str: str) -> Path | None:
@@ -2039,8 +2115,8 @@ PAGE = r"""<!doctype html>
     --bad: #DC5A87;  --bad-soft: #DC5A871F;  --bad-line: #DC5A8799;   /* 4.5:1 on --bg */
     --info: #2D9FD0; --info-soft: #2D9FD01F; --info-line: #2D9FD077;
     --on-bad: #FFFFFF; --on-sem: #1A0A1C;          /* ink on a solid semantic fill */
-    /* the image viewer is black in either theme */
-    --viewer: #000000EE; --viewer-fade: #000000CC; --viewer-btn: #00000066;
+    /* the media viewer is black in either theme, its words and buttons white */
+    --viewer: #000000; --viewer-fade: #000000CC; --viewer-btn: #0000008C; --viewer-ink: #FFFFFF;
     --c-cache: var(--accent-deep); --c-fresh: var(--info); --c-out: var(--bad);
     --chart-1: #6FB4E8; --chart-2: #C9A8CC; --chart-ax: #B9A3BC;
     /* categorical series, in this fixed order (the spend view's projects);
@@ -2453,20 +2529,18 @@ PAGE = r"""<!doctype html>
   .fchip .fdir, .fchip .fsize { flex: none; color: var(--quiet); font-size: var(--fs-2xs);
                                 font-family: var(--mono); }
   .fchip.gone { opacity: .5; }
-  /* a video: a player where it was sent, its name and Download underneath */
-  .avid { margin: 0; flex: 0 1 auto; width: min(360px, 100%); display: flex; flex-direction: column;
-          gap: var(--sp-05); min-width: 0; }
-  .avid video { display: block; width: 100%; max-height: 60vh; background: var(--sunken);
-                border: 1px solid var(--line); border-radius: var(--r-lg); }
-  .avid figcaption { display: flex; align-items: baseline; gap: var(--sp-15); min-width: 0;
-                     font-size: var(--fs-2xs); color: var(--muted); }
-  .avid .fname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
-  .avid .fsize { flex: none; color: var(--quiet); font-family: var(--mono); }
-  .avid .vdl { flex: none; color: var(--gold); text-decoration: none; }
-  .avid .vdl:hover { text-decoration: underline; }
-  .dvids, .tpvids { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
-                    gap: var(--sp-25); }
-  .dvids .avid, .tpvids .avid { width: 100%; }
+  /* a video: its still, a play badge, its length -- the viewer plays it */
+  .athumb.vtile { position: relative; cursor: pointer; background: var(--sunken); }
+  .vtile .vplay { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+                  width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center;
+                  justify-content: center; padding-left: 3px; background: var(--viewer-btn); color: var(--viewer-ink);
+                  box-shadow: 0 0 0 1.5px var(--viewer-ink);
+                  font-size: var(--fs-md); line-height: 1; pointer-events: none; }
+  .vtile .vdur { position: absolute; right: var(--sp-05); bottom: var(--sp-05); padding: 1px var(--sp-1);
+                 border-radius: var(--r-sm); background: var(--viewer-btn); color: var(--viewer-ink);
+                 font: var(--fw-semi) var(--fs-2xs)/1.3 var(--mono); pointer-events: none; }
+  .fchip .ftype { flex: none; color: var(--muted); font-size: var(--fs-2xs); font-family: var(--mono);
+                  border: 1px solid var(--line); border-radius: var(--r-sm); padding: 0 var(--sp-05); }
   /* the thread's files, newest first: a drawer from the right (a sheet from
      the bottom on a phone), sliding by transform */
   #attdrawer { position: fixed; inset: 0; z-index: 46; background: transparent; visibility: hidden;
@@ -2492,25 +2566,37 @@ PAGE = r"""<!doctype html>
               padding: var(--sp-1) 0; border-bottom: 1px solid var(--line2); min-width: 0; }
   .dlist .fchip { max-width: 70%; }
   .dlist .dwhen { font-size: var(--meta-fs); color: var(--quiet); white-space: nowrap; }
-  /* the viewer: one image at the screen's size */
-  #imgview { position: fixed; inset: 0; z-index: 60; background: var(--viewer); display: flex;
-             flex-direction: column; align-items: center; justify-content: center;
-             opacity: 0; visibility: hidden;
-             transition: opacity var(--t) var(--ease), visibility 0s linear var(--t); }
-  #imgview.open { opacity: 1; visibility: visible; transition-delay: 0s; }
-  #imgview img { max-width: 100%; max-height: calc(100% - 64px); object-fit: contain;
-                 transform: scale(.97); transition: transform var(--t) var(--ease); }
-  #imgview.open img { transform: none; }
-  #imgview .vbar { position: absolute; top: 0; left: 0; right: 0; display: flex; gap: var(--sp-2);
-                   align-items: center; padding: max(var(--sp-25), env(safe-area-inset-top)) var(--sp-3) var(--sp-25);
-                   background: linear-gradient(var(--viewer-fade), transparent); }
-  #imgview .vbar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis;
-                        white-space: nowrap; font-size: var(--fs-md); }
-  #imgview .vbar a, #imgview .vbar button { color: var(--ink); min-height: 40px; min-width: 40px; }
-  #imgview .vnav { position: absolute; top: 50%; transform: translateY(-50%); font-size: var(--fs-glyph);
-                   background: var(--viewer-btn); border: 0; color: var(--ink); width: 44px; height: 64px;
-                   border-radius: var(--r-md); cursor: pointer; }
-  #imgview .vprev { left: 8px; } #imgview .vnext { right: 8px; }
+  /* the viewer: one image or video at the screen's size */
+  #mview { position: fixed; inset: 0; z-index: 60; background: var(--viewer); display: flex;
+           flex-direction: column; opacity: 0; visibility: hidden; overscroll-behavior: contain;
+           transition: opacity var(--t) var(--ease), visibility 0s linear var(--t); }
+  #mview.open { opacity: 1; visibility: visible; transition-delay: 0s; }
+  #mviewstage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center;
+                padding: calc(56px + env(safe-area-inset-top)) 0 calc(var(--sp-3) + env(safe-area-inset-bottom));
+                transition: transform var(--t-fast) var(--ease); }
+  #mviewstage img { max-width: 100%; max-height: 100%; object-fit: contain; touch-action: none;
+                    user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+                    transform-origin: center; transition: transform var(--t-fast) var(--ease); cursor: zoom-in; }
+  #mview.zoomed #mviewstage img { cursor: grab; }
+  #mviewstage video { width: 100%; height: 100%; object-fit: contain; background: var(--viewer);
+                      touch-action: manipulation; }
+  #mview .vbar { position: absolute; top: 0; left: 0; right: 0; z-index: 1; display: flex; gap: var(--sp-1);
+                 align-items: center; padding: max(var(--sp-25), env(safe-area-inset-top)) var(--sp-3) var(--sp-25);
+                 background: linear-gradient(var(--viewer-fade), transparent); }
+  #mview .vbar { color: var(--viewer-ink); }
+  #mviewname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+               white-space: nowrap; font-size: var(--fs-md); }
+  #mview .vbtn { color: var(--viewer-ink); background: transparent; border: 0; min-height: 44px; min-width: 44px;
+                 padding: 0 var(--sp-15); border-radius: var(--r-md); display: inline-flex; align-items: center;
+                 justify-content: center; gap: var(--sp-1); text-decoration: none; font: inherit;
+                 font-size: var(--fs-md); cursor: pointer; }
+  #mview .vbtn:hover { background: var(--viewer-btn); }
+  #mviewname .dn { color: var(--viewer-ink); opacity: .6; }
+  #mview .vbtn svg { width: 22px; height: 22px; flex: none; }
+  #mview .vnav { position: absolute; top: 50%; z-index: 1; transform: translateY(-50%); font-size: var(--fs-glyph);
+                 background: var(--viewer-btn); border: 0; color: var(--viewer-ink); width: 44px; height: 64px;
+                 border-radius: var(--r-md); cursor: pointer; }
+  #mview .vprev { left: 8px; } #mview .vnext { right: 8px; }
   /* the way down, when new messages arrive while reading further up */
   #jumppill { position: absolute; bottom: calc(100% + 10px); left: 50%; z-index: 7;
               transform: translate(-50%, 8px) scale(.96); opacity: 0; pointer-events: none;
@@ -3014,12 +3100,11 @@ PAGE = r"""<!doctype html>
   .tpfiles td { padding: 2px var(--sp-1); border-top: 1px solid var(--line); }
   .tpfiles .p { word-break: break-all; width: 100%; }
   .tpadd { color: var(--ok); white-space: nowrap; } .tprem { color: var(--bad); white-space: nowrap; }
-  .tpimgs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: var(--sp-25); }
-  .tpimg { display: flex; flex-direction: column; gap: var(--sp-05); text-decoration: none; color: var(--muted);
+  .tpimgs { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: var(--sp-25); }
+  .tpimg { display: flex; flex-direction: column; gap: var(--sp-05); margin: 0; color: var(--muted);
            font-size: var(--fs-2xs); font-family: var(--mono); min-width: 0; }
-  .tpimg img { width: 100%; height: 300px; object-fit: contain; background: var(--sunken);
-               border: 1px solid var(--line); border-radius: var(--r-md); }
-  .tpimg span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tpimg .athumb { width: 100%; height: auto; aspect-ratio: 1; }
+  .tpimg figcaption { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tpage .rev, .tpage .land { margin-top: var(--sp-25); }
   .tpgoal { margin-top: var(--sp-25); }
   .tptotal { margin-bottom: var(--sp-15); }
@@ -3672,12 +3757,14 @@ PAGE = r"""<!doctype html>
     .fchip { max-width: 70vw; padding: var(--sp-15) var(--sp-3); }
     .athumb { width: 72px; height: 72px; }
     .dgrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .tpimgs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .chain .crow { min-height: 36px; font-size: var(--fs-md); }
     #attdrawer .box { top: auto; left: 0; width: 100%; height: 82dvh; border-left: 0;
                       border-top: 1px solid var(--line); border-radius: var(--r-xl) var(--r-xl) 0 0;
                       transform: translateY(100%); }
     #attdrawer.open .box { transform: none; }
-    #imgview .vnav { display: none; }
+    #mview .vnav { display: none; }
+    #mview .vbar .vlabel { display: none; }
     #chathead .cattach { font-size: var(--fs-base); color: var(--muted); padding: 0 var(--sp-1); min-width: 40px; }
     #jumppill { min-height: 38px; font-size: var(--fs-md); }
     body.reading .typing .tstop { display: none; }   /* Stop is in the header */
@@ -3922,13 +4009,15 @@ PAGE = r"""<!doctype html>
     <div id="drawerbody"></div>
   </div>
 </div>
-<div id="imgview" aria-hidden="true" role="dialog" aria-label="image" onclick="if(event.target.id==='imgview')closeViewer()">
-  <div class="vbar"><span id="imgviewname"></span>
-    <a id="imgviewdl" class="ghost" href="#" download title="download" aria-label="download">⬇</a>
-    <button class="ghost" onclick="closeViewer()" title="close" aria-label="close">✕</button></div>
-  <button class="vnav vprev" onclick="stepImage(-1)" aria-label="previous image">‹</button>
-  <img id="imgviewimg" alt="">
-  <button class="vnav vnext" onclick="stepImage(1)" aria-label="next image">›</button>
+<div id="mview" aria-hidden="true" role="dialog" aria-label="media viewer"
+     onclick="if(event.target.id==='mview'||event.target.id==='mviewstage')closeViewer()">
+  <div class="vbar"><span id="mviewname"></span>
+    <button id="mviewshare" class="vbtn" type="button" onclick="shareMedia()" title="share" aria-label="share"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M5 12v8h14v-8"/></svg><span class="vlabel">Share</span></button>
+    <a id="mviewdl" class="vbtn" href="#" download title="download" aria-label="download"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 20h14"/></svg><span class="vlabel">Download</span></a>
+    <button class="vbtn" type="button" onclick="closeViewer()" title="close (Esc)" aria-label="close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <button id="mviewprev" class="vnav vprev" onclick="stepMedia(-1)" aria-label="previous">‹</button>
+  <div id="mviewstage"></div>
+  <button id="mviewnext" class="vnav vnext" onclick="stepMedia(1)" aria-label="next">›</button>
 </div>
 <div id="taskmodal" onclick="if(event.target.id==='taskmodal')toggleTasks()">
   <div class="box">
@@ -5281,36 +5370,55 @@ function placeFiles(items, files) {
 function fileLink(f, inline) {
   return (inline ? "/thumb" : "/download") + "?path=" + encodeURIComponent(f.path);
 }
-// An image is a thumbnail (a fixed square, so it loading moves nothing) that
-// opens the viewer; any other file a chip -- icon, name, size -- that
-// downloads it. One no longer on disk is muted and says why.
-function attachHtml(f) {
+// The file's kind, as its chip says it: "PDF", "ZIP" -- its extension.
+function fileType(name) {
+  const m = String(name || "").match(/\.([a-z0-9]{1,6})$/i);
+  return m ? m[1].toUpperCase() : "";
+}
+// A video's length as a player shows it: 0:07, 1:23, 1:02:03.
+function fmtDur(s) {
+  if (!(s > 0)) return "";
+  s = Math.round(s);
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = String(s % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+}
+// An image or a video, on disk: what the viewer shows.
+function isMedia(f) { return !!(f && f.exists && (isImage(f) || isVideo(f))); }
+// A picture or a video is a tile -- a fixed square, so its loading moves
+// nothing -- that opens the viewer: an image as its thumbnail, a video as its
+// still with a play badge and its length. `ctx` says whose media the viewer
+// steps through: the thread's ("thread"), or the task page's ("task").
+function mediaTile(f, ctx) {
+  const c = ctx === "task" ? "task" : "thread";
+  const open = `data-path="${esc(f.path)}" data-ctx="${c}" onclick="openMedia(this.dataset.path, this.dataset.ctx, true)"`;
+  const img = alt => `<img src="${fileLink(f, true)}" alt="${alt}" loading="lazy" decoding="async" width="96" height="96"
+      onload="this.classList.add('ld')"`;
+  if (isVideo(f)) {
+    const d = fmtDur(f.duration);
+    return `<button type="button" class="athumb vtile" ${open} title="${esc(f.name)}"
+      aria-label="play ${esc(f.name)}${d ? " (" + d + ")" : ""}">${img("")} onerror="this.remove()"><span class="vplay" aria-hidden="true">▶</span>${
+      d ? `<span class="vdur">${d}</span>` : ""}</button>`;
+  }
+  return `<button type="button" class="athumb" ${open} title="${esc(f.name)}" aria-label="view ${esc(f.name)}">${
+    img(esc(f.name))}></button>`;
+}
+// Any other file a chip -- icon, name, its type, size -- that downloads it
+// (never shown in the page: an .html or .svg could run script as it). One no
+// longer on disk is muted and says why.
+function attachHtml(f, ctx) {
   const gone = !f.exists;
   const why = gone ? (f.pruned ? "pruned " + new Date(f.pruned * 1000).toLocaleDateString() +
                                  "; the copy is in Slack" : "gone") : "";
-  if (isVideo(f) && !gone) return videoHtml(f);
-  if (isImage(f) && !gone)
-    return `<button type="button" class="athumb" data-path="${esc(f.path)}" onclick="viewImage(this.dataset.path)"
-      title="${esc(f.name)}" aria-label="view ${esc(f.name)}"><img src="${fileLink(f, true)}" alt="${esc(f.name)}"
-      loading="lazy" decoding="async" width="96" height="96" onload="this.classList.add('ld')"></button>`;
+  if (isMedia(f)) return mediaTile(f, ctx);
+  const t = fileType(f.name);
   const inner = `<span class="ficon" aria-hidden="true">${fileIcon(f.name)}</span><span class="fname">${
-    esc(f.name)}</span><span class="fsize">${fmtSize(f.size)}</span>`;
+    esc(f.name)}</span>${t ? `<span class="ftype">${esc(t)}</span>` : ""}<span class="fsize">${fmtSize(f.size)}</span>`;
   if (gone) return `<span class="fchip gone" title="${esc(f.name)} (${esc(why)})">${inner}</span>`;
   return `<a class="fchip" href="${fileLink(f)}" download="${esc(f.name)}" title="${esc(f.name)}">${inner}</a>`;
 }
-// A video is a player, there and then: its still from /thumb until it is
-// played, #t=0.1 so a phone draws its first frame when there is no still,
-// and its Download link kept underneath.
-function videoHtml(f) {
-  const src = "/download?inline=1&path=" + encodeURIComponent(f.path);
-  return `<figure class="avid"><video controls playsinline preload="metadata" poster="${
-    esc(fileLink(f, true))}" src="${esc(src)}#t=0.1" title="${esc(f.name)}"></video><figcaption><span class="fname">${
-    esc(f.name)}</span><span class="fsize">${fmtSize(f.size)}</span><a class="vdl" href="${
-    esc(fileLink(f))}" download="${esc(f.name)}">Download</a></figcaption></figure>`;
-}
 function attachRow(files) {
   if (!files || !files.length) return "";
-  return `<div class="atts">${files.map(attachHtml).join("")}</div>`;
+  return `<div class="atts">${files.map(f => attachHtml(f)).join("")}</div>`;
 }
 function chatHtml(it) {
   if (it.kind === "bubble") {
@@ -5461,9 +5569,9 @@ function drawerHtml(files) {
   const rest = all.filter(f => !((isImage(f) || isVideo(f)) && f.exists));
   let h = "";
   if (imgs.length) h += `<h3>Images <span class="dn">${imgs.length}</span></h3><div class="dgrid">${
-    imgs.map(attachHtml).join("")}</div>`;
-  if (vids.length) h += `<h3>Videos <span class="dn">${vids.length}</span></h3><div class="dvids">${
-    vids.map(attachHtml).join("")}</div>`;
+    imgs.map(f => mediaTile(f)).join("")}</div>`;
+  if (vids.length) h += `<h3>Videos <span class="dn">${vids.length}</span></h3><div class="dgrid">${
+    vids.map(f => mediaTile(f)).join("")}</div>`;
   if (rest.length) h += `<h3>Files <span class="dn">${rest.length}</span></h3><ul class="dlist">${
     rest.map(f => `<li>${attachHtml(f)}<span class="dwhen">${f.direction === "in" ? "you" : "Claude"}${
       f.ts ? " · " + esc(chatTime(new Date(f.ts * 1000).toISOString())) : ""}</span></li>`).join("")}</ul>`;
@@ -5488,50 +5596,263 @@ function openDrawer() {
 function closeDrawer() {
   const d = document.getElementById("attdrawer");
   if (!d) return;
-  // Hidden is not stopped: a video playing in it would play on, unseen.
-  const body = document.getElementById("drawerbody");
-  if (body && body.querySelectorAll) for (const v of body.querySelectorAll("video")) if (v.pause) v.pause();
   d.classList.remove("open");
   if (d.setAttribute) d.setAttribute("aria-hidden", "true");
 }
-// The viewer: one image at the screen's size, the thread's others a swipe or
-// an arrow key away.
-let viewing = "";
-function viewImage(path) {
-  const imgs = threadFiles().filter(f => isImage(f) && f.exists);
-  const f = imgs.find(x => x.path === path) || {path, name: path.split("/").pop()};
+// The viewer: one image or video at the screen's size, the rest of its
+// thread's (or its task page's) media a swipe or an arrow key away. An image
+// zooms (pinch, double-tap, double-click); a video plays in the browser's own
+// player, its controls and scrubbing its own. It opens on a history entry of
+// its own, so the back gesture closes it and stays in the thread; a swipe
+// down, Esc or ✕ close it the same way.
+let viewing = "", viewCtx = "thread", taskMedia = [], popSkip = 0, lastTouchAt = 0;
+let zoom = {s: 1, x: 0, y: 0}, gest = null, lastTap = 0;
+// What the viewer steps through, oldest first (the order the chat reads).
+function mediaList(ctx) {
+  const all = ctx === "task" ? taskMedia : threadFiles();
+  return (all || []).filter(isMedia).slice().sort((a, b) => (a.ts || 0) - (b.ts || 0));
+}
+function viewedFile() {
+  const list = mediaList(viewCtx);
+  return list.find(f => f.path === viewing) ||
+    (viewing ? {path: viewing, name: viewing.split("/").pop(), exists: true} : null);
+}
+function viewerVideo() {
+  const st = document.getElementById("mviewstage");
+  return st && st.querySelector ? st.querySelector("video") : null;
+}
+function viewerImage() {
+  const st = document.getElementById("mviewstage");
+  return st && st.querySelector ? st.querySelector("img") : null;
+}
+// A video stepped away from or closed stops, and lets go of its download.
+function stopViewerVideo() {
+  const v = viewerVideo();
+  if (!v) return;
+  try { if (v.pause) v.pause(); v.removeAttribute("src"); if (v.load) v.load(); } catch (e) { /* gone already */ }
+}
+function openMedia(path, ctx, play) {
+  if (!path) return;
+  const v = document.getElementById("mview");
+  if (!v) return;
+  const wasOpen = viewerIsOpen();
+  // Off the tile it was opened from: Space or Enter would open it again.
+  if (!wasOpen && document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  viewCtx = ctx === "task" ? "task" : "thread";
+  const list = mediaList(viewCtx);
+  const f = list.find(x => x.path === path) || {path, name: String(path).split("/").pop(), exists: true};
+  stopViewerVideo();
   viewing = f.path;
-  const v = document.getElementById("imgview");
-  document.getElementById("imgviewimg").src = "/download?inline=1&path=" + encodeURIComponent(f.path);
-  document.getElementById("imgviewimg").alt = f.name;
-  setHTML(document.getElementById("imgviewname"), esc(f.name) + (imgs.length > 1
-    ? ` <span class="dn">${imgs.indexOf(f) + 1} / ${imgs.length}</span>` : ""));
-  document.getElementById("imgviewdl").href = fileLink(f);
+  resetZoom();
+  const st = document.getElementById("mviewstage");
+  st.textContent = "";
+  if (st.style) st.style.transform = "";
+  const src = "/download?inline=1&path=" + encodeURIComponent(f.path);
+  if (isVideo(f)) {
+    const el = document.createElement("video");
+    el.setAttribute("controls", "");
+    el.setAttribute("playsinline", "");
+    el.setAttribute("preload", "metadata");
+    el.setAttribute("poster", fileLink(f, true));
+    el.setAttribute("src", src + "#t=0.1");
+    el.setAttribute("title", f.name);
+    el.className = "mvid";
+    st.appendChild(el);
+    // A tap on its tile is a gesture: it may play straight away (and if the
+    // browser says no, its own ▶ is there).
+    if (play && el.play) { try { const p = el.play(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* its own ▶ */ } }
+  } else {
+    const el = document.createElement("img");
+    el.setAttribute("src", src);
+    el.setAttribute("alt", f.name);
+    el.setAttribute("draggable", "false");
+    el.className = "mimg";
+    st.appendChild(el);
+  }
+  const i = list.findIndex(x => x.path === f.path);
+  setHTML(document.getElementById("mviewname"), esc(f.name) + (list.length > 1 && i >= 0
+    ? ` <span class="dn">· ${i + 1} of ${list.length}</span>` : "") + (f.size ? ` <span class="dn">· ${fmtSize(f.size)}</span>` : ""));
+  const dl = document.getElementById("mviewdl");
+  dl.href = fileLink(f);
+  if (dl.setAttribute) dl.setAttribute("download", f.name);
+  const sh = document.getElementById("mviewshare");
+  if (sh && sh.style) sh.style.display = typeof navigator !== "undefined" && navigator.share ? "" : "none";
+  for (const id of ["mviewprev", "mviewnext"]) {
+    const b = document.getElementById(id);
+    if (b && b.style) b.style.display = list.length > 1 ? "" : "none";
+  }
   v.classList.add("open");
   if (v.setAttribute) v.setAttribute("aria-hidden", "false");
+  // Its own history entry, once: stepping to the next one replaces nothing.
+  if (!wasOpen && window.history && history.pushState && !(history.state && history.state.media))
+    history.pushState(Object.assign({}, history.state || {}, {media: true}), "");
 }
-function stepImage(by) {
-  const imgs = threadFiles().filter(f => isImage(f) && f.exists);
-  const i = imgs.findIndex(f => f.path === viewing);
-  if (i < 0 || imgs.length < 2) return;
-  viewImage(imgs[(i + by + imgs.length) % imgs.length].path);
+function stepMedia(by) {
+  const list = mediaList(viewCtx);
+  const i = list.findIndex(f => f.path === viewing);
+  if (i < 0 || list.length < 2) return;
+  openMedia(list[(i + by + list.length) % list.length].path, viewCtx);
 }
 function viewerIsOpen() {
-  const v = document.getElementById("imgview");
+  const v = document.getElementById("mview");
   return !!(v && v.classList.contains("open"));
 }
-function closeViewer() {
-  const v = document.getElementById("imgview");
+// `fromBack`: the back gesture closed it -- its entry is gone already.
+// Otherwise its entry is taken back off history (and that back is not the
+// thread's: the popstate it fires is skipped).
+function closeViewer(fromBack) {
+  const v = document.getElementById("mview");
   if (!v) return;
+  const was = viewerIsOpen();
+  stopViewerVideo();
   v.classList.remove("open");
   if (v.setAttribute) v.setAttribute("aria-hidden", "true");
+  const st = document.getElementById("mviewstage");
+  if (st) { st.textContent = ""; if (st.style) st.style.transform = ""; }
   viewing = "";
+  resetZoom();
+  if (was && !fromBack && window.history && history.state && history.state.media && history.back) {
+    popSkip++;
+    history.back();
+  }
 }
+// The page's back gesture, as the viewer sees it: true when it was the
+// viewer's to handle (closed, or the viewer's own close going back).
+function viewerOnBack() {
+  if (popSkip > 0) { popSkip--; return true; }
+  if (viewerIsOpen()) { closeViewer(true); return true; }
+  // Forward onto a closed viewer's entry, or back from it onto the thread's
+  // own: neither is a way out of the thread.
+  const st = window.history && history.state;
+  return !!(st && (st.media || (st.reading && document.body && document.body.classList.contains("reading"))));
+}
+async function shareMedia() {
+  const f = viewedFile();
+  if (!f || typeof navigator === "undefined" || !navigator.share) return;
+  const url = new URL(fileLink(f), location.href).href;
+  try {
+    // An image goes as itself where it can (a few MB at most); a video, as a link.
+    if (isImage(f) && navigator.canShare && typeof File === "function" && (f.size || 0) <= 25 * 1048576) {
+      const r = await fetch("/download?inline=1&path=" + encodeURIComponent(f.path));
+      const blob = await r.blob();
+      const file = new File([blob], f.name, {type: blob.type || "image/png"});
+      if (navigator.canShare({files: [file]})) { await navigator.share({files: [file], title: f.name}); return; }
+    }
+    await navigator.share({title: f.name, url});
+  } catch (e) {
+    if (e && e.name === "AbortError") return;
+    try { await navigator.share({title: f.name, url}); } catch (e2) { /* dismissed */ }
+  }
+}
+// --- zoom: an image only ---
+function applyZoom() {
+  const img = viewerImage();
+  if (!img || !img.style) return;
+  img.style.transform = zoom.s > 1 ? `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.s})` : "";
+  const v = document.getElementById("mview");
+  if (v && v.classList) v.classList.toggle("zoomed", zoom.s > 1);
+}
+function resetZoom() { zoom = {s: 1, x: 0, y: 0}; applyZoom(); }
+// Double-tap (or double-click) at a point: in to 2.5×, centred there; again, out.
+function toggleZoom(cx, cy) {
+  const img = viewerImage();
+  if (!img) return;
+  if (zoom.s > 1) return resetZoom();
+  const r = img.getBoundingClientRect ? img.getBoundingClientRect() : {left: 0, top: 0, width: 0, height: 0};
+  const s = 2.5, ox = r.left + r.width / 2, oy = r.top + r.height / 2;
+  zoom = {s, x: (ox - cx) * (s - 1), y: (oy - cy) * (s - 1)};
+  applyZoom();
+}
+function touchDist(t) { return Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY); }
+// A touch on the video's own control bar (its lowest strip) scrubs or
+// plays: it is the player's, not a swipe.
+function onVideoControls(e) {
+  const v = viewerVideo();
+  if (!v || !e.target || (e.target !== v && !(v.contains && v.contains(e.target)))) return false;
+  const r = v.getBoundingClientRect(), y = e.touches[0].clientY;
+  return y > r.top + r.height - 72;
+}
+function mviewTouchStart(e) {
+  lastTouchAt = Date.now();
+  if (!viewerIsOpen() || !e.touches) return;
+  if (e.touches.length === 2 && viewerImage()) {
+    gest = {pinch: true, d0: touchDist(e.touches) || 1, s0: zoom.s};
+    return;
+  }
+  if (e.touches.length !== 1 || onVideoControls(e)) { gest = null; return; }
+  const t = e.touches[0];
+  gest = {x0: t.clientX, y0: t.clientY, dx: 0, dy: 0, zx: zoom.x, zy: zoom.y};
+}
+function mviewTouchMove(e) {
+  if (!gest || !e.touches) return;
+  if (gest.pinch) {
+    if (e.touches.length === 2) { zoom.s = Math.min(5, Math.max(1, gest.s0 * touchDist(e.touches) / gest.d0)); applyZoom(); }
+    return;
+  }
+  const t = e.touches[0];
+  gest.dx = t.clientX - gest.x0; gest.dy = t.clientY - gest.y0;
+  if (zoom.s > 1) { zoom.x = gest.zx + gest.dx; zoom.y = gest.zy + gest.dy; applyZoom(); return; }
+  // Following the finger: across to step, down to close.
+  const st = document.getElementById("mviewstage");
+  if (st && st.style) st.style.transform = Math.abs(gest.dx) > Math.abs(gest.dy)
+    ? `translateX(${gest.dx}px)` : gest.dy > 0 ? `translateY(${gest.dy}px)` : "";
+}
+function mviewTouchEnd() {
+  const g = gest; gest = null;
+  if (!g) return;
+  if (g.pinch) { if (zoom.s < 1.05) resetZoom(); return; }
+  const st = document.getElementById("mviewstage");
+  if (st && st.style) st.style.transform = "";
+  const ax = Math.abs(g.dx), ay = Math.abs(g.dy);
+  // A tap: a second within a third of a second, on an image, zooms (in or out).
+  if (ax < 10 && ay < 10) {
+    const t = Date.now();
+    if (viewerImage() && t - lastTap < 320) { lastTap = 0; toggleZoom(g.x0, g.y0); } else lastTap = t;
+    return;
+  }
+  lastTap = 0;
+  if (zoom.s > 1) return;               // zoomed, a drag was a pan
+  if (ax > 60 && ax > ay * 1.2) return stepMedia(g.dx < 0 ? 1 : -1);
+  if (g.dy > 90 && g.dy > ax * 1.2) return closeViewer();
+}
+(function wireViewer() {
+  const v = document.getElementById("mview");
+  if (!v || !v.addEventListener) return;
+  v.addEventListener("touchstart", mviewTouchStart, {passive: true});
+  v.addEventListener("touchmove", mviewTouchMove, {passive: true});
+  v.addEventListener("touchend", mviewTouchEnd, {passive: true});
+  v.addEventListener("touchcancel", () => { gest = null; resetZoom(); }, {passive: true});
+  // A mouse's double-click only: a touch's double tap is handled above, and
+  // the dblclick a browser fires after it would zoom straight back out.
+  v.addEventListener("dblclick", e => {
+    if (Date.now() - lastTouchAt < 1000) return;
+    if (e.target && e.target.tagName === "IMG") toggleZoom(e.clientX, e.clientY);
+  });
+  // A trackpad's pinch (ctrl + wheel), zooming about the middle.
+  v.addEventListener("wheel", e => {
+    if (!e.ctrlKey || !viewerImage()) return;
+    if (e.preventDefault) e.preventDefault();
+    zoom.s = Math.min(5, Math.max(1, zoom.s * Math.exp(-e.deltaY / 100)));
+    if (zoom.s < 1.02) resetZoom(); else applyZoom();
+  }, {passive: false});
+  // Dragging a zoomed image with the mouse moves it about.
+  let drag = null;
+  v.addEventListener("mousedown", e => {
+    if (zoom.s > 1 && e.target && e.target.tagName === "IMG") {
+      drag = {x: e.clientX - zoom.x, y: e.clientY - zoom.y};
+      if (e.preventDefault) e.preventDefault();
+    }
+  });
+  document.addEventListener("mousemove", e => { if (drag) { zoom.x = e.clientX - drag.x; zoom.y = e.clientY - drag.y; applyZoom(); } });
+  document.addEventListener("mouseup", () => { drag = null; });
+})();
 document.addEventListener("keydown", e => {
   if (viewerIsOpen()) {
     if (e.key === "Escape") closeViewer();
-    else if (e.key === "ArrowRight") stepImage(1);
-    else if (e.key === "ArrowLeft") stepImage(-1);
+    // In the player, the arrows are its own (a few seconds back or on).
+    else if (e.target && e.target.tagName === "VIDEO") return;
+    else if (e.key === "ArrowRight") stepMedia(1);
+    else if (e.key === "ArrowLeft") stepMedia(-1);
   } else if (e.key === "Escape" && drawerIsOpen()) closeDrawer();
 });
 // The chat follows the newest message while it is read at the bottom; read
@@ -5717,7 +6038,7 @@ async function loadTranscript(scroll) {
   // a session: the server answers for whichever session the thread is on now
   // (a reset, or a new thread's first session, included) and says `reset`
   // when that is not the one drawn so far.
-  if (scroll) showReading();
+  if (scroll) { closeViewer(); showReading(); }
   if (scroll || tview.key !== s.key) {
     tview = {key: s.key, sid: "", cursor: 0, busy: false, error: false, msgs: [], files: []};
     chatOpen.clear(); chatShown.clear(); chatEls.clear(); callOpen.clear();
@@ -8220,6 +8541,7 @@ function boardHead(info) {
 const HEALTH_ICON = {ok: "🟢", warn: "🟡", fail: "🔴", unknown: "⚪"};
 let pageData = null;
 let pageScrollTo = "";        // ?sec=<section>: scrolled into view once drawn
+let pageMediaTo = "";         // ?media=<path>: opened in the viewer once drawn
 const PAGE_SECTIONS = ["needs", "app", "health", "running", "queued", "unmerged", "landed", "releases"];
 // A link to a project's page, for a row that is itself a link: the press
 // opens the page and goes no further.
@@ -8605,8 +8927,15 @@ async function loadTaskPage() {
   }
   taskPageData = r.page;
   const got = Array.isArray(files) ? files : [];
-  drawKeyed(el, taskPageHtml(r.page, taskImages(r.page, got), taskImages(r.page, got, "video")),
-            ".pgsec[data-sec]", "data-sec");
+  const imgs = taskImages(r.page, got), vids = taskImages(r.page, got, "video");
+  taskMedia = imgs.concat(vids);          // what the viewer steps through, from this page
+  drawKeyed(el, taskPageHtml(r.page, imgs, vids), ".pgsec[data-sec]", "data-sec");
+  if (pageMediaTo) {
+    // ?task=<id>&media=<path>: one of its own only.
+    const want = pageMediaTo;
+    pageMediaTo = "";
+    if (taskMedia.some(f => f.path === want)) openMedia(want, "task");
+  }
   if (pageScrollTo) {
     // Only a section the page has: the key comes from the address.
     const key = TP_SECTIONS.includes(pageScrollTo) ? pageScrollTo : "";
@@ -8700,12 +9029,11 @@ function taskPageHtml(pg, imgs, vids) {
     review(pg)}${landing(pg)}${pg.goal ? `<details class="pgev tpgoal"><summary>What it was asked</summary><pre class="goal">${
       esc(pg.goal)}</pre></details>` : ""}</section>`;
   const changes = pgSection("changes", "What changed", null, tpChanges(pg.changes));
-  const images = imgs.length ? pgSection("images", "Images", imgs.length, `<div class="tpimgs">${imgs.map(f =>
-    `<a class="tpimg" href="/download?inline=1&amp;path=${encodeURIComponent(f.path)}" target="_blank" rel="noopener" title="${
-      esc(f.name)}"><img src="/download?inline=1&amp;path=${encodeURIComponent(f.path)}" alt="${esc(f.name)}" loading="lazy" decoding="async"><span>${
-      esc(f.name)}</span></a>`).join("")}</div>`) : "";
-  const videos = vids && vids.length ? pgSection("videos", "Videos", vids.length,
-    `<div class="tpvids">${vids.map(videoHtml).join("")}</div>`) : "";
+  // Tiles, as on its thread's messages, opening the viewer on this page's own.
+  const tiles = fs => `<div class="tpimgs">${fs.map(f => `<figure class="tpimg">${mediaTile(f, "task")}<figcaption>${
+    esc(f.name)}</figcaption></figure>`).join("")}</div>`;
+  const images = imgs.length ? pgSection("images", "Images", imgs.length, tiles(imgs)) : "";
+  const videos = vids && vids.length ? pgSection("videos", "Videos", vids.length, tiles(vids)) : "";
   const cost = pgSection("cost", "Cost", null, tpCost(pg));
   const timeline = pgSection("timeline", "Timeline", (pg.timeline || []).length, tpTimeline(pg.timeline));
   const kids = (pg.children || []).map(t => tpTask(t, "filed from it")).join("")
@@ -9888,10 +10216,12 @@ function closeSession() {
 }
 // A reload while a thread was open comes back on the list, but history still
 // holds that thread's entry: one back gesture would then do nothing.
-if (window.history && history.state && history.state.reading && history.replaceState)
+if (window.history && history.state && (history.state.reading || history.state.media) && history.replaceState)
   history.replaceState(null, "");
 if (window.addEventListener)
   window.addEventListener("popstate", () => {
+    // The viewer's first: back closes it, and stays in the thread.
+    if (viewerOnBack()) return;
     if (document.body && document.body.classList.contains("reading")) leaveReading();
   });
 // --- deep links ---
@@ -9903,6 +10233,7 @@ if (window.addEventListener)
 //     [&sec=<section>]                    ...the task's page at a section (result, changes, timeline…)
 //     [&drawer=1] [&tools=open] [&files=1]  ...its attachments drawer, its longest turn's calls
 //                                         open, or its newest message with files in view
+//     [&media=<path>]                     ...one of its images or videos in the viewer
 //   ?view=inbox | threads                 the phone's home on Needs you (the default), or the list
 //   ?view=stats | tasks[&tab=all] | projects | learnings
 //   ?view=project&slug=<slug>[&sec=<section>]  the project's own page, at a section
@@ -9931,18 +10262,30 @@ function whenRead(key, fn, tries) {
   if (active && active.key === key && tview.key === key && tview.cursor > 0 && !tview.busy) return fn();
   if ((tries || 0) < 80) setTimeout(() => whenRead(key, fn, (tries || 0) + 1), 250);
 }
+// The same, once its files are read -- a thread whose transcript is gone
+// still has them.
+function whenFilesRead(key, fn, tries) {
+  if (active && active.key === key && tview.key === key && (tview.cursor > 0 || tview.error) && !tview.busy) return fn();
+  if ((tries || 0) < 80) setTimeout(() => whenFilesRead(key, fn, (tries || 0) + 1), 250);
+}
 async function openLink(q) {
   const view = q.get("view") || "", slug = q.get("slug") || "", modal = q.get("modal") || "";
   const thread = q.get("thread"), card = q.get("card"), words = q.get("q");
   if (q.get("theme")) applyTheme(q.get("theme"), false);
   if (q.get("list") === "unread") { unreadOnly = true; setHome("threads"); loadList(); }
   // A thread or a task: the notification's own way in (openTarget, below).
-  if (q.get("task")) pageScrollTo = q.get("sec") || "";
+  if (q.get("task")) { pageScrollTo = q.get("sec") || ""; pageMediaTo = thread ? "" : q.get("media") || ""; }
   if (thread || q.get("task")) await openTarget("/?" + q.toString());
+  // &media=<path>: one of the thread's images or videos, in the viewer.
+  if (thread && q.get("media")) whenFilesRead(thread, () => instantly(() => {
+    const want = q.get("media");
+    if (threadFiles().some(f => f.path === want && isMedia(f))) openMedia(want, "thread");
+  }));
   // &drawer=1: the thread's attachments drawer; &tools=open: its longest turn's
   // line opened onto its chain -- once the thread has been read.
-  if (thread && (q.get("drawer") || q.get("tools") || q.get("files"))) whenRead(thread, () => instantly(() => {
-    if (q.get("drawer")) openDrawer();
+  // The drawer needs only the files (a thread whose transcript is gone has them).
+  if (thread && q.get("drawer")) whenFilesRead(thread, () => instantly(() => openDrawer()));
+  if (thread && (q.get("tools") || q.get("files"))) whenRead(thread, () => instantly(() => {
     if (q.get("files")) {
       // The newest message that came with files, its files at the top of the
       // chat (a long message's words would push a player out of sight).
@@ -10415,6 +10758,8 @@ function deskQuery() {
     if (traderTab && traderTab !== "summary") q.set("tab", traderTab);
   } else if (panelOpen("learnmodal")) q.set("view", "learnings");
   else if (active) q.set("thread", active.key);
+  // The viewer, over what it was opened from: its file, to come back to.
+  if (viewerIsOpen() && viewing && (viewCtx === "task" ? q.get("task") : q.get("thread"))) q.set("media", viewing);
   return q;
 }
 function deskUrl() {

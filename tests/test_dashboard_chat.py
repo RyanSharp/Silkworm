@@ -1914,13 +1914,13 @@ def test_videos_are_served_inline_in_ranges():
         V.SESSIONS_FILE, V.LOOPBACK, V.THUMB_DIR, V.TOKEN, V.QLMANAGE = saved
 
 
-def test_videos_play_in_chat_and_the_drawer():
+def test_media_tiles_and_the_viewer():
     import re
     import visualizer as V
-    print("\na video on its message and in the drawer: a player, its still, its Download kept")
+    print("\nmedia: tiles where it was sent, one viewer for all of a thread's (or a task page's)")
     js = re.search(r"<script>(.*?)</script>", V.PAGE, re.S).group(1)
-    check("the player is inline and plays in place on a phone",
-          "<video controls playsinline" in js and "#t=0.1" in js)
+    check("no player in the chat: a video plays in the viewer only",
+          "<video controls" not in js and "videoHtml" not in js and 'id="mview"' in V.PAGE)
     node = shutil.which("node")
     if not node:
         print("  … node not installed — checked by text only")
@@ -1929,60 +1929,247 @@ def test_videos_play_in_chat_and_the_drawer():
     (d / "dash.js").write_text(js)
     head = MOTION_HARNESS[:MOTION_HARNESS.index("(0, eval)(SRC")]
     (d / "drive.js").write_text(head + r"""
-(0, eval)(SRC + `;globalThis.__m = {attachHtml, attachRow, drawerHtml, isVideo, closeDrawer};`);
+// History as a browser keeps it: a stack, and back() firing popstate.
+const winL = {}, stack = [{state: null}];
+let backs = 0;
+globalThis.history = {
+  get state() { return stack[stack.length - 1].state; },
+  pushState(st) { stack.push({state: st}); },
+  replaceState(st) { stack[stack.length - 1] = {state: st}; },
+  back() { backs++; if (stack.length > 1) stack.pop(); for (const f of winL.popstate || []) f({}); },
+};
+globalThis.window = {addEventListener(k, f) { (winL[k] = winL[k] || []).push(f); }, history: globalThis.history,
+                     location: {search: ""}};
+const gesture = () => { if (stack.length > 1) stack.pop(); for (const f of winL.popstate || []) f({}); };   // the system back
+(0, eval)(SRC + `;globalThis.__m = {attachHtml, attachRow, drawerHtml, isVideo, mediaTile, fmtDur, fileType,
+  openMedia, stepMedia, closeViewer, viewerIsOpen, deskQuery, openLink,
+  viewing: () => viewing, setActive: a => { active = a; }, setTview: t => { tview = t; },
+  getActive: () => active};`);
 const M = globalThis.__m;
-const f = (name, extra) => ({name, path: "/art/1-" + name, direction: "out", ts: 5, exists: true,
+const f = (name, extra) => ({name, path: "/art/" + name, direction: "out", ts: 5, exists: true,
                              size: 2 * 1048576, ...extra});
-process.stdout.write(JSON.stringify({
-  mp4: M.attachHtml(f("demo.mp4", {video: true, image: false})),
-  mov: M.attachHtml(f("Clip <1>.MOV", {})),
-  gone: M.attachHtml(f("old.mp4", {video: true, exists: false})),
-  html: M.attachHtml(f("page.html", {video: false, image: false})),
-  svg: M.attachHtml(f("pic.svg", {})),
-  row: M.attachRow([f("a.mp4", {video: true}), f("b.png", {image: true})]),
-  drawer: M.drawerHtml([f("a.mp4", {video: true, ts: 9}), f("b.png", {image: true}),
-                        f("c.webm", {video: true, ts: 3}), f("d.zip", {})]),
-  ext: ["x.mp4", "x.MOV", "x.m4v", "x.webm", "x.mkv", "x.html", "x.svg"].map(n => M.isVideo({name: n})),
-  paused: (() => {
-    // The drawer's players, as its body holds them: closing it stops them.
-    const body = byId("drawerbody"), played = [];
-    const fake = () => ({paused: false, pause() { this.paused = true; played.push(this); }});
-    const vids = [fake(), fake()];
-    body.querySelectorAll = sel => sel === "video" ? vids : [];
-    byId("attdrawer").classList.add("open");
-    M.closeDrawer();
-    return vids.every(v => v.paused) && !byId("attdrawer").classList.contains("open");
-  })(),
-}));
+const files = [f("c.mov", {video: true, ts: 30, duration: 14.5}), f("a.png", {image: true, ts: 10}),
+               f("b.mp4", {video: true, ts: 20, duration: 83}), f("notes.html", {ts: 15}),
+               f("gone.mp4", {video: true, exists: false, ts: 40})];
+const out = {};
+out.mp4 = M.attachHtml(f("demo.mp4", {video: true, image: false, duration: 3725}));
+out.mov = M.attachHtml(f("Clip <1>.MOV", {}));
+out.nodur = M.attachHtml(f("x.webm", {video: true}));
+out.png = M.attachHtml(f("p.png", {image: true}));
+out.gone = M.attachHtml(f("old.mp4", {video: true, exists: false}));
+out.html = M.attachHtml(f("page.html", {video: false, image: false}));
+out.svg = M.attachHtml(f("pic.svg", {}));
+out.pdf = M.attachHtml(f("report.pdf", {size: 2400000}));
+out.row = M.attachRow([f("a.mp4", {video: true}), f("b.png", {image: true})]);
+out.drawer = M.drawerHtml(files);
+out.ext = ["x.mp4", "x.MOV", "x.m4v", "x.webm", "x.mkv", "x.html", "x.svg"].map(n => M.isVideo({name: n}));
+out.dur = [7, 83, 3725, 0, undefined].map(M.fmtDur);
+// The thread, open on a phone: the viewer's media are its files.
+document.body.classList.add("reading");
+M.setActive({key: "k"});
+M.setTview({key: "k", files, cursor: 1, busy: false, msgs: []});
+const stage = byId("mviewstage"), name = () => byId("mviewname")._inner;
+const shown = () => { const c = stage.children[0]; return c ? {tag: c.tagName, src: c.getAttribute("src"),
+  poster: c.getAttribute("poster"), controls: c.getAttribute("controls"), playsinline: c.getAttribute("playsinline")} : null; };
+let played = 0, paused = 0;
+const origCreate = document.createElement;
+document.createElement = t => { const e = origCreate(t);
+  if (t === "video") { e.play = () => { played++; return Promise.resolve(); }; e.pause = () => { paused++; }; e.load = () => {}; }
+  return e; };
+M.openMedia("/art/b.mp4", "thread", true);
+out.open = {open: M.viewerIsOpen(), shown: shown(), name: name(), played, depth: stack.length,
+            state: history.state, dl: byId("mviewdl").href, dlname: byId("mviewdl").getAttribute("download")};
+M.stepMedia(1);
+out.next = {shown: shown(), name: name(), depth: stack.length, paused};
+M.stepMedia(1);
+out.wrap = {shown: shown(), name: name()};
+fire("keydown", {key: "ArrowLeft", target: body});
+out.left = shown();
+fire("keydown", {key: "ArrowRight", target: byId("mviewstage").children[0]});   // in the player: its own
+out.inPlayer = shown();
+out.query = M.deskQuery().toString();
+// The back gesture: the viewer closes, the thread stays open.
+gesture();
+out.back = {open: M.viewerIsOpen(), reading: body.classList.contains("reading"), active: !!M.getActive(),
+            depth: stack.length, empty: stage.children.length};
+// ✕ (and Esc): closes, and takes its own entry back -- that back is not the thread's.
+M.openMedia("/art/a.png", "thread");
+const b0 = backs;
+M.closeViewer();
+out.close = {open: M.viewerIsOpen(), reading: body.classList.contains("reading"), active: !!M.getActive(),
+             backs: backs - b0, depth: stack.length};
+M.openMedia("/art/a.png", "thread");
+fire("keydown", {key: "Escape", target: body});
+out.esc = {open: M.viewerIsOpen(), reading: body.classList.contains("reading"), depth: stack.length};
+// Swipes: left to the next, down to close; a double tap zooms an image.
+const mv = byId("mview"), L = k => (ev) => (mv.listeners[k] || []).forEach(fn => fn(ev));
+const tch = (x, y) => ({touches: [{clientX: x, clientY: y}], target: stage});
+const swipe = (x0, y0, x1, y1) => { L("touchstart")(tch(x0, y0)); L("touchmove")(tch(x1, y1)); L("touchend")({touches: []}); };
+M.openMedia("/art/a.png", "thread");
+const img = stage.children[0];
+swipe(10, 10, 10, 10); swipe(10, 10, 10, 10);
+out.zoom = {transform: img.style.transform, zoomed: mv.classList.contains("zoomed")};
+swipe(200, 300, 40, 300);                    // zoomed: a drag pans, it does not step
+out.zoomPan = {shown: shown().src, transform: img.style.transform};
+swipe(10, 10, 10, 10); swipe(10, 10, 10, 10);   // out again
+out.unzoom = img.style.transform;
+swipe(300, 300, 100, 310);
+out.swipeNext = shown().src;
+swipe(200, 100, 205, 300);
+out.swipeDown = {open: M.viewerIsOpen(), reading: body.classList.contains("reading"), depth: stack.length};
+// Pinch.
+M.openMedia("/art/a.png", "thread");
+const two = (d) => ({touches: [{clientX: 100, clientY: 100}, {clientX: 100 + d, clientY: 100}], target: stage});
+L("touchstart")(two(100)); L("touchmove")(two(300)); L("touchend")({touches: []});
+out.pinch = stage.children[0].style.transform;
+M.closeViewer();
+// A name made to break out of its attribute: "$'" in a replacement string.
+out.xss = M.attachHtml(f("a$' onmouseover=alert(1) x.png", {image: true}));
+// The dblclick a browser fires after a touch's double tap does not undo it.
+M.openMedia("/art/a.png", "thread");
+swipe(10, 10, 10, 10); swipe(10, 10, 10, 10);
+L("dblclick")({target: stage.children[0], clientX: 10, clientY: 10});
+out.dblAfterTouch = mv.classList.contains("zoomed");
+M.closeViewer();
+// Back from a closed viewer's (forward) entry onto the thread's: still in it.
+history.replaceState({reading: true});
+stack.push({state: {reading: true, media: true}});
+gesture();
+out.backOntoThread = {reading: body.classList.contains("reading"), active: !!M.getActive()};
+// The task page's media in the viewer: the address names it only with the task.
+M.openMedia("/art/a.png", "task");
+out.taskQuery = M.deskQuery().toString();
+M.closeViewer();
+// The deep link: ?thread=k&media=<path> opens the thread, then the viewer on it.
+answer = url => url.startsWith("/api/artifacts") ? files
+  : url.startsWith("/api/session?") ? {messages: [], cursor: 3, session_id: "s"} : BASE(url);
+// Fetches answer on real ticks, the page's timers on the fake clock: both turned.
+const settle = async () => { for (let i = 0; i < 60; i++) { runTimers(now + 300); await new Promise(r => setImmediate(r)); } };
+(async () => {
+  M.openLink(new URLSearchParams("thread=k&media=" + encodeURIComponent("/art/c.mov")));
+  await settle();
+  out.link = {open: M.viewerIsOpen(), viewing: M.viewing(), shown: shown()};
+  M.closeViewer();
+  M.openLink(new URLSearchParams("thread=k&media=" + encodeURIComponent("/etc/passwd")));
+  await settle();
+  out.linkStranger = M.viewerIsOpen();
+  process.stdout.write(JSON.stringify(out));
+})();
 """)
     p = subprocess.run([node, str(d / "drive.js"), str(d / "dash.js"), ""],
                        capture_output=True, text=True, timeout=90)
-    if p.returncode != 0:
-        check("the harness runs the page's script", False, p.stderr.strip()[-900:])
+    if p.returncode != 0 or not p.stdout.strip():
+        check("the harness runs the page's script", False, (p.stderr or p.stdout).strip()[-900:])
         return
     o = json.loads(p.stdout)
     m = o["mp4"]
-    check("a video is a player: controls, playsinline, metadata only until played",
-          m.startswith('<figure class="avid"><video controls playsinline preload="metadata"'), m)
-    check("its still from /thumb, its source the inline route (seekable, first frame shown)",
-          'poster="/thumb?path=%2Fart%2F1-demo.mp4"' in m
-          and 'src="/download?inline=1&amp;path=%2Fart%2F1-demo.mp4#t=0.1"' in m, m)
-    check("its name, size and a Download link kept",
-          '<a class="vdl" href="/download?path=%2Fart%2F1-demo.mp4" download="demo.mp4">Download</a>' in m
-          and "2.0 MB" in m and ">demo.mp4<" in m, m)
+    check("a video is a tile, not a player: its still, a play badge, its length",
+          "<video" not in m and m.startswith('<button type="button" class="athumb vtile" data-path="/art/demo.mp4"')
+          and 'src="/thumb?path=%2Fart%2Fdemo.mp4"' in m and 'class="vplay"' in m
+          and '<span class="vdur">1:02:05</span>' in m and 'aria-label="play demo.mp4 (1:02:05)"' in m, m)
+    check("it opens the viewer on the thread's media, to play there",
+          'data-ctx="thread" onclick="openMedia(this.dataset.path, this.dataset.ctx, true)"' in m, m)
     check("a .MOV is known by its name alone, and its name escaped",
-          "<video " in o["mov"] and "Clip &lt;1&gt;.MOV" in o["mov"] and "<1>" not in o["mov"], o["mov"])
-    check("a video no longer on disk is a muted chip, no player", "<video" not in o["gone"]
+          'class="athumb vtile"' in o["mov"] and "Clip &lt;1&gt;.MOV" in o["mov"] and "<1>" not in o["mov"], o["mov"])
+    check("no length known, no length badge (but the play badge)",
+          "vdur" not in o["nodur"] and "vplay" in o["nodur"], o["nodur"])
+    check("an image is its thumbnail, opening the same viewer",
+          'class="athumb" data-path="/art/p.png"' in o["png"] and 'alt="p.png"' in o["png"]
+          and "openMedia(" in o["png"] and "vplay" not in o["png"], o["png"])
+    check("a video no longer on disk is a muted chip, no tile", "vtile" not in o["gone"]
           and 'class="fchip gone"' in o["gone"], o["gone"])
-    check(".html and .svg stay download chips", all("<video" not in o[k] and 'class="fchip"' in o[k]
-                                                    and " download=" in o[k] for k in ("html", "svg")))
-    check("on a message, beside the other files", o["row"].count("<video ") == 1
-          and 'class="athumb"' in o["row"], o["row"])
+    check(".html and .svg stay download chips, never opened in the page",
+          all("athumb" not in o[k] and "openMedia" not in o[k] and 'class="fchip"' in o[k]
+              and " download=" in o[k] for k in ("html", "svg")))
+    check("another file is a chip: its type and its size",
+          '<span class="ftype">PDF</span>' in o["pdf"] and "2.3 MB" in o["pdf"] and " download=" in o["pdf"], o["pdf"])
+    check("on a message, beside the other files", o["row"].count("vtile") == 1
+          and o["row"].count('class="athumb') == 2, o["row"])
     dr = o["drawer"]
-    check("the drawer has its videos as players, newest first, apart from images and files",
-          "<h3>Videos <span class=\"dn\">2</span></h3>" in dr and dr.count("<video ") == 2
-          and dr.index("1-a.mp4") < dr.index("1-c.webm") and "<h3>Files <span class=\"dn\">1</span>" in dr
-          and dr.index("Images") < dr.index("Videos") < dr.index("Files"), dr)
-    check("mp4, mov, m4v and webm play; nothing else does",
+    check("the drawer: images and videos as tiles, other files a list",
+          '<h3>Videos <span class="dn">2</span></h3>' in dr and dr.count("vtile") == 2 and "<video" not in dr
+          and '<h3>Files <span class="dn">2</span>' in dr and dr.index("Images") < dr.index("Videos") < dr.index("Files"), dr)
+    check("mp4, mov, m4v and webm are videos; nothing else is",
           o["ext"] == [True, True, True, True, False, False, False], str(o["ext"]))
-    check("closing the drawer pauses its players (hidden is not stopped)", o["paused"] is True, str(o["paused"]))
+    check("lengths read as a player's", o["dur"] == ["0:07", "1:23", "1:02:05", "", ""], str(o["dur"]))
+    op = o["open"]
+    check("a tile opens the viewer: the video in a player with controls, its still, seekable source",
+          op["open"] and op["shown"] == {"tag": "VIDEO", "src": "/download?inline=1&path=%2Fart%2Fb.mp4#t=0.1",
+                                         "poster": "/thumb?path=%2Fart%2Fb.mp4", "controls": "",
+                                         "playsinline": ""}, str(op))
+    check("tapped, it plays straight away", op["played"] == 1, str(op))
+    check("its place among the thread's media, oldest first, and its size",
+          "b.mp4" in op["name"] and "2 of 3" in op["name"] and "2.0 MB" in op["name"], op["name"])
+    check("Download is the file, named", op["dl"] == "/download?path=%2Fart%2Fb.mp4" and op["dlname"] == "b.mp4", str(op))
+    check("it opens on a history entry of its own", op["depth"] == 2 and op["state"] == {"media": True}, str(op))
+    nx = o["next"]
+    check("next: the .mov, the video before it stopped, no second history entry",
+          nx["shown"]["src"] == "/download?inline=1&path=%2Fart%2Fc.mov#t=0.1" and "3 of 3" in nx["name"]
+          and nx["paused"] >= 1 and nx["depth"] == 2, str(nx))
+    check("past the last, round to the first: the image, as an image",
+          o["wrap"]["shown"]["tag"] == "IMG" and o["wrap"]["shown"]["src"] == "/download?inline=1&path=%2Fart%2Fa.png"
+          and "1 of 3" in o["wrap"]["name"], str(o["wrap"]))
+    check("← steps back", o["left"]["src"] == "/download?inline=1&path=%2Fart%2Fc.mov#t=0.1", str(o["left"]))
+    check("an arrow key in the player is the player's (it seeks), not a step",
+          o["inPlayer"] == o["left"], str(o["inPlayer"]))
+    check("the address names the thread and what is in the viewer",
+          o["query"] == "thread=k&media=%2Fart%2Fc.mov", o["query"])
+    check("the back gesture closes the viewer and stays in the thread",
+          o["back"] == {"open": False, "reading": True, "active": True, "depth": 1, "empty": 0}, str(o["back"]))
+    check("✕ closes it and takes its history entry back, still in the thread",
+          o["close"] == {"open": False, "reading": True, "active": True, "backs": 1, "depth": 1}, str(o["close"]))
+    check("Esc closes it the same way", o["esc"] == {"open": False, "reading": True, "depth": 1}, str(o["esc"]))
+    check("a double tap zooms an image in", o["zoom"]["zoomed"] and "scale(2.5)" in o["zoom"]["transform"], str(o["zoom"]))
+    check("zoomed, a drag moves the image about rather than stepping",
+          o["zoomPan"]["shown"] == "/download?inline=1&path=%2Fart%2Fa.png"
+          and o["zoomPan"]["transform"] != o["zoom"]["transform"], str(o["zoomPan"]))
+    check("a double tap again zooms back out", o["unzoom"] == "", o["unzoom"])
+    check("a swipe left steps to the next", o["swipeNext"] == "/download?inline=1&path=%2Fart%2Fb.mp4#t=0.1", o["swipeNext"])
+    check("a swipe down closes it, still in the thread",
+          o["swipeDown"] == {"open": False, "reading": True, "depth": 1}, str(o["swipeDown"]))
+    check("a pinch zooms", "scale(" in o["pinch"] and "scale(1)" not in o["pinch"], o["pinch"])
+    check("a file name cannot break out of its tile's attribute",
+          "onmouseover=alert(1)" in o["xss"] and '" onmouseover' not in o["xss"]
+          and "$'" in o["xss"] and o["xss"].count('alt="') == 1, o["xss"])
+    check("a touch's double tap is not undone by the dblclick that follows it", o["dblAfterTouch"] is True)
+    check("back from a closed viewer's forward entry onto the thread's stays in the thread",
+          o["backOntoThread"] == {"reading": True, "active": True}, str(o["backOntoThread"]))
+    check("media from a task page is not written onto the thread's address", o["taskQuery"] == "thread=k",
+          o["taskQuery"])
+    check("?thread=…&media=<path> opens the thread, then the viewer on that file",
+          o["link"]["open"] and o["link"]["viewing"] == "/art/c.mov"
+          and o["link"]["shown"]["tag"] == "VIDEO", str(o["link"]))
+    check("&media= naming no file of the thread's opens nothing", o["linkStranger"] is False, str(o["linkStranger"]))
+
+
+def test_video_duration_from_the_movie_header():
+    import struct
+    import visualizer as V
+    print("\na video's length, from its movie header, wherever in the file it is")
+    d = Path(tempfile.mkdtemp())
+
+    def atom(kind, body):
+        return struct.pack(">I", 8 + len(body)) + kind + body
+    mvhd0 = atom(b"mvhd", bytes(4) + bytes(8) + struct.pack(">II", 600, 600 * 83) + bytes(80))
+    mvhd1 = atom(b"mvhd", b"\x01\x00\x00\x00" + bytes(16) + struct.pack(">IQ", 1000, 14500) + bytes(80))
+    front = d / "front.mp4"
+    front.write_bytes(atom(b"ftyp", b"isom" + bytes(4)) + atom(b"moov", mvhd0) + atom(b"mdat", bytes(5000)))
+    # A screen recording's: the header after the media, in a 64-bit-sized mdat.
+    back = d / "back.mov"
+    back.write_bytes(atom(b"ftyp", b"qt  " + bytes(4)) + struct.pack(">I", 1) + b"mdat"
+                     + struct.pack(">Q", 16 + 3000) + bytes(3000) + atom(b"moov", atom(b"trak", bytes(20)) + mvhd1))
+    trunc = d / "cut.mp4"
+    trunc.write_bytes(atom(b"ftyp", b"isom" + bytes(4))[:6])
+    lying = d / "lying.m4v"
+    lying.write_bytes(struct.pack(">I", 999999) + b"moov" + bytes(10))
+    nomoov = d / "x.mp4"
+    nomoov.write_bytes(atom(b"ftyp", b"isom" + bytes(4)) + atom(b"mdat", bytes(100)))
+    check("a header at the front (version 0)", V.video_duration(front) == 83.0, V.video_duration(front))
+    check("a header after the media, version 1, past a 64-bit atom", V.video_duration(back) == 14.5,
+          V.video_duration(back))
+    check("a truncated file, an atom claiming past the end, no moov: none, not an error",
+          V.video_duration(trunc) is None and V.video_duration(lying) is None and V.video_duration(nomoov) is None)
+    webm = d / "a.webm"
+    webm.write_bytes(front.read_bytes())
+    check("only .mp4/.m4v/.mov are read", V.video_duration(webm) is None
+          and V.video_duration(d / "missing.mp4") is None)

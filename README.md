@@ -1655,12 +1655,19 @@ A local web dashboard for every thread session (localhost-only):
   turn runs (the open thread is read every 1.5s then, 4s otherwise). 📎
   attaches files and photos (25 MB each, ten per message): they are saved in
   `uploads/<thread>/` like Slack uploads, and the turn is told to Read an
-  image. Files the bot produces are listed with download links. Videos
-  (`.mp4`, `.mov`/`.m4v`, `.webm`), sent or produced, play where they were
-  sent -- in chat, the attachments drawer and a task's page -- in a player with
-  a Quick Look still, its Download link kept: served inline as their own type,
-  never sniffed, in byte ranges (206) so iPhone Safari can play and seek them.
-  Anything else (an `.html`, an `.svg`) is only ever a download. `!commands`
+  image. Images and videos (`.mp4`, `.mov`/`.m4v`, `.webm`), sent or
+  produced, are compact tiles where they were sent -- in chat, the
+  attachments drawer and a task's page: an image's thumbnail, a video's Quick
+  Look still with a ▶ badge and its length (read from its movie header). A
+  tile opens one full-screen viewer: swipe or ←/→ through all of that
+  thread's (or task page's) media, pinch, double-tap or double-click to zoom
+  an image, a video in the browser's own player (controls, scrubbing), Download
+  and Share, closed by a swipe down, Esc, ✕ or the back gesture (which stays in
+  the thread); `?thread=<key>&media=<path>` (or `?task=<id>&media=`) reopens
+  it. Videos are served inline as their own type, never sniffed, in byte
+  ranges (206) so iPhone Safari can play and seek them. Any other file is a
+  chip (icon, name, type, size), and only ever a download -- an `.html` or an
+  `.svg` included. `!commands`
   (`!project`, `!stop`, `!reset`, `!brief`, …) go through the bot's own
   handler and their replies are shown under them.
   In Slack, a message sent from the dashboard appears in the thread posted by
@@ -1819,8 +1826,8 @@ path, and while a panel or a thread opens. With `--before`, both copies run
 `--perf-runs` times each into `perf-<width>.json`. Phone widths only: the
 laptop's offscreen WebKit view runs no animation clock.
 
-`--video-probe` plays videos. `bin/videoprobe.js` opens the drawer of the
-thread with the most videos on disk and, in Safari's own player, plays the
+`--video-probe` plays videos. `bin/videoprobe.js` opens the thread with the
+most videos on disk and, in the dashboard's viewer (Safari's own player), plays the
 first `.mp4`, `.mov`, `.m4v` and `.webm`, seeks each to 60% and checks it plays
 on from there -- through the dashboard's Range route. It writes
 `videoprobe-<width>.png` (and a frame as each finishes) and `.json`, and exits
@@ -1829,7 +1836,8 @@ iPad Pro held upright (`Silkworm Shots 1032`), the desktop layout in a Safari
 that runs it live -- the laptop's WebKit snapshot is a window never on screen,
 where WebKit stops the page's timers and nothing would play (it still draws
 the players, without their pictures). The `thread-videos` and
-`thread-videos-drawer` views photograph the players.
+`thread-videos-drawer` views photograph the tiles, and `viewer-image`,
+`viewer-mp4` and `viewer-mov` the viewer on each.
 
 ## Notes & limits
 

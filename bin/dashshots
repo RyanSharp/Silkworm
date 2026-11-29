@@ -46,8 +46,8 @@ the page's update banner is tapped by the injected script (no tap automation)
 and -2b-banner-tapped.png shows where that left the draft.
 
 --video-probe plays videos instead of photographing views: bin/videoprobe.js,
-injected into the copy, opens the drawer of the thread with the most videos
-on disk and, in Safari's own player, plays the first of each kind (.mp4,
+injected into the copy, opens the thread with the most videos on disk and,
+in the dashboard's viewer (Safari's own player), plays the first of each kind (.mp4,
 .mov, .m4v, .webm), seeks it to 60% and checks it plays on from there --
 through the dashboard's own Range route. DIR/videoprobe-<width>.png (and one
 frame per video, -<n>-<kind>.png) and .json; exits 1 unless every one did.
@@ -684,6 +684,20 @@ def pick_examples(base: str, project: str) -> dict:
             # The latest such thread, for players on their messages (an old
             # one's transcript may be gone, leaving only its drawer).
             out["videos_chat"] = max(vids, key=lambda s: s.get("updated", 0))["key"]
+        # For the viewer: an image and an .mp4 of one thread, and a .mov.
+        live = {s["key"] for s in sessions if not s.get("hidden")}
+        for k, e in sorted(raw.items(), key=lambda kv: -float((kv[1] or {}).get("updated") or 0)):
+            if k not in live:
+                continue
+            fs = [str(f.get("path") or "") for f in (e or {}).get("files") or []]
+            fs = [f for f in fs if f and Path(f).is_file()]
+            img = next((f for f in fs if f.lower().endswith((".png", ".jpg", ".jpeg"))), "")
+            mp4 = next((f for f in fs if f.lower().endswith(".mp4")), "")
+            mov = next((f for f in fs if f.lower().endswith(".mov")), "")
+            if img and mp4 and "media_img" not in out:
+                out["media_thread"], out["media_img"], out["media_mp4"] = k, img, mp4
+            if mov and "media_mov" not in out:
+                out["mov_thread"], out["media_mov"] = k, mov
     except Exception:
         pass
     # A turn in progress: the harness's own thread when a Silkworm turn runs
@@ -760,9 +774,15 @@ def views(ex: dict, project: str) -> list[tuple[str, str]]:
         ("thread-tools", f"/?thread={quote(ex['thread'])}&tools=open"),
         *([("thread-files", f"/?thread={quote(ex['files'])}&files=1"),
            ("thread-drawer", f"/?thread={quote(ex['files'])}&drawer=1")] if ex.get("files") else []),
-        # Videos: players on their messages, and the drawer's Videos.
+        # Videos: tiles on their messages, and the drawer's Videos.
         *([("thread-videos", f"/?thread={quote(ex['videos_chat'])}&files=1"),
            ("thread-videos-drawer", f"/?thread={quote(ex['videos'])}&drawer=1")] if ex.get("videos") else []),
+        # The viewer, over its thread: an image, an .mp4 and a .mov.
+        *([("viewer-image", f"/?thread={quote(ex['media_thread'])}&media={quote(ex['media_img'])}"),
+           ("viewer-mp4", f"/?thread={quote(ex['media_thread'])}&media={quote(ex['media_mp4'])}")]
+          if ex.get("media_img") else []),
+        *([("viewer-mov", f"/?thread={quote(ex['mov_thread'])}&media={quote(ex['media_mov'])}")]
+          if ex.get("media_mov") else []),
         # A thread with no session yet is what a new thread is until its first
         # turn writes: the page draws it from the key alone.
         ("thread-new", f"/?thread={quote(NEW_THREAD)}"),
