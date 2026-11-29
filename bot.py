@@ -2713,7 +2713,8 @@ def refile_to_land(payload: dict) -> dict:
     branch left only on a remote is given a local branch at that remote tip.
 
     Queued, as a click is your decision; on a project that does not take
-    unsupervised work the queue holds it, and the reply says so.
+    unsupervised work the queue does not run it but moves it to Needs you
+    with the reason (hold_unsupervised), and the reply says so.
     """
     tid = payload.get("id", "")
     task = task_store.get(tid)
@@ -2805,7 +2806,8 @@ def refile_to_land(payload: dict) -> dict:
                 f"over the branch (now `{new}`) to have it reviewed and landed.")
     return {"ok": True, "id": sid,
             "note": f"refiled as {sid} on {new}" + (
-                f"; it waits in the queue: {task.get('project') or 'it'} {held_back}"
+                f"; it will go to Needs you without running: "
+                f"{task.get('project') or 'its project'} {held_back}"
                 if held_back else "")}
 
 

@@ -2390,8 +2390,10 @@ def test_refile_to_land():
     check("the old task records who took it, so the survey drops it",
           old.get("reworked_by") == sid and old.get("stage") == "refiled"
           and not [x for x in B.survey([dict(st.get("tsk_res"), id="tsk_res")])], str(old))
-    check("the reply says the project's queue will hold it",
-          "waits in the queue" in r.get("note", ""), r.get("note"))
+    check("the reply says it goes to Needs you, with the project's reason",
+          "will go to Needs you" in r.get("note", "")
+          and "waits in the queue" not in r.get("note", "")
+          and "is not a registered project" in r.get("note", ""), r.get("note"))
     check("its thread is told", told and told[-1][0] == "C1:1.0" and sid in told[-1][1])
     check("refiling it again is refused",
           not refile({"id": "tsk_res"}).get("ok"))
