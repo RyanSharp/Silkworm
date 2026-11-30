@@ -1957,10 +1957,10 @@ def test_viz_phone_layout():
     import visualizer as V
     print("\nthe dashboard fits a 390px phone: list and thread take turns, panels go full screen")
     css = re.search(r"<style>(.*?)</style>", V.PAGE, re.S).group(1)
-    at = css.index("@media (max-width: 700px)")
+    at = css.index("@media (max-width: 1023px)")
     desktop, phone = css[:at], css[at:]
 
-    # Any fixed width or minimum a phone cannot hold must be undone below 700px:
+    # Any fixed width or minimum a phone cannot hold must be undone below 1024px:
     # a phone rule naming the same selector must set the same property.
     prop_re = r"(?:^|;)\s*((?:min-)?width|grid-template-columns)\s*:\s*([^;]+)"
 
@@ -2045,7 +2045,7 @@ globalThis.history = {state: {reading: true},
   back() { backs++; this.state = null; winListeners.popstate(); }};
 globalThis.window = {addEventListener: (k, f) => { winListeners[k] = f; }, history: globalThis.history,
                      location: {search: ""}};
-globalThis.matchMedia = q => ({matches: !wide && q === "(max-width: 700px)"});
+globalThis.matchMedia = q => ({matches: !wide && q === "(max-width: 1023px)"});
 Object.defineProperty(globalThis, "navigator", {value: {serviceWorker: {
   register: (u, o) => { registered = [u, o]; return Promise.resolve(); }}}, configurable: true});
 globalThis.localStorage = {getItem: () => null, setItem(){}};
@@ -2122,7 +2122,7 @@ globalThis.document = {getElementById: byId, addEventListener(){}, querySelector
 globalThis.history = {state: null, replaceState(){}, pushState(){}, back(){}};
 globalThis.window = {addEventListener(){}, history: globalThis.history, location: {search: ""}};
 let reduce = false;
-globalThis.matchMedia = q => ({matches: (!wide && q === "(max-width: 700px)")
+globalThis.matchMedia = q => ({matches: (!wide && q === "(max-width: 1023px)")
                                        || (reduce && q === "(prefers-reduced-motion: reduce)")});
 // Frames and timers are held, and run only when a check says so.
 const frames = [], later = [];
@@ -2563,7 +2563,7 @@ def test_viz_phone_chat():
     import visualizer as V
     print("\non a phone the open thread is a chat: bubbles, folded tools, its own header, ⚠ count")
     css = re.search(r"<style>(.*?)</style>", V.PAGE, re.S).group(1)
-    at = css.index("@media (max-width: 700px)")
+    at = css.index("@media (max-width: 1023px)")
     desktop, phone = css[:at], css[at:]
     check("a laptop never sees the phone's tab bar, More sheet, alert rows or thread header",
           "#tabbar, #moresheet, #inboxalerts, #chathead, #tabtitle { display: none; }" in desktop)

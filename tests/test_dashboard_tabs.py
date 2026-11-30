@@ -237,7 +237,7 @@ def test_phone_tab_bar_markup_and_css():
     print("\nthe tab bar's markup and rules: five labelled line-icon tabs, safe-area padding, phone only")
     page = V.PAGE
     css = re.search(r"<style>(.*?)</style>", page, re.S).group(1)
-    at = css.index("@media (max-width: 700px)")
+    at = css.index("@media (max-width: 1023px)")
     desktop, phone = css[:at], css[at:]
     bar = page[page.index('<div id="tabbar"'):page.index('<div id="tip">')]
     labels = re.findall(r'<span class="tbl">([^<]+)</span>', bar)

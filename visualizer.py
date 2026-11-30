@@ -3927,7 +3927,7 @@ PAGE = r"""<!doctype html>
   #themebtn .lbl { white-space: nowrap; }
 
   /* --- phone and home-screen app --------------------------------------
-     The page's own width rules above are for a laptop. Below 700px the list
+     The page's own width rules above are for a laptop. Below 1024px the list
      and the open thread take turns (body.reading, set by showReading), the
      boards stack their columns, and every panel is the whole screen with its
      own close button. env(safe-area-inset-*) is 0 in a browser tab and the
@@ -4099,7 +4099,7 @@ PAGE = r"""<!doctype html>
     :root { --list-w: 420px; --read-max: 960px; }
   }
 
-  /* --- phone (max-width: 700px) ----------------------------------------
+  /* --- phone (max-width: 1023px) ----------------------------------------
      One breakpoint, one set of measures. On a phone:
      - the sections are one tab bar at the bottom (Needs you with its count,
        Threads, Projects, Tasks, More), clear of the home indicator; the
@@ -4113,7 +4113,7 @@ PAGE = r"""<!doctype html>
        the bottom;
      - anything tapped is at least --tap tall, and every field is --field-fs
        so iOS does not zoom the page on focus. */
-  @media (max-width: 700px) {
+  @media (max-width: 1023px) {
     /* the spend view: this week and the average side by side, the trend under */
     .sptiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); }
     .sptiles .sptile:last-child { grid-column: 1 / -1; }
@@ -11297,11 +11297,11 @@ function drawTabCount() {
 }
 
 // --- phone ---
-// Under 700px wide the session list and the open thread take turns on the
+// Under 1024px wide the session list and the open thread take turns on the
 // screen: body.reading shows the thread, and ‹ Sessions goes back. Opening one
 // pushes a history entry, so the system back gesture does the same.
 function phone() {
-  return typeof matchMedia === "function" && matchMedia("(max-width: 700px)").matches;
+  return typeof matchMedia === "function" && matchMedia("(max-width: 1023px)").matches;
 }
 function showReading() {
   const body = document.body;

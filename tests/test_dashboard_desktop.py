@@ -18,7 +18,20 @@ def _page():
 
 def _desk_block(css):
     """The desktop section: from its comment to the phone's."""
-    return css[css.index("/* --- desktop (min-width: 1024px)"):css.index("/* --- phone (max-width: 700px)")]
+    return css[css.index("/* --- desktop (min-width: 1024px)"):css.index("/* --- phone (max-width: 1023px)")]
+
+
+def test_phone_and_desktop_layouts_meet_with_no_gap():
+    import re
+    V, css, js = _page()
+    print("\nevery width gets one layout: the phone's up to 1023px, the desktop's from 1024px")
+    phone_q = set(re.findall(r"@media \(max-width: (\d+)px\)", css)) - {"380"}
+    check("the phone layout has one breakpoint, 1023px (a tablet or narrow window gets the tab bar)",
+          phone_q == {"1023"}, phone_q)
+    check("the desktop layout starts at 1024px", "@media (min-width: 1024px)" in css)
+    check("phone() asks the same query the CSS does",
+          'matchMedia("(max-width: 1023px)")' in js and 'matchMedia("(max-width: 700px)")' not in js)
+    check("desktop() starts where phone() ends", 'matchMedia("(min-width: 1024px)")' in js)
 
 
 def test_desktop_css_is_scoped_to_wide_screens():
@@ -36,8 +49,8 @@ def test_desktop_css_is_scoped_to_wide_screens():
     check("every query in it is a min-width of 1024px or more",
           queries and all(re.fullmatch(r"min-width: (\d+)px", q) and int(q.split()[1][:-2]) >= 1024
                           for q in queries), queries)
-    check("it comes before the phone block, so the phone's rules still win below 700px",
-          css.index("/* --- desktop (min-width: 1024px)") < css.index("@media (max-width: 700px)"))
+    check("it comes before the phone block, so the phone's rules still win below 1024px",
+          css.index("/* --- desktop (min-width: 1024px)") < css.index("@media (max-width: 1023px)"))
     check("reduced motion is still the last word (after the desktop block)",
           css.rfind("@media (prefers-reduced-motion: reduce)") > css.index("/* --- desktop (min-width: 1024px)"))
     wide = block[block.index("@media (min-width: 1024px)"):]
@@ -90,7 +103,7 @@ DESK_DRIVER = r"""
 answer = (url, b) => b && b.action === "page" ? {ok: false, error: "away"} : BASE(url, b);
 let DESK = process.argv[3] !== "phone";
 globalThis.matchMedia = q => ({matches: q === "(min-width: 1024px)" ? DESK
-  : q === "(max-width: 700px)" ? !DESK : false});
+  : q === "(max-width: 1023px)" ? !DESK : false});
 html.style.setProperty = (k, v) => { html.style[k] = v; };
 html.style.removeProperty = k => { delete html.style[k]; };
 localStorage.removeItem = k => { delete store[k]; };
@@ -298,7 +311,7 @@ PHONE_DRIVER = r"""
 // A task's page is not drawn here (its own tests do): asked for, the bot is "away".
 answer = (url, b) => b && b.action === "page" ? {ok: false, error: "away"} : BASE(url, b);
 let DESK = false;
-globalThis.matchMedia = q => ({matches: q === "(max-width: 700px)"});
+globalThis.matchMedia = q => ({matches: q === "(max-width: 1023px)"});
 html.style.setProperty = (k, v) => { html.style[k] = v; };
 const urls = [];
 globalThis.location = {pathname: "/", search: "", href: "http://x/"};

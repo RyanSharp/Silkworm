@@ -3066,7 +3066,7 @@ const vv = {height: 800, scale: 1, offsetTop: 0, addEventListener: (k, f) => { v
 globalThis.history = {state: null, replaceState(){}, pushState(){}, back(){}};
 globalThis.window = {addEventListener(){}, history: globalThis.history, location: {search: ""},
                      innerHeight: 800, visualViewport: vv, scrollTo(){}};
-globalThis.matchMedia = q => ({matches: q === "(max-width: 700px)"});
+globalThis.matchMedia = q => ({matches: q === "(max-width: 1023px)"});
 Object.defineProperty(globalThis, "navigator", {value: {}, configurable: true});
 globalThis.localStorage = {getItem: () => null, setItem(){}};
 globalThis.setInterval = () => 0; globalThis.setTimeout = () => 0;
@@ -3515,7 +3515,7 @@ def test_dashboard_design_system():
         low = {n: round(contrast(tok(block, n), bg), 2) for n in ("--ink", "--muted", "--accent", "--ok", "--warn", "--bad", "--info")}
         check(f"{theme}: text and every semantic colour read at 4.5:1 or better on the page",
               all(v >= 4.5 for v in low.values()), low)
-    phone = css[css.index("@media (max-width: 700px)"):]
+    phone = css[css.index("@media (max-width: 1023px)"):]
     check("on a phone the Trader's tabs are one sideways row of 44pt targets",
           re.search(r"\.tr-tabs \{ flex-wrap: nowrap; overflow-x: auto;", phone) is not None
           and re.search(r"\.tr-tab \{[^}]*min-height: var\(--tap\)", phone) is not None)
@@ -3548,7 +3548,7 @@ def test_dashboard_motion():
                 "#taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #fmodal .fbox {\n    animation: sheet-in",
                 "#bdetail { animation: from-right"):
         check(f"opening animates: {sel.split('{')[0].strip()[:40]}…", sel in css)
-    phone = css[css.index("@media (max-width: 700px)"):]
+    phone = css[css.index("@media (max-width: 1023px)"):]
     check("on a phone a panel is a sheet that slides up, and back down",
           "animation-name: sheet-up;" in phone and "animation-name: sheet-down !important;" in phone)
     check("on a phone the list and a thread slide in from their sides",

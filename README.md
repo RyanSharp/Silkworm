@@ -1526,7 +1526,7 @@ and has no identity gate.
 **On the phone.** With Tailscale on, open `https://<host>.<tailnet>.ts.net`
 in Safari, then Share → Add to Home Screen: the dashboard installs as a
 standalone app named Silkworm (`/manifest.webmanifest`, icons under `/icons/`).
-Below 700px wide the session list and the open thread take turns on screen,
+Below 1024px wide the session list and the open thread take turns on screen,
 and the Tasks/Projects/Learnings panels fill it, each with its own ✕. The
 cost and cache stats sit in a collapsed 📊 line at the top of the list. Its
 service worker (`/sw.js`) caches nothing — no API answer is ever served stale —
@@ -1734,8 +1734,8 @@ A local web dashboard for every thread session (localhost-only):
   new thread's first message is the thread's parent in the home channel
   (`SILKWORM_HOME_CHANNEL`, else your latest DM with the bot). Tool approvals
   (`CLAUDE_APPROVAL_MODE=slack`) are still answered in Slack only.
-- **On a phone** (under 700px wide) the page is its own layout: one tab bar at
-  the bottom -- *Needs you* (with the badge's own count), *Threads*,
+- **On a phone** (under 1024px wide: a phone, a tablet held upright, a
+  narrow window) the page is its own layout: one tab bar at the bottom -- *Needs you* (with the badge's own count), *Threads*,
   *Projects*, *Tasks*, *More* (Trader, Playground, Spend, Learnings,
   Settings) -- line icons, clear of the home indicator; a header naming the
   section with two icon buttons, Search and New thread; the

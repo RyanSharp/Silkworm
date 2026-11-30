@@ -1383,7 +1383,7 @@ globalThis.window = {addEventListener() {}, location: {search: ""}};
 globalThis.history = {state: null, replaceState() {}, pushState() {}, back() {}};
 globalThis.location = {search: "", href: "http://x/"};
 let PHONE = true, LIGHT = false;
-globalThis.matchMedia = q => ({matches: q === "(max-width: 700px)" ? PHONE
+globalThis.matchMedia = q => ({matches: q === "(max-width: 1023px)" ? PHONE
   : q === "(prefers-reduced-motion: reduce)" ? REDUCED : q === "(prefers-color-scheme: light)" ? LIGHT : false});
 Object.defineProperty(globalThis, "navigator", {value: {vibrate() { return true; }}, configurable: true});
 globalThis.getComputedStyle = () => ({});

@@ -576,7 +576,7 @@ globalThis.document = {getElementById: byId, createElement: () => el("new"), hid
   addEventListener(k, f) { (listeners[k] = listeners[k] || []).push(f); }, body: el("body")};
 globalThis.window = {addEventListener() {}, location: {search: ""}};
 let isPhone = false;
-globalThis.matchMedia = q => ({matches: isPhone && q === "(max-width: 700px)"});
+globalThis.matchMedia = q => ({matches: isPhone && q === "(max-width: 1023px)"});
 globalThis.setInterval = () => 0;
 globalThis.setTimeout = () => 0;
 globalThis.FileReader = class {
@@ -749,14 +749,14 @@ def test_dashboard_composer_and_live_thread():
           re.search(r'<input type="file" id="attach" multiple onchange', V.PAGE) is not None)
     check("a button starts a new thread", 'onclick="newThreadForm()"' in V.PAGE)
     css = re.search(r"<style>(.*?)</style>", V.PAGE, re.S).group(1)
-    phone = css[css.index("@media (max-width: 700px)"):]
+    phone = css[css.index("@media (max-width: 1023px)"):]
     # The list starts at the top: the stats strip is Spend's now, shown
     # over the list only when a link asks for it (?view=stats).
     check("on a phone the stats are off the list's top, there only by ?view=stats, never above the thread",
           "body.stats-open #dashm { display: block; }" in phone
           and phone.count("#dashm { display: block; }") == phone.count("body.stats-open #dashm { display: block; }")
           and "#dash { display: none; }" in phone
-          and "#dashm { display: none;" in css[:css.index("@media (max-width: 700px)")]
+          and "#dashm { display: none;" in css[:css.index("@media (max-width: 1023px)")]
           and 'classList.add("stats-open")' in js)
     check("nor is + New thread over a phone's list (the header's ✏️ is)",
           ".listtop { display: none; }" in phone)
