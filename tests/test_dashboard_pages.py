@@ -159,6 +159,45 @@ def test_search_threads_and_tasks():
         restore()
 
 
+def test_search_harness_lines_are_not_the_owner():
+    print("\nsearch: what the harness sent as the user is not 'you wrote'")
+    now = time.time()
+    note = ("<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n"
+            "<summary>Background command \"Run the okapi suite\" completed</summary>\n"
+            "</task-notification>")
+    wake = "Check whether the okapi deploy finished"
+    tasks = [{"id": "tsk_wake000000", "title": "wake", "goal": wake, "source": "defer",
+              "thread": "D1:1.1", "state": "done", "updated": now - 9000}]
+    sessions = {"D1:1.1": {"session_id": "sid-h", "title": "Deploys", "updated": now},
+                "D1:2.2": {"session_id": "sid-o", "title": "Other", "updated": now - 5}}
+    sys.argv = ["x"]
+    import visualizer as V0
+    transcripts = {
+        "sid-h": [_tline("user", note),
+                  _tline("user", wake),
+                  _tline("user", V0.RESUME_LEAD + " -- okapi resume"),
+                  _tline("user", "the owner asks about the okapi")],
+        # Another thread's wake-up goal, written by the owner here, is the owner's.
+        "sid-o": [_tline("user", wake)],
+    }
+    V, restore, d, proj = _search_fixture(tasks, sessions, transcripts)
+    try:
+        msgs = lambda sid: V.SEARCH_INDEX.transcripts[sid]["msgs"]
+        V.search("okapi")
+        roles = [m[0] for m in msgs("sid-h")]
+        check("a notification, a wake-up and a resume note are indexed as the harness's",
+              roles == ["notify", "wake", "resume", "user"], str(roles))
+        check("another thread's wake-up goal, said by the owner, stays the owner's",
+              [m[0] for m in msgs("sid-o")] == ["user"], str(msgs("sid-o")))
+        hit = next(h for h in _hits(V.search("suite"), "threads"))
+        check("a hit on a notification says so, not 'user'",
+              hit["role"] == "notify", str(hit))
+        hit = next(h for h in _hits(V.search("owner asks"), "threads"))
+        check("the owner's own words are still 'user'", hit["role"] == "user", str(hit))
+    finally:
+        restore()
+
+
 def test_search_reads_only_what_changed():
     print("\nsearch reads a transcript once, then only what is appended")
     now = time.time()
@@ -414,6 +453,12 @@ const R = {query: "zebra", total: 60, truncated: true, groups: [
 renderSearch(R);
 const box = el("searchresults");
 const out = {html: box.innerHTML, shown: box.style.display};
+const who = role => (renderSearch({query: "z", total: 1, truncated: false, groups: [
+  {kind: "threads", count: 1, items: [{type: "thread", key: "K", title: "k", field: "message",
+   role, ts: "", messages: 1, score: 10, snippet: {text: "z", marks: []}}]}]}), box.innerHTML);
+out.who = {user: who("user"), notify: who("notify"), wake: who("wake"),
+           resume: who("resume"), assistant: who("assistant")};
+renderSearch(R);
 openSearchHit(0); renderSearch(R); openSearchHit(1);
 out.opened = opened.slice();
 out.cleared = el("search").value === "" && box.style.display === "none";
@@ -498,6 +543,14 @@ def test_search_page():
     check("each with how many it shows and has", "<b>1</b>" in html and "of 40" in html
           and "of 20" in html)
     check("the matches are marked", html.count("<mark>zebra</mark>") == 3, html)
+    who = out["who"]
+    check("only the owner's own message says 'you wrote'",
+          "you wrote" in who["user"]
+          and all("you wrote" not in who[k] for k in ("notify", "wake", "resume", "assistant")),
+          str(who))
+    check("a harness line says what it was",
+          "background job" in who["notify"] and "check-in" in who["wake"]
+          and "resume note" in who["resume"] and "reply" in who["assistant"], str(who))
     check("and everything else escaped", "<script>" not in html and "&lt;script&gt;" in html
           and "&lt;b&gt;bold" in html, html)
     check("a cut answer says so", "best 2 of 60" in html, html[-200:])

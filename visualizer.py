@@ -1244,7 +1244,10 @@ class SearchIndex:
                           "updated": float(t.get("updated") or t.get("created") or 0)})
         self.tasks, self.tasks_sig = tasks, sig
 
-    def _read_transcript(self, sid: str):
+    def _read_transcript(self, sid: str, wakes=frozenset()):
+        """Index what `sid`'s transcript says, from where it was last read.
+        `wakes`: its thread's wake-up goals, so a message the harness sent as
+        the user (harness_event) is indexed as that, not as the owner's."""
         path = find_transcript(sid)
         rec = self.transcripts.get(sid)
         if path is None:
@@ -1270,11 +1273,18 @@ class SearchIndex:
                     msg = d.get("message")
                     if d.get("isMeta") or not isinstance(msg, dict):
                         continue
-                    for b in _block_list(msg.get("content")):
-                        if b["type"] == "text":
-                            t = _redact(b["text"])
-                            if t:
-                                rec["msgs"].append((d["type"], d.get("timestamp", ""), t, t.lower()))
+                    texts = [b for b in _block_list(msg.get("content")) if b["type"] == "text"]
+                    role = d["type"]
+                    if role == "user" and texts:
+                        # As load_transcript draws it: a notification, a
+                        # wake-up or a resume note is a line, not the owner.
+                        ev = harness_event("\n\n".join(b.get("text", "") for b in texts), wakes)
+                        if ev is not None:
+                            role = ev["kind"]
+                    for b in texts:
+                        t = _redact(b["text"])
+                        if t:
+                            rec["msgs"].append((role, d.get("timestamp", ""), t, t.lower()))
                     # (a line of some other shape is skipped, not the rest of the read)
             except Exception:
                 continue
@@ -1290,12 +1300,14 @@ class SearchIndex:
             self._load_sessions()
             self._load_tasks()
             self._memo, self._next_memo = self._next_memo, {}
-        live = {t["sid"] for t in self.threads.values() if t["sid"]}
+        live = {t["sid"]: key for key, t in self.threads.items() if t["sid"]}
         for sid in list(self.transcripts):
             if sid not in live:
                 del self.transcripts[sid]
-        for sid in live:
-            self._read_transcript(sid)
+        w = _read_wakes()                      # one read for every thread
+        goals = (w or {}).get("goals") or {}
+        for sid, key in live.items():
+            self._read_transcript(sid, goals.get(key, frozenset()))
 
     def search(self, query: str, limit: int = SEARCH_LIMIT) -> dict:
         if not _terms(query):
@@ -7272,6 +7284,10 @@ function hitTitle(h, fallback) {
   if (h.field === "title" && h.snippet && h.snippet.text === h.title) return markSnippet(h.snippet);
   return esc(h.title || fallback);
 }
+// Whose a message hit was: the owner's, or a line the harness sent as the
+// user (harness_event's kinds) -- never "you wrote" for those.
+const SEARCH_ROLE = {user: "you wrote", notify: "background job", wake: "check-in",
+                     resume: "resume note"};
 function searchHitHTML(h, i) {
   const where = SEARCH_FIELD[h.field] || "";
   if (h.type === "task") {
@@ -7282,7 +7298,7 @@ function searchHitHTML(h, i) {
       ${where === "title" ? "" : `<div class="sn">${markSnippet(h.snippet)}</div>`}</div>`;
   }
   const meta = [h.kind === "task" ? "task run" : "", h.project,
-                where === "message" ? (h.role === "user" ? "you wrote" : "reply") : where && where !== "title" ? "in " + where : "",
+                where === "message" ? (SEARCH_ROLE[h.role] || "reply") : where && where !== "title" ? "in " + where : "",
                 h.messages > 1 ? `${h.messages} messages` : "", h.ts ? age(Date.parse(h.ts) / 1000) : ""]
     .filter(Boolean).map(esc).join(" · ");
   return `<div class="hit" data-i="${i}" data-key="${esc(h.key)}">
