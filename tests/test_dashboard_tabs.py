@@ -285,15 +285,21 @@ def test_deploy_command_runs_deploy_after_turn():
                                      "  ✔ handed off to pid 42, detached\n", stderr="")
     env = {"SLACK_BOT_TOKEN": "xoxb-1", "SLACK_APP_TOKEN": "xapp-1", "CLAUDE_CODE_OAUTH_TOKEN": "t",
            "ANTHROPIC_API_KEY": "k", "PATH": "/bin", "SILKWORM_THREAD": "C1:1.0"}
-    ns = lift({"deploy_command", "deploy_env", "_deploy_asking", "DEPLOY_CHECK_S", "_DEPLOY_SECRET", "_ANSI"},
+    asked = []
+    ns = lift({"deploy_command", "deploy_noop_refusal", "deploy_env", "_deploy_asking", "DEPLOY_CHECK_S",
+               "_DEPLOY_SECRET", "_ANSI"},
               absent=("_deploy_run",),
               claude_env=lambda key: dict(env, SILKWORM_THREAD=key), SILKWORM_BIN="/x/bin/silkworm",
-              BASE_DIR=Path("/x"), log=types.SimpleNamespace(exception=lambda *a, **k: None))
+              BASE_DIR=Path("/x"), REVISION={"sha": "a" * 40},
+              revision=types.SimpleNamespace(state=lambda path, started, ttl=30: (
+                  asked.append(ttl), {"state": "stale", "behind": 2, "head": "b" * 40})[1]),
+              log=types.SimpleNamespace(exception=lambda *a, **k: None))
     done = threading.Event()
     reply = ns["deploy_command"]("C9:9.9", lambda t: (posted.append(t), done.set()), runner=runner)
     done.wait(10)
     check("it says at once what will happen, and where", "Deploying main after this turn" in reply
           and "posted here" in reply, reply)
+    check("it asks for the revision fresh, not the dashboard's 30s memo", asked == [0], str(asked))
     check("it runs exactly `silkworm deploy --after-turn`",
           [r[0] for r in ran] == [["/x/bin/silkworm", "deploy", "--after-turn"]], str(ran))
     e = ran[0][1] if ran else {}
@@ -330,6 +336,51 @@ def test_deploy_command_runs_deploy_after_turn():
     done.wait(10)
     check("a second !deploy while the first's checks run starts nothing",
           "Deploying" in first and "still running its checks" in second, second)
+
+
+def test_deploy_command_refuses_only_when_nothing_to_deploy():
+    import types
+    print("\n!deploy refuses a no-op (main is what is running) and nothing else")
+    ran = []
+    ns = lift({"deploy_command", "deploy_noop_refusal", "deploy_env", "_deploy_asking", "DEPLOY_CHECK_S",
+               "_DEPLOY_SECRET", "_ANSI"},
+              absent=("_deploy_run",),
+              claude_env=lambda key: {"SILKWORM_THREAD": key}, SILKWORM_BIN="/x/bin/silkworm",
+              BASE_DIR=Path("/x"), REVISION={}, revision=None,
+              log=types.SimpleNamespace(exception=lambda *a, **k: None))
+
+    def runner(argv, env):
+        ran.append(argv)
+        return types.SimpleNamespace(returncode=0, stdout="ok", stderr="")
+
+    def ask(rev):
+        done = threading.Event()
+        before = len(ran)
+        reply = ns["deploy_command"]("C9:9.9", lambda t: done.set(), runner=runner,
+                                     revision_now=lambda: rev)
+        if "Deploying" in reply:
+            done.wait(10)
+        return reply, len(ran) > before
+
+    reply, started = ask({"state": "current", "head": "c" * 40})
+    check("current: nothing to deploy, no suite, no restart",
+          not started and "Nothing to deploy" in reply and "cccccccc" in reply, reply)
+    reply, started = ask({"state": "current", "head": "c" * 40})
+    check("and the refusal does not hold the one-at-a-time lock", not started and "still running" not in reply,
+          reply)
+    for rev, what in (({"state": "stale", "behind": 3}, "stale"),
+                      ({"state": "stale", "behind": 0}, "stale with no counted gap"),
+                      ({"state": "unknown", "why": "dirty-boot"}, "unknown (a dirty boot)"),
+                      ({}, "no answer")):
+        reply, started = ask(rev)
+        check(f"{what}: it goes ahead", started and "Deploying" in reply, reply)
+
+    def broken():
+        raise RuntimeError("git gone")
+    done = threading.Event()
+    reply = ns["deploy_command"]("C9:9.9", lambda t: done.set(), runner=runner, revision_now=broken)
+    done.wait(10)
+    check("a revision read that fails does not block the deploy", "Deploying" in reply, reply)
 
 
 def test_deploy_command_is_dispatched():

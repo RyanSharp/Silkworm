@@ -1206,7 +1206,7 @@ HELP = """*Commands* (send inside a thread):
 • `!project new <Name> [path] [--github] [--adopt] -- <purpose>` — make (or adopt) a project's directory, git repo and CLAUDE.md, register it, and move this thread there; `--github` also creates a private GitHub repo
 • `!release <project>` — what is ready to release, per target (nothing ships)
 • `!release <project> <target|all> [patch|minor|major|x.y.z]` — release it, dependencies first
-• `!deploy` — `silkworm deploy --after-turn` for this checkout's main: the full suite, then a restart onto it once nothing is running; the outcome is posted here
+• `!deploy` — `silkworm deploy --after-turn` for this checkout's main: the full suite, then a restart onto it once nothing is running (nothing, if the bot already runs main); the outcome is posted here
 Attach files to a message and Claude can read them; files Claude produces get uploaded back here.
 """
 
@@ -1249,7 +1249,23 @@ def _deploy_run(argv, env):
     return subprocess.CompletedProcess(argv, proc.returncode, out, err)
 
 
-def deploy_command(key: str, post, runner=None) -> str:
+def deploy_noop_refusal(rev: dict) -> str:
+    """Why !deploy would be a no-op, or "" if it may go ahead.
+
+    Only a known `current` refuses: the running revision is main's HEAD, so
+    the full suite and a restart would change nothing. `stale` is what a
+    deploy is for, and `unknown` (no answer, or a dirty boot whose code
+    exists nowhere on disk) is not "nothing to deploy" -- a deploy onto a
+    clean commit is exactly what settles it. Whether anything is running is
+    the deploy's own wait, not a reason to refuse here."""
+    rev = rev or {}
+    if rev.get("state") != "current":
+        return ""
+    return (f":white_check_mark: Nothing to deploy: the bot is already running main "
+            f"({(rev.get('head') or '')[:8] or 'its HEAD'}).")
+
+
+def deploy_command(key: str, post, runner=None, revision_now=None) -> str:
     """`!deploy`: `silkworm deploy --after-turn`, as the operator would run
     it, for this thread -- the dashboard's alert asks for it in the operator's
     thread. Returns the immediate reply; the checks (the full suite) run off
@@ -1258,6 +1274,15 @@ def deploy_command(key: str, post, runner=None) -> str:
     outcome in this thread (bin/silkworm)."""
     if not _deploy_asking.acquire(blocking=False):
         return ":hourglass: A deploy asked for with !deploy is still running its checks."
+    try:
+        # Fresh, not the dashboard's 30s memo: a landing just now must count.
+        nothing = deploy_noop_refusal((revision_now or (lambda: revision.state(BASE_DIR, REVISION, ttl=0)))())
+    except Exception:
+        log.exception("!deploy could not read the revision")
+        nothing = ""
+    if nothing:
+        _deploy_asking.release()
+        return nothing
     run = runner or _deploy_run
 
     def go():
