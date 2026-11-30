@@ -3239,7 +3239,11 @@ def test_the_checkout_rerun_happens_only_after_a_post_merge_failure():
     print("\nthe extra suite run in the checkout sits inside the post-merge failure")
     src = (BASE / "merge.py").read_text()
     tree = ast.parse(src)
-    land = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "land")
+    # land() and _merge(), its steps 4 to 6 since a checkout parked on another
+    # branch is switched to the base just for those steps: one body, read as
+    # one.
+    land = ast.Module(body=[n for n in tree.body if isinstance(n, ast.FunctionDef)
+                            and n.name in ("land", "_merge")], type_ignores=[])
     calls = [n for n in ast.walk(land) if isinstance(n, ast.Call)
              and isinstance(n.func, ast.Name) and n.func.id == "run_tests"]
     check("land runs the suite three times in its source, no more",

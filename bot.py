@@ -393,6 +393,71 @@ def repo_guard(cwd, progress=None):
         lock.release()
 
 
+#: Turns running in each checkout right now, by resolved path. repo_guard
+#: says whether a checkout is *held*, but not every turn takes it -- the
+#: operator's does not -- and a landing that wants to switch a checkout's
+#: branch has to know about all of them. See checkout_in_use.
+_checkout_users: dict[str, int] = {}
+_checkout_users_guard = threading.Lock()
+
+
+@contextlib.contextmanager
+def using_checkout(cwd):
+    """Count a turn as working in `cwd` for as long as it runs."""
+    try:
+        path = str(Path(cwd).resolve())
+    except Exception:
+        yield
+        return
+    with _checkout_users_guard:
+        _checkout_users[path] = _checkout_users.get(path, 0) + 1
+    try:
+        yield
+    finally:
+        with _checkout_users_guard:
+            left = _checkout_users.get(path, 1) - 1
+            if left > 0:
+                _checkout_users[path] = left
+            else:
+                _checkout_users.pop(path, None)
+
+
+def checkout_in_use(repo, cwds=None) -> str | None:
+    """Why the checkout at `repo` is in use, or None if nothing is in it.
+
+    A turn of ours running in it or below it, or any `claude` process whose
+    working directory is in it -- a person's own session included, which
+    nothing here would otherwise know about. Not knowing (ps or lsof failed)
+    counts as in use: the question is whether moving its branch could pull
+    the ground from under someone, and "maybe" is a yes. `cwds` is injected
+    for tests; None asks procs.
+    """
+    try:
+        root = Path(repo).resolve()
+    except Exception:
+        return "its path could not be resolved"
+
+    def inside(p) -> bool:
+        try:
+            q = Path(p).resolve()
+        except Exception:
+            return False
+        return q == root or root in q.parents
+
+    with _checkout_users_guard:
+        turns = sum(n for p, n in _checkout_users.items() if inside(p))
+    if turns:
+        return f"{turns} turn{'s' if turns != 1 else ''} running in it"
+    found = procs.claude_cwds() if cwds is None else cwds
+    if found is None:
+        return "could not check for claude sessions running in it"
+    there = sorted(pid for pid, p in found.items() if inside(p))
+    if there:
+        return (f"a claude session is running in it (pid "
+                f"{', '.join(map(str, there))})")
+    return None
+
+
 def _dedup(channel: str, ts: str) -> bool:
     """True if this event was already handled (mention + DM double-delivery)."""
     key = f"{channel}:{ts}"
@@ -5246,7 +5311,7 @@ def handle_prompt(event: dict, say, client) -> None:
     guard = (contextlib.nullcontext() if role_name == roles.OPERATOR
              else repo_guard(cwd, progress))
     try:
-        with lock, guard:
+        with lock, guard, using_checkout(cwd):
             entry = store.get(key) or {}
             session_id = entry.get("session_id")
             log.info("thread=%s session=%s cwd=%s prompt=%r", key, session_id or "NEW", cwd, text[:120])
@@ -5855,7 +5920,7 @@ def execute_task(task: dict) -> None:
     guard = (contextlib.nullcontext() if role_name == roles.OPERATOR
              else repo_guard(cwd, progress))
     try:
-        with lock, guard:
+        with lock, guard, using_checkout(cwd):
             entry = store.get(key) or {}
             # A fresh role starts its own session; resuming the thread's would
             # hand the reviewer the very conversation it is meant to audit. An
@@ -7413,7 +7478,7 @@ def land_if_ready(task: dict, approved: bool = False) -> dict:
         return verify.run(proj["test_cmd"], where, project=task.get("project"),
                           retry_launch=True)
 
-    def on_merge(base_name, before):
+    def on_merge(base_name, before, switched_from=""):
         # What clear_interrupted_landings needs if a restart lands between the
         # fast-forward and the outcome being recorded. Raising here refuses the
         # merge, which is the point: unrecorded, that window reads as "nothing
@@ -7421,7 +7486,9 @@ def land_if_ready(task: dict, approved: bool = False) -> dict:
         record_landing(task, {"eligible": True, "landed": False,
                               "stage": LANDING_UNDERWAY, "branch": branch,
                               "detail": "merging", "checkpointed": True,
-                              "base": base_name, "base_before": before})
+                              "base": base_name, "base_before": before,
+                              **({"switched_from": switched_from}
+                                 if switched_from else {})})
 
     gate = ci_gate_for(task, proj, cwd)
     try:
@@ -7434,7 +7501,8 @@ def land_if_ready(task: dict, approved: bool = False) -> dict:
                                     run_tests, publish=bool(proj.get("publish")),
                                     on_merge=on_merge,
                                     generated=list(proj.get("generated") or []),
-                                    ci_gate=gate)
+                                    ci_gate=gate,
+                                    switch=lambda: checkout_in_use(cwd))
     finally:
         worktrees.release(here)
     result = {**result, "eligible": True, "branch": branch}
@@ -7539,7 +7607,7 @@ def record_landing(task: dict, outcome: dict) -> None:
     current = task_store.get(task["id"]) or task
     keep = ("eligible", "landed", "stage", "detail", "branch", "head", "base", "before",
             "checkpointed", "base_before", "conflicts", "onto", "reworked_by",
-            "ci", "ci_pushed", "retryable")
+            "ci", "ci_pushed", "retryable", "switched_from", "returned")
     # Dated, so "what landed yesterday" is answerable from the record alone:
     # `updated` moves on any later write and cannot say.
     landing = {**{k: outcome[k] for k in keep if k in outcome}, "at": time.time()}
@@ -7727,6 +7795,20 @@ def _interrupted_landing_detail(task: dict, landing: dict) -> str:
     return unsure
 
 
+def _switched_note(landing: dict) -> str:
+    """What a killed landing that had switched the checkout left it on.
+
+    merge.land puts a checkout it switched back in a `finally`, which a
+    restart -- killing the daemon thread without unwinding -- never runs.
+    """
+    home, base = landing.get("switched_from"), landing.get("base")
+    if not home or not base or home == base:
+        return ""
+    return (f". The checkout was on {home!r} and had been switched to {base!r} "
+            f"for this landing, so it may still be on {base!r}: check it out "
+            f"again with `git checkout {home}` once nothing is using it")
+
+
 def clear_interrupted_landings() -> list[str]:
     """Rewrite landings a restart killed, so no row says "landing…" for ever.
 
@@ -7745,7 +7827,8 @@ def clear_interrupted_landings() -> list[str]:
             continue
         try:
             record_landing(rec, {**landing, "stage": "interrupted",
-                                 "detail": _interrupted_landing_detail(rec, landing)})
+                                 "detail": _interrupted_landing_detail(rec, landing)
+                                           + _switched_note(landing)})
             stale.append(tid)
         except Exception:
             log.exception("could not clear the stale landing on %s", tid)

@@ -792,9 +792,15 @@ Before relying on it, check that:
   `scope.cwd`. That checkout is the one landings merge into. Running
   `!project <name>` again **replaces** the project's whole scope with the
   thread's directory, which also clears a base set with `!project base`.
-- **The checkout is on the base branch and has no uncommitted edits to tracked
-  files.** Silkworm won't switch branches for you, and it won't merge over your
-  work in progress. Untracked files don't count.
+- **The checkout has no uncommitted edits to tracked files.** Silkworm won't
+  merge over your work in progress. Untracked files and the project's
+  configured generated files don't count. If the checkout is on another branch
+  (Mondays' sits on `android-1.0`), a landing switches it to the base for the
+  merge and the suite after it, then puts it back -- but only when nothing is
+  using it: no turn running in it and no `claude` session with its working
+  directory there, and no ignored file of yours that the base tracks (the
+  switch would overwrite it and switching back would delete it). If it can't
+  be put back, it stays on the base and the landing says so.
 - **The base is the one you want.** By default it's the remote's default branch
   (`origin/HEAD`), else `main`, else `master`. `!project base <branch>` sets
   another one, and `!project base default` puts it back. A task copies the
@@ -821,15 +827,19 @@ After those checks, the order is fixed (`merge.land()`). Each step runs only if
 the previous one succeeded:
 
 1. **Check the base checkout.** Refuse if it has uncommitted changes to tracked
-   files, if no base branch can be resolved, or if the checkout is on a
-   different branch. Otherwise read the exact commit the base is on.
+   files, or if no base branch can be resolved. A checkout on a different
+   branch is refused if it is in use (see above); otherwise it stays where it
+   is until step 5. Read the exact commit the base is on.
 2. **Rebase** the task's branch onto that commit, in a separate `land` checkout.
    A conflict aborts the rebase and refuses.
 3. **Retest** the rebased branch with the project's test command.
 4. **Recheck** that the base is still on the commit it was rebased onto. The
    suite takes minutes, and something else may have moved the base meanwhile.
 5. **Fast-forward only** (`git merge --ff-only`). A merge commit is never made,
-   and neither is a conflict resolution nobody reviewed.
+   and neither is a conflict resolution nobody reviewed. A checkout parked on
+   another branch is asked again whether it is in use, switched to the base
+   here, and put back on its own branch once steps 5 to 7 are over, whatever
+   they decided.
 6. **Retest the base itself.**
 7. **Revert if that broke it.** If the post-merge tests fail, the base is
    `reset --hard` to exactly the commit it was on before, and the landing
@@ -959,7 +969,7 @@ The stages, and what each means:
 |---|---|
 | `base-dirty` | Your checkout has uncommitted edits to tracked files |
 | `base-unresolved` | No base branch could be found: no `main`, no `master`, no remote. Set one with `!project base` |
-| `base-branch` | Your checkout is on another branch than the base, or the base's commit couldn't be read |
+| `base-branch` | Your checkout is on another branch than the base and couldn't be switched (in use, detached, an ignored file the base tracks, or the checkout failed), or the base's commit couldn't be read |
 | `attach` | The task's branch couldn't be checked out, e.g. the task made no commits or wasn't isolated |
 | `rebase` | Rebasing onto the base conflicts. The rebase is aborted |
 | `tests-after-rebase` | The change passed alone but fails on top of the current base |

@@ -212,7 +212,7 @@ def _cleans_ci_branch(fn):
 @_cleans_ci_branch
 def land(worktree, repo, branch: str, base: str, run_tests,
          publish: bool = False, on_merge=None, generated=None,
-         ci_gate=None) -> dict:
+         ci_gate=None, switch=None) -> dict:
     """Rebase, retest, fast-forward, retest, and revert if that broke it.
 
     `run_tests(cwd)` is injected so the caller owns what "the tests" means and
@@ -225,7 +225,9 @@ def land(worktree, repo, branch: str, base: str, run_tests,
     first step that moves the base. A process killed after that point leaves
     the base moved and the post-merge suite unfinished, with no reset coming,
     so whoever cleans up after a restart needs to know it got this far and
-    what the base was before. If it cannot be told, nothing is merged.
+    what the base was before. If it cannot be told, nothing is merged. A
+    landing that switched the checkout (see `switch`) also passes
+    `switched_from=`, the branch to put it back on.
 
     `generated` is the project's generated paths (None asks
     worktrees.generated_lookup). The base checkout is where the person builds,
@@ -239,6 +241,16 @@ def land(worktree, repo, branch: str, base: str, run_tests,
     base -- happens unless every required workflow is green. The wait lets go
     of the checkout (the gate's `outside`), so the checkout is asked again
     afterwards whether it is still clean and still on the base.
+
+    `switch()` is how a checkout parked on another branch gets landed into.
+    None refuses it, as every landing used to. Otherwise it is asked whether
+    the checkout is free to move -- None if it is, else why not -- and, if it
+    is and the checkout is clean, the base is checked out for the fast-forward
+    and the suite after it, then the checkout goes back to the branch it was
+    on. Mondays' checkout sat on `android-1.0`, clean, and the fix for its own
+    failing main was refused there with nothing anyone could do but switch
+    by hand. If going back fails, the checkout is left on the base and the
+    result says so (`returned` False).
     """
     # Tracked changes only. Running the suite leaves build droppings --
     # __pycache__, .pytest_cache, coverage files -- in the very checkout it
@@ -301,9 +313,14 @@ def land(worktree, repo, branch: str, base: str, run_tests,
     # landing. Measured exactly that way before this line changed.
     base_name = branches.base_name(repo, ref)
     on = _git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
-    if on != base_name:
-        return _fail("base-branch",
-                     f"the checkout is on {on!r}, not {base_name!r}")
+    # Where the checkout started: the branch it is put back on, and the one it
+    # must still be on after a CI wait that let go of it.
+    home = on
+    away = on != base_name
+    if away:
+        refusal = _may_switch(repo, on, base_name, switch)
+        if refusal:
+            return refusal
 
     # *The* commit, read once: what gets rebased onto and what gets
     # fast-forwarded have to be the same thing, or landing locks itself out
@@ -334,7 +351,12 @@ def land(worktree, repo, branch: str, base: str, run_tests,
     # commit `git merge --ff-only` will merge into. Reading the commit once, off
     # the checkout being merged into, is the only form of that answer which
     # cannot be wrong.
-    before = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    #
+    # A checkout parked on another branch has not been switched yet (that
+    # waits until the merge itself; see below), so there it is the base's own
+    # ref that is read -- the same commit `merge --ff-only` will move.
+    before = _git(repo, "rev-parse", "--verify", "-q",
+                  f"refs/heads/{base_name}" if away else "HEAD").stdout.strip()
     if not before:
         return _fail("base-branch",
                      f"could not read the commit {base_name!r} is on")
@@ -392,9 +414,9 @@ def land(worktree, repo, branch: str, base: str, run_tests,
         if dirty:
             return {**dirty, "base": base_name, "ci": ci_record}
         on = _git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
-        if on != base_name:
+        if on != home:
             return {**_fail("base-branch",
-                            f"the checkout moved to {on!r}, not {base_name!r}, "
+                            f"the checkout moved to {on!r}, not {home!r}, "
                             f"while CI ran"), "ci": ci_record}
         # And the branch must still be the commit CI passed: the fast-forward
         # below goes by its name, and forty minutes is long enough for
@@ -412,13 +434,124 @@ def land(worktree, repo, branch: str, base: str, run_tests,
     # would refuse that, but only in git's own words, under a message that also
     # read as "the base moved" when the real cause was the mismatch above. Name
     # both commits instead, so the two cannot be confused again.
-    now = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    now = _git(repo, "rev-parse", "--verify", "-q",
+               f"refs/heads/{base_name}" if away else "HEAD").stdout.strip()
     if now != before:
         return _fail("base-moved",
                      f"{base_name!r} was at {before[:8]} when the branch was "
                      f"rebased onto it and is at {now[:8]} now, so the tested "
                      f"commit is not the one that would be merged")
 
+    if not away:
+        return _merge(repo, branch, base_name, before, run_tests, publish,
+                      on_merge, generated, ci_record, ci_note)
+
+    # Only now, with everything that can happen outside the checkout done:
+    # the CI wait above lets go of it, and a turn let back into its own
+    # checkout must find it on its own branch, not on the base. Asked again,
+    # because that wait is long enough for someone to have started using it.
+    refusal = _may_switch(repo, home, base_name, switch)
+    if refusal:
+        return {**refusal, "base": base_name}
+    co = _checkout(repo, base_name)
+    if co.returncode != 0 or _git(repo, "rev-parse", "HEAD").stdout.strip() != before:
+        _checkout(repo, home)
+        return {**_fail("base-branch",
+                        f"the checkout is on {home!r}, and checking out "
+                        f"{base_name!r} for the merge failed, so nothing was "
+                        f"merged:\n" + (co.stderr or co.stdout).strip()[-400:]),
+                "base": base_name}
+    log.info("landing %s: switched %s from %r to %r", branch, repo, home, base_name)
+    out = None
+    try:
+        out = _merge(repo, branch, base_name, before, run_tests, publish,
+                     on_merge, generated, ci_record, ci_note, home=home)
+    finally:
+        back = _go_back(repo, home, base_name)
+        note = back.pop("note")
+        if out is not None:
+            out.update(back)
+            out["detail"] = ((out.get("detail") or "").rstrip() + "\n"
+                             + note).strip()
+        else:
+            log.error("landing %s raised with %s switched to %r; %s",
+                      branch, repo, base_name, note)
+    return out
+
+
+def _may_switch(repo, on: str, base_name: str, switch) -> dict | None:
+    """A base-branch refusal unless the checkout on `on` may be moved."""
+    if switch is None:
+        return _fail("base-branch",
+                     f"the checkout is on {on!r}, not {base_name!r}")
+    if on in ("", "HEAD"):
+        return _fail("base-branch",
+                     f"the checkout is not on a branch (detached at "
+                     f"{_git(repo, 'rev-parse', '--short', 'HEAD').stdout.strip() or '?'}), "
+                     f"so it is not switched to {base_name!r} and back")
+    try:
+        why = switch()
+    except Exception as exc:
+        why = f"could not tell whether it is in use ({exc})"
+    if not why:
+        why = _ignored_on_base(repo, base_name)
+    if why:
+        return _fail("base-branch",
+                     f"the checkout is on {on!r}, not {base_name!r}, and is "
+                     f"not switched for the landing: {why}")
+    return None
+
+
+def _ignored_on_base(repo, base_name: str) -> str | None:
+    """Why switching would lose an ignored file, or None.
+
+    Git treats ignored files as expendable: checking out a branch that tracks
+    one overwrites the local copy without a word, and checking the original
+    branch out again then deletes it. `local.properties`, a keys file -- the
+    person's own, gone, with both checkouts reporting success. The dirty check
+    never sees them, so they are asked about here.
+    """
+    ign = _git(repo, "ls-files", "-z", "--others", "--ignored", "--exclude-standard")
+    tree = _git(repo, "ls-tree", "-r", "-z", "--name-only", f"refs/heads/{base_name}")
+    if ign.returncode != 0 or tree.returncode != 0:
+        return "git could not list its ignored files"
+    hit = sorted(set(filter(None, ign.stdout.split("\0")))
+                 & set(filter(None, tree.stdout.split("\0"))))
+    if hit:
+        shown = ", ".join(hit[:4]) + (f" and {len(hit) - 4} more" if len(hit) > 4 else "")
+        return (f"it has ignored files that {base_name!r} tracks ({shown}), which "
+                f"switching would overwrite and switching back would delete")
+    return None
+
+
+def _checkout(repo, ref: str):
+    """`git checkout` that reports a timeout as a failure instead of raising."""
+    try:
+        return _git(repo, "checkout", "--quiet", ref)
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        return subprocess.CompletedProcess([], 1, "", f"git checkout {ref}: {exc}")
+
+
+def _go_back(repo, home: str, base_name: str) -> dict:
+    """Return a switched checkout to `home`; say so if it could not be."""
+    co = _checkout(repo, home)
+    if co.returncode == 0 and \
+            _git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip() == home:
+        return {"switched_from": home, "returned": True,
+                "note": f"The checkout was on {home!r}; it was switched to "
+                        f"{base_name!r} for the landing and put back."}
+    why = (co.stderr or co.stdout).strip()[-300:]
+    log.error("could not put %s back on %r after landing: %s", repo, home, why)
+    return {"switched_from": home, "returned": False,
+            "note": f"The checkout was on {home!r} and was switched to "
+                    f"{base_name!r} for the landing, but could NOT be put back, "
+                    f"so it is left on {base_name!r}: {why or 'git did not say why'}"}
+
+
+def _merge(repo, branch: str, base_name: str, before: str, run_tests,
+           publish: bool, on_merge, generated, ci_record, ci_note,
+           home: str = "") -> dict:
+    """Steps 4 to 6 of land(), in a checkout already on the base at `before`."""
     # 4. fast-forward only: no merge commit resolving anything unreviewed.
     # Checkpoint first: past this line a restart can no longer be read as
     # "nothing was merged", and only a record written beforehand can say so.
@@ -430,7 +563,12 @@ def land(worktree, repo, branch: str, base: str, run_tests,
         return {**_refuse_held(base_name, clash), "base": base_name}
     if on_merge:
         try:
-            on_merge(base_name, before)
+            # A switched checkout's own branch goes in the checkpoint too: a
+            # restart from here on never runs the `finally` that puts it back.
+            if home:
+                on_merge(base_name, before, switched_from=home)
+            else:
+                on_merge(base_name, before)
         except Exception as exc:
             return _fail("checkpoint",
                          f"could not record that the merge was starting ({exc}), "

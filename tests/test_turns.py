@@ -458,7 +458,7 @@ def test_repo_guard():
     # test_operator_turns_do_not_hold_the_checkout...), then taken inside the
     # thread lock at both sites.
     check("taken inside the thread lock, so the order cannot deadlock",
-          bot.count("with lock, guard:") == 2
+          bot.count("with lock, guard, using_checkout(cwd):") == 2
           and bot.count("else repo_guard(cwd, progress))") == 2)
 
 

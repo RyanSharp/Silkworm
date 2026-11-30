@@ -89,7 +89,7 @@ SHARED_HELPERS = ("send_back", "review_addendum", "task_base", "unmerged_survey"
                   "release_drain_refusal", "unreviewed_role", "filer_role", "health_rows",
                   "user_grant", "record_user_decision", "outage_summary",
                   "dashboard_owner", "grant_starter", "plan_guard_refused", "release_lift",
-                  "recommend_task")
+                  "recommend_task", "_switched_note")
 
 
 #: What a lifted function gets for a bot.py global that is not a module and
@@ -130,6 +130,9 @@ STAND_INS = {
     # live_worktree_tasks keeps the checkouts of landings under way; a test
     # that started none has none.
     "_landing_now": lambda: set(),
+    # land_if_ready asks whether a checkout parked off its base is in use
+    # before switching it; a test that started no turn there has none.
+    "checkout_in_use": lambda: (lambda repo, cwds=None: None),
 }
 
 

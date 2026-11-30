@@ -65,3 +65,57 @@ def alive_sessions(session_ids) -> set[str]:
             if sid in cmd:
                 live.add(sid)
     return live
+
+
+LSOF = "/usr/sbin/lsof"
+
+
+def claude_pids() -> list[int] | None:
+    """Every live `claude` process's pid, or None if ps could not be run."""
+    try:
+        out = subprocess.run(["ps", "-eww", "-o", "pid=,command="],
+                             capture_output=True, text=True, timeout=10)
+    except Exception:
+        return None
+    if out.returncode != 0:
+        return None
+    me, pids = os.getpid(), []
+    for line in out.stdout.splitlines():
+        pid_s, _, cmd = line.strip().partition(" ")
+        if not pid_s.isdigit() or int(pid_s) == me:
+            continue
+        if os.path.basename(cmd.split(" ", 1)[0]) == "claude":
+            pids.append(int(pid_s))
+    return pids
+
+
+def claude_cwds() -> dict[int, str] | None:
+    """{pid: working directory} of every live `claude` process.
+
+    None when that cannot be told, which a caller deciding whether a checkout
+    is free must read as "maybe not". By pid, from ps, rather than `lsof -c
+    claude`: on macOS the process's name is its version ("2.1.325"), so
+    lsof's name filter finds none of them -- the same trap as pgrep above.
+    """
+    pids = claude_pids()
+    if pids is None:
+        return None
+    if not pids:
+        return {}
+    try:
+        out = subprocess.run([LSOF, "-a", "-p", ",".join(map(str, pids)),
+                              "-d", "cwd", "-Fpn"],
+                             capture_output=True, text=True, timeout=20)
+    except Exception:
+        return None
+    # lsof exits 1 when one of the pids has gone since ps: still a good answer
+    # for the rest. Nothing at all on stdout with a failure is not one.
+    if out.returncode != 0 and not out.stdout.strip():
+        return None
+    cwds, pid = {}, None
+    for line in out.stdout.splitlines():
+        if line.startswith("p") and line[1:].isdigit():
+            pid = int(line[1:])
+        elif line.startswith("n") and pid is not None:
+            cwds[pid] = line[1:]
+    return cwds
