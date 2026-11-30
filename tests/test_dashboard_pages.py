@@ -2150,9 +2150,11 @@ const posts = () => calls.filter(c => (c.url === "/api/tasks" || c.url === "/api
   out.reworkCancelled = await run("rework", ids.approval, {state: "awaiting_approval"});
   // --- the phone's tabs ---
   M.setHome("threads");
-  out.threads = {cls: body.classList.contains("home-threads"), tab: M.homeTab(), on: byId("htthreads").className};
+  out.threads = {cls: body.classList.contains("home-threads"), tab: M.homeTab(), on: byId("tb-threads").className,
+                 title: byId("tabtitle").textContent};
   M.setHome("inbox");
-  out.inboxTab = {cls: body.classList.contains("home-threads"), on: byId("htinbox").className};
+  out.inboxTab = {cls: body.classList.contains("home-threads"), on: byId("tb-inbox").className,
+                  off: byId("tb-threads").className, title: byId("tabtitle").textContent};
   // --- empty, and unreadable ---
   inboxAnswer = {ok: true, groups: [], count: 0};
   await M.loadInbox(); await flushAsync();
@@ -2174,7 +2176,8 @@ def test_dashboard_inbox_renders_and_acts():
     js = re.search(r"<script>(.*?)</script>", page, re.S).group(1)
     check("the page has the inbox on the laptop's main and as the phone's first tab",
           '<div id="inbox" class="inbox"></div>' in page and 'id="inboxphone"' in page
-          and 'id="hometabs"' in page and "setHome('threads')" in page)
+          and 'id="tb-inbox"' in page and "phoneTab('threads')" in page
+          and 'id="hometabs"' not in page)
     check("its read is a read: cached, and passed through by the screenshot stand-in",
           "inbox" in V.READ_TASK_ACTIONS)
     check("it is polled, and redrawn with the board's work", "pollInbox = poller(" in js
@@ -2269,9 +2272,10 @@ def test_dashboard_inbox_renders_and_acts():
     check("Done sends resolve", one(o["resolve"]) == [("resolve", "", "")], str(o["resolve"]))
     check("Retry is undoable, then sent as retry", o["retryNow"] == []
           and [x["action"] for x in o["retrySent"]] == ["retry"], str(o["retrySent"]))
-    check("the phone's tabs switch between Needs you and Threads",
-          o["threads"] == {"cls": True, "tab": "threads", "on": "on"}
-          and o["inboxTab"] == {"cls": False, "on": "on"}, f"{o['threads']} {o['inboxTab']}")
+    check("the phone's tab bar switches between Needs you and Threads, the header naming it",
+          o["threads"] == {"cls": True, "tab": "threads", "on": "on", "title": "Threads"}
+          and o["inboxTab"] == {"cls": False, "on": "on", "off": "", "title": "Needs you"},
+          f"{o['threads']} {o['inboxTab']}")
     check("with nothing waiting: Nothing needs you, and no count",
           "Nothing needs you" in o["empty"] and o["emptyCount"] == "", o["empty"])
     check("a failed read is not taken for an empty one: the last list is kept",

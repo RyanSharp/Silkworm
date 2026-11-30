@@ -888,6 +888,7 @@ def views(ex: dict, project: str) -> list[tuple[str, str]]:
         ("keys", "/?modal=keys"),
         ("prefs", "/?modal=prefs"),
         ("alerts", "/?modal=alerts"),
+        ("more", "/?modal=more"),
         ("tasks", "/?view=tasks"),
         ("tasks-all", "/?view=tasks&tab=all"),
         ("task", f"/?task={quote(ex['task'])}"),

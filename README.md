@@ -60,6 +60,7 @@ Claude Code session**.
 | `!sessions` | List all active thread sessions |
 | `!operator` / `!operator where` | Make this thread the operator's home / say which thread is (see [The operator](#the-operator)) |
 | `!approve <what> <item>` / `!approve` | Let the operator do one held-back thing once / list what is approved |
+| `!deploy` | `silkworm deploy --after-turn`: the full suite, then a restart onto main once nothing is running; the outcome is posted in the thread |
 
 ## Prerequisites
 
@@ -188,7 +189,9 @@ Tip: put it on your PATH — `ln -s ~/workspace/Silkworm/bin/silkworm /usr/local
 the checkout, and fails when the two differ. Silkworm auto-merges onto its own
 main and nothing restarts it, so a landed fix sits in the main checkout until
 `silkworm deploy` promotes it — which is not otherwise visible from anywhere.
-The dashboard's alert bar says the same thing.
+The dashboard's alert line says the same thing, and its *Deploy…* (after a
+confirm) sends `!deploy` to the operator's thread, which runs
+`silkworm deploy --after-turn` and posts the outcome there.
 
 Reboots are a non-event: sessions and thread mappings live on disk, the
 services come back at login, and the bot releases any terminal checkouts that
@@ -1698,18 +1701,22 @@ A local web dashboard for every thread session (localhost-only):
   new thread's first message is the thread's parent in the home channel
   (`SILKWORM_HOME_CHANNEL`, else your latest DM with the bot). Tool approvals
   (`CLAUDE_APPROVAL_MODE=slack`) are still answered in Slack only.
-- **On a phone** (under 700px wide) the page is its own layout: a one-row
-  header (🔍 opens search, ⋯ holds Learnings, Name untitled and Notify), the
+- **On a phone** (under 700px wide) the page is its own layout: one tab bar at
+  the bottom -- *Needs you* (with the badge's own count), *Threads*,
+  *Projects*, *Tasks*, *More* (Trader, Playground, Spend, Learnings,
+  Settings) -- line icons, clear of the home indicator; a header naming the
+  section with two icon buttons, Search and New thread; the
   list and the open thread taking turns, filter chips in one sideways-scrolling
   row, the board one column at a time behind a row of column tabs, and panels
   and forms as full-screen sheets with their buttons pinned to the bottom.
   Everything tappable is at least 44px and every field 16px, so iOS does not
   zoom in on focus. The laptop layout is untouched.
 - **Chat on a phone.** The list opens on *Conversations* (task runs are
-  reached from 📋 Tasks, or the chips), and ✏️ in the header starts a new
+  reached from the Tasks tab, or the chips), and the pencil in the header starts a new
   thread. An open thread is a chat with the screen to itself: a sticky header
-  (‹ back, its name, project, running time with ■ Stop, ⓘ for the resume
-  command, Slack link, summary and events), your messages and Claude's
+  (‹ back, its name on up to two lines, ⋯ for the resume command, Slack link,
+  summary and events; under the name its running time, 📎 files, project and
+  ■ Stop), your messages and Claude's
   replies as bubbles, and each run of tool calls folded into one line
   (`⚙ ran 6 tools · Bash, Read`) that opens onto the full log. A reply's
   tokens, cache and model are behind its time. It follows the newest message
@@ -1718,8 +1725,10 @@ A local web dashboard for every thread session (localhost-only):
   are reading stays where it is whatever is drawn or loaded above it, and
   *↓ New messages* appears. The box grows to six lines and sits on the
   keyboard. Alerts (stale revision,
-  Slack down, stalled threads, cost spikes) are never a bar on a phone: the
-  header shows `⚠ <count>`, which opens them as a sheet.
+  Slack down, stalled threads, cost spikes) are one line with their count on
+  every width, which opens into a row each with what to do next (*Deploy…*,
+  *Open*, *Spend*); on a phone those rows are the top of *Needs you*, never
+  above a conversation.
 - **Unread** — a thread with replies you have not read shows a dot and how
   many on its row, and the list has an *Unread* filter and an *unread first*
   order (kept on the device). The total is on the home-screen app's icon
@@ -1784,7 +1793,7 @@ A local web dashboard for every thread session (localhost-only):
 - **Look and feel** — one design system: CSS custom properties at `:root` for
   spacing, type, radii, elevation, one accent (the silk gold) with ok / warn /
   bad / info, and motion (120–240ms). Nothing below them writes a value out, and
-  a test holds that. Dark is the default; ⋯ › Theme picks Light or Auto (follows
+  a test holds that. Dark is the default; Settings › Theme picks Light or Auto (follows
   the system), kept on the device. Motion is transform and opacity only, and is
   absent under *Reduce Motion*: panels rise in over a dimmed backdrop (a sheet
   sliding up on a phone) and leave the same way; a thread slides in, and the list

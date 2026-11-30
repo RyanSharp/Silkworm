@@ -1141,8 +1141,81 @@ HELP = """*Commands* (send inside a thread):
 • `!project new <Name> [path] [--github] [--adopt] -- <purpose>` — make (or adopt) a project's directory, git repo and CLAUDE.md, register it, and move this thread there; `--github` also creates a private GitHub repo
 • `!release <project>` — what is ready to release, per target (nothing ships)
 • `!release <project> <target|all> [patch|minor|major|x.y.z]` — release it, dependencies first
+• `!deploy` — `silkworm deploy --after-turn` for this checkout's main: the full suite, then a restart onto it once nothing is running; the outcome is posted here
 Attach files to a message and Claude can read them; files Claude produces get uploaded back here.
 """
+
+
+#: One !deploy at a time while its checks run (the full suite, minutes); once
+#: handed off, `silkworm deploy`'s own lock says a deploy is pending.
+_deploy_asking = threading.Lock()
+#: How long !deploy waits for `deploy --after-turn`'s checks before saying so.
+DEPLOY_CHECK_S = 45 * 60
+#: Never handed to the deploy: the bot's own credentials. It talks to the bot
+#: over localhost, and its suite has no business seeing them.
+_DEPLOY_SECRET = re.compile(r"^(SLACK_|ANTHROPIC_|CLAUDE_CODE_OAUTH|GMAIL_|GITHUB_TOKEN|GH_TOKEN)")
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def deploy_env(key: str) -> dict:
+    """What `!deploy`'s `silkworm deploy --after-turn` runs with: a turn's
+    environment in `key` (so it waits for that thread's turn and posts there),
+    without the bot's credentials."""
+    env = claude_env(key)
+    for k in list(env):
+        if _DEPLOY_SECRET.match(k):
+            del env[k]
+    return env
+
+
+def _deploy_run(argv, env):
+    """Run `deploy --after-turn` in its own process group, so a timeout stops
+    its test suite too and not only bin/silkworm (the handed-off deploy has
+    left that group by then: it starts a session of its own)."""
+    proc = subprocess.Popen(argv, cwd=str(BASE_DIR), env=env, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True, start_new_session=True)
+    try:
+        out, err = proc.communicate(timeout=DEPLOY_CHECK_S)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, signal.SIGTERM)
+        proc.communicate()
+        raise
+    return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+
+
+def deploy_command(key: str, post, runner=None) -> str:
+    """`!deploy`: `silkworm deploy --after-turn`, as the operator would run
+    it, for this thread -- the dashboard's alert asks for it in the operator's
+    thread. Returns the immediate reply; the checks (the full suite) run off
+    the Slack handler and what they came to is posted through `post`. The
+    deploy itself then waits for quiet, restarts onto main and posts its own
+    outcome in this thread (bin/silkworm)."""
+    if not _deploy_asking.acquire(blocking=False):
+        return ":hourglass: A deploy asked for with !deploy is still running its checks."
+    run = runner or _deploy_run
+
+    def go():
+        try:
+            r = run([SILKWORM_BIN, "deploy", "--after-turn"], deploy_env(key))
+            lines = [ln.strip() for ln in _ANSI.sub("", (r.stdout or "") + (r.stderr or "")).splitlines()
+                     if ln.strip()]
+            said = "\n".join(lines[-8:]) or "(it said nothing)"
+            post((":rocket: Deploy handed off:\n" if r.returncode == 0
+                  else ":x: Not deploying:\n") + f"```\n{said[-3000:]}\n```")
+        except subprocess.TimeoutExpired:
+            post(f":warning: The deploy's checks ran past {DEPLOY_CHECK_S // 60} minutes and were "
+                 "stopped; nothing was handed off (logs/deploy-after-turn.log)")
+        except Exception as e:
+            log.exception("!deploy failed")
+            post(f":x: Could not start the deploy: {e}")
+        finally:
+            _deploy_asking.release()
+
+    threading.Thread(target=go, daemon=True, name="deploy-ask").start()
+    return (":hourglass_flowing_sand: Deploying main after this turn: the checks (the full suite) "
+            "run first, then it waits until nothing is running, restarts and confirms. "
+            "What happens is posted here.")
 
 
 #: Projects with a release in progress, so a second !release waits its turn.
@@ -1814,6 +1887,9 @@ def handle_command(cmd: str, key: str, say, thread_ts: str) -> bool:
             say(text=":octagonal_sign: Stopping…", thread_ts=thread_ts)
         else:
             say(text="Nothing is running in this thread.", thread_ts=thread_ts)
+    elif lower == "!deploy":
+        say(text=deploy_command(key, lambda text: say(text=text, thread_ts=thread_ts)),
+            thread_ts=thread_ts)
     elif lower.startswith("!release"):
         say(text=release_command(cmd[len("!release"):].strip(),
                                  lambda text: say(text=text, thread_ts=thread_ts)),

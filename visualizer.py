@@ -2526,7 +2526,7 @@ PAGE = r"""<!doctype html>
          display: flex; flex-direction: column; }
   header { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-25) var(--sp-5);
            border-bottom: 1px solid var(--line); flex: none; }
-  header svg { width: 40px; height: 26px; flex: none; background: var(--logo-bg); border-radius: var(--r-sm); }
+  header > svg { width: 40px; height: 26px; flex: none; background: var(--logo-bg); border-radius: var(--r-sm); }
   header h1 { font-size: var(--fs-lg); margin: 0; font-weight: var(--fw-semi); white-space: nowrap; }
   #botdot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
   #botdot.on { background: var(--ok); }
@@ -2627,12 +2627,37 @@ PAGE = r"""<!doctype html>
   .pill { font-size: var(--fs-2xs); font-family: var(--mono); color: var(--gold);
           border: 1px solid var(--accent-line); border-radius: var(--r-sm); padding: 1px var(--sp-15);
           white-space: nowrap; }
-  #alertbar { display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap;
-              padding: 0 var(--sp-5) var(--sp-25); }
+  /* The alerts: one line with their count, opened into a row each with the
+     thing you would do next (alertLine in the script). On a phone the rows
+     sit at the top of Needs you instead (#inboxalerts). */
+  #alertbar { padding: 0 var(--sp-5) var(--sp-25); }
   #alertbar:empty { display: none; }
-  .alert { font-size: var(--fs-sm); font-weight: var(--fw-bold); padding: var(--sp-1) var(--sp-25); border-radius: var(--r-sm); }
-  .alert.bad  { background: var(--bad-soft); color: var(--bad); border: 1px solid var(--bad-line); }
-  .alert.warn { background: var(--accent-soft); color: var(--gold); border: 1px solid var(--accent-line); }
+  .abar { display: flex; align-items: center; gap: var(--sp-25); width: 100%; margin: 0;
+          padding: var(--sp-15) var(--sp-3); border-radius: var(--r-md); cursor: pointer; text-align: left;
+          background: var(--bad-soft); border: 1px solid var(--bad-line); color: var(--ink);
+          font-family: var(--sans); font-size: var(--fs-sm); line-height: 1.32; }
+  .abar.warn { background: var(--warn-soft); border-color: var(--warn-line); }
+  .abar .an { flex: none; min-width: var(--sp-5); padding: 0 var(--sp-15); border-radius: var(--r-pill);
+              background: var(--bad); color: var(--on-bad); font-size: var(--fs-xs); font-weight: var(--fw-bold);
+              text-align: center; }
+  .abar.warn .an { background: var(--warn); color: var(--on-sem); }
+  .abar .as { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .abar .achev { flex: none; color: var(--muted); transition: transform var(--dur-2) var(--ease-std); }
+  .abar[aria-expanded="true"] .achev { transform: rotate(90deg); }
+  .alist { margin-top: var(--sp-1); border: 1px solid var(--line); border-radius: var(--r-md);
+           background: var(--panel); overflow: hidden; animation: fade-in var(--dur-2) var(--ease-std); }
+  .alist[hidden] { display: none; }
+  .arow { display: grid; grid-template-columns: var(--sp-5) minmax(0, 1fr) auto; gap: var(--sp-05) var(--sp-25);
+          align-items: center; padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line-soft);
+          font-size: var(--fs-md); }
+  .arow:last-child { border-bottom: 0; }
+  .arow .ai { grid-row: 1 / 3; text-align: center; font-weight: var(--fw-bold); }
+  .arow .ai.bad { color: var(--bad); }
+  .arow .ai.warn { color: var(--warn); }
+  .arow .ai.acc { color: var(--accent); }
+  .arow b { font-weight: var(--fw-semi); min-width: 0; overflow-wrap: anywhere; }
+  .arow small { grid-column: 2; min-width: 0; color: var(--muted); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+  .arow button { grid-row: 1 / 3; grid-column: 3; }
   .events { margin: 0 0 var(--sp-25); }
   .evsum { font-family: var(--mono); font-size: var(--fs-xs); color: var(--muted); cursor: pointer; }
   .ev { display: flex; gap: var(--sp-2); align-items: baseline; font-size: var(--fs-xs);
@@ -3016,7 +3041,7 @@ PAGE = r"""<!doctype html>
   /* The home screen: Needs you, everything waiting on you (renderInbox).
      Above the stats in main on a laptop while no thread is open; on a phone,
      the first of the list column's two tabs. */
-  #hometabs, #inboxphone { display: none; }
+  #inboxphone { display: none; }
   #homecount { margin-left: var(--sp-15); font-family: var(--mono); font-size: var(--fs-xs); color: var(--gold); }
   body:not(.reading) #homebtn { border-color: var(--accent-line); color: var(--gold); }
   body.reading #inbox { display: none; }
@@ -3692,7 +3717,7 @@ PAGE = r"""<!doctype html>
   @keyframes toast-out { to { opacity: 0; transform: translate(-50%, 10px) scale(.98); } }
   /* a sheet opening: the backdrop fades, the sheet rises (a full-height
      sheet slides up on a phone); the panel over the board slides in */
-  #taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #fmodal, #alertsheet.open {
+  #taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #fmodal, #moresheet.open {
     animation: fade-in var(--dur-2) var(--ease-std); }
   #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #fmodal .fbox {
     animation: sheet-in var(--dur-3) var(--ease-out); }
@@ -3804,8 +3829,9 @@ PAGE = r"""<!doctype html>
      board's column picker. Hidden here, so the laptop page is unchanged. */
   .phoneonly, .bpick { display: none; }
   .hmore { display: contents; }
-  /* The phone's chat: its thread header, alert count and sheet, jump pill. */
-  #alertslot, #chathead, #alertsheet { display: none; }
+  /* The phone's: its tab bar, More sheet, alert rows in Needs you, the open
+     thread's own header and the header's section name. */
+  #tabbar, #moresheet, #inboxalerts, #chathead, #tabtitle { display: none; }
 
   /* --- desktop (min-width: 1024px) ---------------------------------------
      A laptop or a monitor gets an app's layout, built from the same tokens:
@@ -3960,9 +3986,10 @@ PAGE = r"""<!doctype html>
 
   /* --- phone (max-width: 700px) ----------------------------------------
      One breakpoint, one set of measures. On a phone:
-     - the header is one row: brand, Tasks, Projects, 🔍 (search drops in
-       as a second row only while open) and ⋯ (Learnings, Name untitled,
-       Notify, as a menu);
+     - the sections are one tab bar at the bottom (Needs you with its count,
+       Threads, Projects, Tasks, More), clear of the home indicator; the
+       header above is the section's name, Search (a row under it while
+       open) and New thread; alerts are rows at the top of Needs you;
      - titles and prose are the proportional face and wrap on spaces; ids,
        keys and hashes stay monospace and ellipsize rather than break;
      - chip rows scroll sideways inside themselves instead of wrapping;
@@ -3989,49 +4016,75 @@ PAGE = r"""<!doctype html>
     body { font-size: var(--fs-base); }
     html, body { overflow-x: hidden; }
 
-    /* header: one row */
-    header { position: relative; flex-wrap: nowrap; gap: var(--sp-1); padding: var(--sp-15) var(--safe-r) var(--sp-15) var(--safe-l);
+    /* header: the section's name, then Search and New thread */
+    header { position: relative; flex-wrap: nowrap; gap: var(--sp-2); padding: var(--sp-15) var(--safe-r) var(--sp-15) var(--safe-l);
              padding-top: max(var(--sp-15), env(safe-area-inset-top)); }
-    header svg { width: 30px; height: 20px; }
-    /* the logo stands for the name: the row holds the alerts' count and ✏️ */
-    header h1 { display: none; }
-    #botdot { margin: 0 var(--sp-1); }
-    header .lbl, header .wide { display: none; }
-    header button.hbtn { margin-left: 0 !important; min-width: var(--tap); min-height: var(--tap);
-                         padding: 0 var(--sp-25); font-size: var(--fs-lg); border-color: transparent;
-                         display: inline-flex; align-items: center; justify-content: center; }
-    header .hbtn:first-of-type { margin-left: auto !important; }
-    header .phoneonly { display: inline-flex; }
-    #taskbadge { font-size: var(--fs-xs); }
-    .hmore { display: none; }
-    header.menu .hmore { display: flex; flex-direction: column; position: absolute; z-index: 35;
-                         top: calc(100% - 4px); right: var(--safe-r); min-width: 220px;
-                         background: var(--sunken); border: 1px solid var(--line); border-radius: var(--r-lg);
-                         padding: var(--sp-15); box-shadow: var(--el-3); }
-    header.menu .hmore button.hbtn { justify-content: flex-start; gap: var(--sp-25); font-size: var(--fs-lg);
-                                     padding: 0 var(--sp-3); color: var(--ink); width: 100%; }
-    header.menu .hmore .lbl, header.menu .hmore .wide { display: inline; }
+    header > svg { width: 30px; height: 20px; }
+    header h1, header .lbl, header .wide { display: none; }
+    #tabtitle { display: block; min-width: 0; font-size: var(--fs-lg); font-weight: var(--fw-semi);
+                white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #botdot { margin: 0 var(--sp-05); }
+    /* the sections are the tab bar's: only the two icon buttons stay here */
+    header > .hbtn:not(.phoneonly), .hmore { display: none; }
+    header button.hbtn.phoneonly { display: inline-grid; place-items: center; width: var(--tap); height: var(--tap);
+                                   min-height: 0; padding: 0; border: 0; border-radius: var(--r-pill);
+                                   background: var(--fill-1); color: var(--ink); }
+    header button.hbtn.hsearch { margin-left: auto; }
+    header .hbtn .ico { width: var(--sp-5); height: var(--sp-5); }
+    .ico { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
     #search { display: none; order: 9; flex: 1 1 100%; width: auto; margin: var(--sp-1) 0 var(--sp-05);
               min-height: var(--tap); }
     body.searching header { flex-wrap: wrap; }
     body.searching #search { display: block; }
     #searchresults { left: 8px; right: 8px; width: auto; }
     #searchresults .hit { overflow-wrap: anywhere; }
-    /* alerts: a count in the header (⚠ 3), opened as a sheet; never a bar */
+    /* alerts: never a bar above the page; rows at the top of Needs you */
     #alertbar { display: none; }
-    header #alertslot { display: contents; }
-    header button.hbtn.alertbtn { color: var(--bad); font-size: var(--fs-base); font-weight: var(--fw-bold); padding: 0 var(--sp-15);
-                                  min-width: 40px; white-space: nowrap; border-color: transparent;
-                                  background: var(--bad-soft); border-radius: var(--r-pill); }
-    #alertsheet.open { display: flex; position: fixed; inset: 0; z-index: 45; background: var(--bg); }
-    #alertsheet .box { width: 100%; overflow-y: auto; overscroll-behavior: contain;
-      padding: var(--safe-t) var(--safe-r) calc(var(--sp-5) + var(--safe-b)) var(--safe-l); }
-    #alertsheet h2 { font-size: var(--fs-xl); margin: var(--sp-15) 0 var(--sp-35); }
-    #alertsheet .aitem { display: flex; flex-direction: column; align-items: stretch; gap: var(--sp-2);
-                         margin-bottom: var(--sp-5); }
-    #alertsheet .alert { font-size: var(--fs-base); padding: var(--sp-2) var(--sp-3); border-radius: var(--r-md); }
-    #alertsheet .aitem button.ghost { text-align: left; color: var(--ink); font-size: var(--fs-base);
-                                      padding: var(--sp-2) var(--sp-3); overflow-wrap: anywhere; }
+    body:not(.home-threads) #inboxalerts:not(:empty) { display: block; flex: none;
+      padding: var(--sp-25) var(--safe-r) 0 var(--safe-l); }
+    #inboxalerts .arow { grid-template-columns: var(--sp-5) minmax(0, 1fr) auto; margin-bottom: var(--sp-2);
+                         border: 1px solid var(--bad-line); border-radius: var(--r-md); background: var(--bad-soft); }
+    #inboxalerts .arow.warn { border-color: var(--warn-line); background: var(--warn-soft); }
+    #inboxalerts .arow:last-child { border-bottom: 1px solid var(--bad-line); }
+    #inboxalerts .arow.warn:last-child { border-bottom-color: var(--warn-line); }
+    #inboxalerts .arow button { min-height: 36px; padding: 0 var(--sp-3); font-size: var(--fs-md); }
+    .arow { grid-template-columns: var(--sp-5) minmax(0, 1fr) auto; }
+
+    /* the tab bar: the sections, at the bottom, clear of the home indicator */
+    :root { --tabbar-h: calc(54px + var(--safe-b)); }
+    #tabbar { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); flex: none; position: relative; z-index: 44;
+              background: var(--sunken); border-top: 1px solid var(--line);
+              padding: var(--sp-1) max(var(--sp-1), env(safe-area-inset-right)) var(--safe-b) max(var(--sp-1), env(safe-area-inset-left)); }
+    /* a thread has the screen (and its composer), the keyboard the bottom */
+    body.reading #tabbar, body.kb #tabbar { display: none; }
+    #tabbar .tab { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
+                   gap: var(--sp-05); min-height: 49px; padding: var(--sp-05) 0; border: 0; background: none;
+                   color: var(--muted); font-family: var(--sans); font-size: var(--fs-2xs); font-weight: var(--fw-medium);
+                   cursor: pointer; }
+    #tabbar .tab .ico { width: var(--sp-6); height: var(--sp-6); stroke-width: 1.7; }
+    #tabbar .tab.on { color: var(--accent); }
+    #tabbar .tab .tbc { position: absolute; top: 0; left: calc(50% + var(--sp-15)); min-width: 18px; height: 18px;
+                        padding: 0 var(--sp-15); border-radius: var(--r-pill); background: var(--bad); color: var(--on-bad);
+                        font-size: var(--fs-2xs); font-weight: var(--fw-bold); line-height: 18px; text-align: center; }
+    #tabbar .tab .tbc:empty { display: none; }
+    /* panels stop at the tab bar, so it stays to switch from them */
+    body:not(.reading):not(.kb) :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal) { bottom: var(--tabbar-h); }
+    #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box { padding-bottom: var(--sp-5); }
+    body:not(.reading):not(.kb) #toast { bottom: calc(var(--tabbar-h) + var(--sp-3)); }
+    /* More: the rest of the sections, a sheet over the page above the bar */
+    #moresheet.open { display: flex; position: fixed; left: 0; right: 0; top: 0; bottom: var(--tabbar-h); z-index: 43;
+                      align-items: flex-end; background: var(--scrim); }
+    #moresheet .box { width: 100%; background: var(--sunken); border-top: 1px solid var(--line);
+                      border-radius: var(--r-xl) var(--r-xl) 0 0; box-shadow: var(--el-3);
+                      padding: var(--sp-2) var(--safe-r) var(--sp-25) var(--safe-l); animation: sheet-up var(--dur-3) var(--ease-out); }
+    #moresheet .mrow { display: flex; align-items: center; gap: var(--sp-35); width: 100%; min-height: 52px;
+                       padding: 0 var(--sp-2); border: 0; border-bottom: 1px solid var(--line-soft); background: none;
+                       color: var(--ink); font-family: var(--sans); font-size: var(--fs-base); text-align: left; cursor: pointer; }
+    #moresheet .mrow:last-child { border-bottom: 0; }
+    #moresheet .mrow.on { color: var(--accent); }
+    #moresheet .mrow .ico { width: 22px; height: 22px; flex: none; color: var(--muted); }
+    #moresheet .mrow.on .ico { color: var(--accent); }
+    #moresheet .mrow .mnote { margin-left: auto; color: var(--muted); font-size: var(--fs-sm); }
 
     /* the list and the open thread take turns */
     .layout { display: block; flex: 1; overflow: hidden; }
@@ -4041,22 +4094,19 @@ PAGE = r"""<!doctype html>
     #dashm summary { min-height: var(--tap); display: flex; align-items: center;
                      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     nav { width: auto; border-right: 0; flex: 1; min-height: 0;
-          padding: var(--sp-2) var(--safe-r) calc(var(--sp-25) + var(--safe-b)) var(--safe-l); }
+          padding: var(--sp-2) var(--safe-r) var(--sp-25) var(--safe-l); }
     main { display: none; height: 100%; padding: var(--sp-2) var(--safe-r) 0 var(--safe-l); }
     body.reading .listcol { display: none; }
     body.reading main { display: flex; }
     #dash { display: none; }
     /* home: Needs you first; Threads is the list as it was */
     #inbox { display: none; }
-    #hometabs { display: flex; margin: var(--sp-2) var(--safe-r) 0 var(--safe-l); }
-    #hometabs button { flex: 1; min-height: var(--tap); font-size: var(--fs-base); }
-    #hometabs #inboxcount { margin-left: var(--sp-15); font-family: var(--mono); font-size: var(--fs-xs); }
     #homebtn, #inboxphone .ihd { display: none; }
     body:not(.home-threads) .listtop, body:not(.home-threads) #dashm,
       body:not(.home-threads) #kindfilter, body:not(.home-threads) #list { display: none; }
     body:not(.home-threads) #inboxphone { display: block; flex: 1; min-height: 0; overflow-y: auto;
       overscroll-behavior: contain;
-      padding: var(--sp-25) var(--safe-r) calc(var(--sp-25) + var(--safe-b)) var(--safe-l); }
+      padding: var(--sp-25) var(--safe-r) var(--sp-25) var(--safe-l); }
     .icard .acts button { flex: 1 1 auto; }
     #dashm { display: block; }
     #dashphone .tiles { gap: var(--sp-35) var(--sp-6); }
@@ -4129,30 +4179,36 @@ PAGE = r"""<!doctype html>
     #backbtn, body.reading #backbtn { display: none; }
     body.reading #thead { display: none; }
     body.reading.threadinfo #thead { display: block; padding-top: var(--sp-25); }
-    body.reading #chathead { display: flex; align-items: center; gap: var(--sp-1); position: sticky;
+    /* back | the title, on up to two lines | ⋯ ; under the title, what the
+       thread is doing, its files, its project and Stop */
+    body.reading #chathead { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
+      gap: 0 var(--sp-1); position: sticky;
       top: 0; z-index: 6; background: var(--bg); border-bottom: 1px solid var(--line);
       margin: 0 calc(-1 * var(--safe-r)) 0 calc(-1 * var(--safe-l));
       padding: max(var(--sp-15), env(safe-area-inset-top)) var(--safe-r) var(--sp-15) max(var(--sp-05), env(safe-area-inset-left)); }
     #chathead button { background: none; border: 0; color: var(--ink); cursor: pointer;
                        min-width: var(--tap); min-height: var(--tap); padding: 0 var(--sp-2); flex: none; }
     #chathead .cback { font-size: var(--fs-glyph); line-height: 1; color: var(--gold); padding: 0 var(--sp-15) var(--sp-1); }
-    #chathead .ctitle { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-    #chathead .ctitle b { font-size: var(--fs-lg); font-weight: var(--fw-bold); white-space: nowrap; overflow: hidden;
-                          text-overflow: ellipsis; }
+    #chathead .cback { grid-row: 1 / 3; align-self: start; }
+    #chathead .ctitle { min-width: 0; padding-top: var(--sp-1); }
+    #chathead .ctitle b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+                          font-size: var(--fs-lg); font-weight: var(--fw-bold); line-height: 1.25;
+                          overflow-wrap: break-word; }
     #chathead .ctitle b.untitled { color: var(--muted); font-style: italic; font-weight: var(--fw-medium); }
-    #chathead .csub { display: flex; gap: var(--sp-15); align-items: center; font-size: var(--fs-sm);
-                      color: var(--muted); white-space: nowrap; overflow: hidden; }
+    #chathead .csub { grid-column: 2 / 4; display: flex; gap: var(--sp-25); align-items: center; min-width: 0;
+                      font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; overflow: hidden;
+                      padding: var(--sp-05) 0 var(--sp-05); }
+    #chathead .csub button { min-width: 0; min-height: 32px; padding: 0 var(--sp-1); flex: none; font-size: var(--fs-sm); }
     #chathead .cproj { border: 1px solid var(--line); border-radius: var(--r-sm); padding: 0 var(--sp-15);
                        color: var(--silk); overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto;
                        min-width: 0; }
     #chathead .cst { flex: none; }
     #chathead .cst.run { color: var(--ok); }
     #chathead .cst.bad { color: var(--bad); }
-    #chathead .calert { color: var(--bad); font-weight: var(--fw-bold); font-size: var(--fs-base); padding: 0 var(--sp-1);
-                        min-width: 40px; }
-    #chathead .cstop { border: 1px solid var(--line); border-radius: var(--r-md); font-size: var(--fs-base);
-                       min-height: 36px; padding: 0 var(--sp-25); }
-    #chathead .cinfo { font-size: var(--fs-lg); color: var(--muted); padding: 0 var(--sp-15); min-width: 38px; }
+    #chathead .csub .cstop { margin-left: auto; border: 1px solid var(--line); border-radius: var(--r-pill);
+                             padding: 0 var(--sp-25); }
+    #chathead .cinfo { grid-column: 3; grid-row: 1; align-self: start; width: var(--tap); padding: 0;
+                       border-radius: var(--r-pill); background: var(--fill-1); font-size: var(--fs-lg); line-height: 1; }
     body.reading #transcript { padding-top: var(--sp-25); }
     /* the chat: the shared measures, a size up for a thumb and a phone's eye */
     :root { --chat-fs: 15.5px; --chat-lh: 1.45; --bubble-r: 18px; --bubble-pad: 9px 13px;
@@ -4356,14 +4412,13 @@ PAGE = r"""<!doctype html>
     <path d="M352,296 q12,10 26,2" fill="none" stroke="#331233" stroke-width="5" stroke-linecap="round"/>
   </svg>
   <h1>Silkworm<span class="wide"> sessions</span></h1>
+  <span id="tabtitle">Needs you</span>
   <span id="botdot" title="bot status"></span>
-  <span id="alertslot"></span>
   <button class="ghost hbtn hfirst" onclick="toggleTasks()">📋<span class="lbl"> Tasks</span><span id="taskbadge"></span></button>
   <button class="ghost hbtn" onclick="toggleBoard()" title="per-project boards and backlogs">🗂<span class="lbl"> Projects</span></button>
-  <button class="ghost hbtn phoneonly" onclick="newThreadForm()" title="new thread" aria-label="new thread">✏️</button>
-  <button class="ghost hbtn phoneonly" onclick="toggleSearch()" title="search threads and tasks">🔍</button>
-  <button class="ghost hbtn phoneonly" id="menubtn" onclick="toggleMenu(event)" title="more" aria-haspopup="true">⋯</button>
-  <div class="hmore" onclick="closeMenu()">
+  <button class="ghost hbtn phoneonly hsearch" onclick="toggleSearch()" title="search threads and tasks" aria-label="search threads and tasks"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg></button>
+  <button class="ghost hbtn phoneonly" onclick="newThreadForm()" title="new thread" aria-label="new thread"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg></button>
+  <div class="hmore">
   <button class="ghost hbtn" onclick="toggleLearn()" title="learnings">🧠<span class="lbl"> Learnings</span></button>
   <button class="ghost hbtn" onclick="toggleTrader()" title="trader: is it OK, and what is it doing (read-only)">📈<span class="lbl"> Trader</span></button>
   <button class="ghost hbtn" onclick="togglePlay()" title="playground: mocks agents shared, running live">🧪<span class="lbl"> Playground</span></button>
@@ -4378,7 +4433,7 @@ PAGE = r"""<!doctype html>
 <div id="searchresults"></div>
 <div class="layout">
   <div class="listcol">
-    <div id="hometabs" class="seg" role="tablist"><button id="htinbox" class="on" role="tab" onclick="setHome('inbox')">Needs you<span id="inboxcount"></span></button><button id="htthreads" role="tab" onclick="setHome('threads')">Threads</button><button id="htplay" role="tab" onclick="togglePlay()" title="mocks agents shared">Playground</button></div>
+    <div id="inboxalerts" aria-label="Alerts"></div>
     <div id="inboxphone" class="inbox"></div>
     <div class="listtop"><button class="ghost" id="homebtn" onclick="goHome()" title="what needs you">📥 Needs you<span id="homecount"></span></button><button class="act" onclick="newThreadForm()">+ New thread</button></div>
     <details id="dashm"><summary id="dashsum">📊 Stats</summary><div id="dashphone"></div></details>
@@ -4406,6 +4461,13 @@ PAGE = r"""<!doctype html>
     </div>
   </main>
 </div>
+<div id="tabbar" role="tablist" aria-label="Sections">
+  <button class="tab on" id="tb-inbox" role="tab" aria-selected="true" onclick="phoneTab('inbox')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h5l2 3h4l2-3h5"/><path d="M5 5h14l2 8v6H3v-6z"/></svg><span class="tbl">Needs you</span><span class="tbc" id="tbc-inbox"></span></button>
+  <button class="tab" id="tb-threads" role="tab" aria-selected="false" onclick="phoneTab('threads')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><span class="tbl">Threads</span></button>
+  <button class="tab" id="tb-projects" role="tab" aria-selected="false" onclick="phoneTab('projects')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h7l2 2h9v10H3z"/></svg><span class="tbl">Projects</span></button>
+  <button class="tab" id="tb-tasks" role="tab" aria-selected="false" onclick="phoneTab('tasks')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 9h6M9 13h6M9 17h4"/></svg><span class="tbl">Tasks</span></button>
+  <button class="tab" id="tb-more" role="tab" aria-selected="false" onclick="phoneTab('more')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/></svg><span class="tbl">More</span></button>
+</div>
 <div id="tip"></div>
 <div id="taskgrip" class="grip" role="separator" aria-orientation="vertical" aria-label="Resize the task list" title="Drag to resize · double-click to reset" tabindex="0"></div>
 <div id="ctxmenu" role="menu" aria-label="Actions"></div>
@@ -4413,11 +4475,13 @@ PAGE = r"""<!doctype html>
 <button id="updbar" type="button" onclick="applyUpdate()">Updated — tap to reload</button>
 <div id="fxlayer" aria-hidden="true"></div>
 <div id="ptr" aria-hidden="true"><i></i></div>
-<div id="alertsheet" onclick="if(event.target.id==='alertsheet'||(event.target.closest&&event.target.closest('#alertlist button')))closeAlerts()">
+<div id="moresheet" role="dialog" aria-label="More" onclick="if(event.target.id==='moresheet')closeMoreSheet()">
   <div class="box">
-    <button class="ghost xclose" onclick="closeAlerts()" title="close">✕</button>
-    <h2>⚠ Alerts</h2>
-    <div id="alertlist"></div>
+    <button class="mrow" id="mr-trader" onclick="moreGo('trader')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16"/><path d="M5 15l4-4 3 3 7-7"/></svg><span>Trader</span><span class="mnote">read-only status</span></button>
+    <button class="mrow" id="mr-playground" onclick="moreGo('playground')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/></svg><span>Playground</span><span class="mnote">mocks agents shared</span></button>
+    <button class="mrow" id="mr-spend" onclick="moreGo('spend')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M14.5 9.5c-.5-1-1.4-1.5-2.5-1.5-1.4 0-2.5.8-2.5 2s1 1.6 2.5 2 2.5.8 2.5 2-1.1 2-2.5 2c-1.1 0-2-.5-2.5-1.5M12 6.5v11"/></svg><span>Spend</span><span class="mnote">per project per week</span></button>
+    <button class="mrow" id="mr-learnings" onclick="moreGo('learnings')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg><span>Learnings</span><span class="mnote">what threads are told</span></button>
+    <button class="mrow" id="mr-settings" onclick="moreGo('settings')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Settings</span><span class="mnote">theme, notifications</span></button>
   </div>
 </div>
 <div id="attdrawer" aria-hidden="true" onclick="if(event.target.id==='attdrawer')closeDrawer()">
@@ -5205,8 +5269,7 @@ function threadCovered() {
     if (el && el.style.display === "flex") return true;
   }
   if (mockIsOpen()) return true;
-  const sheet = document.getElementById("alertsheet");
-  return !!(sheet && sheet.classList.contains("open")) || viewerIsOpen() || drawerIsOpen();
+  return moreSheetOpen() || viewerIsOpen() || drawerIsOpen();
 }
 function setUnreadOnly(on) { unreadOnly = !!on; loadList(); }
 function setUnreadFirst(on) {
@@ -5279,6 +5342,7 @@ function unreadConversations(sessions) {
   return (sessions || []).filter(unreadConversation).length;
 }
 function showUnreadTotal(sessions) {
+  drawTabCount();
   const n = unreadConversations(sessions) + needsYouCount();
   const title = (n ? `(${n}) ` : "") + BASE_TITLE;
   if (document.title !== title) document.title = title;
@@ -6439,9 +6503,11 @@ function keepEnd(fn, force) {
   }
 }
 // The open thread's own header on a phone, stuck to the top: back to the
-// list, its name and project, what it is doing (with Stop while a turn runs),
-// the alerts' count, and ⓘ for what a laptop shows above the transcript.
-function chatHead(s, live, nAlerts, nFiles) {
+// list, its name -- the first line, and a second if it needs one -- and ⋯ for
+// what a laptop shows above the transcript; under the name, what it is doing,
+// its files, its project and (while a turn runs) Stop. The alerts are not a
+// thread's: they are in Needs you.
+function chatHead(s, live, nFiles) {
   const turns = (live && live.turns) || [];
   const queued = turns.filter(t => t.state === "queued").length;
   const t = s.turn;
@@ -6450,19 +6516,17 @@ function chatHead(s, live, nAlerts, nFiles) {
     : running ? `<span class="cst run">● running${t ? " " + dur(t.age_s) : ""}</span>`
     : s.updated ? `<span class="cst">${age(s.updated)}</span>` : "";
   return `<button class="cback" onclick="closeSession()" title="back to the list" aria-label="back to the list">‹</button>
-    <div class="ctitle"><b class="${s.title ? "" : "untitled"}">${esc(s.title || "untitled")}</b>
-      <span class="csub">${s.project ? projLink(s.project, s.project, "cproj") : ""}${state}${
-        queued ? `<span class="cst">· ${queued} queued</span>` : ""}</span></div>
-    ${nAlerts ? `<button class="calert" onclick="openAlerts(event)" title="alerts">⚠ ${nAlerts}</button>` : ""}
-    ${nFiles ? `<button class="cattach" onclick="openDrawer()" title="attachments" aria-label="Attachments (${nFiles})">📎 ${nFiles}</button>` : ""}
-    ${running ? `<button class="cstop" onclick="cmdSend('!stop')">■ Stop</button>` : ""}
-    <button class="cinfo" onclick="document.body.classList.toggle('threadinfo')" title="thread details">ⓘ</button>`;
+    <div class="ctitle"><b class="${s.title ? "" : "untitled"}">${esc(s.title || "untitled")}</b></div>
+    <button class="cinfo" onclick="document.body.classList.toggle('threadinfo')" title="thread details: resume, Slack, model, reset" aria-label="thread details">⋯</button>
+    <div class="csub">${state}${queued ? `<span class="cst">· ${queued} queued</span>` : ""}${
+      nFiles ? `<button class="cattach" onclick="openDrawer()" title="attachments" aria-label="Attachments (${nFiles})">📎 ${nFiles}</button>` : ""}${
+      s.project ? projLink(s.project, s.project, "cproj") : ""}${
+      running ? `<button class="cstop" onclick="cmdSend('!stop')">■ Stop</button>` : ""}</div>`;
 }
 function drawChatHead() {
   const el = document.getElementById("chathead");
   if (!el || !active) return;
-  setHTML(el, chatHead(active, tview.key === active.key ? tview.live : null, alertList.length,
-                       threadFiles().length));
+  setHTML(el, chatHead(active, tview.key === active.key ? tview.live : null, threadFiles().length));
 }
 function transcriptHead(s) {
   let h = `<div class="toolbar">
@@ -7187,23 +7251,15 @@ document.addEventListener("click", e => {
     searchHits = []; searchPick = -1;     // Return opens nothing that is not shown
   }
 });
-// On a phone the header is one row: search is a 🔍 that opens a row under it,
-// and Learnings, Name untitled and Notify live behind ⋯. On a laptop both
-// buttons are hidden and everything sits in the header as before.
+// On a phone the header is the section's name and two icon buttons: Search,
+// which opens a row under it, and New thread (the sections are the tab bar's).
+// On a laptop both buttons are hidden and everything sits as before.
 function toggleSearch() {
   const on = document.body.classList.toggle("searching");
   const box = document.getElementById("search");
   if (on) box.focus();
   else { box.value = ""; document.getElementById("searchresults").style.display = "none"; searchHits = []; }
 }
-function toggleMenu(e) {
-  if (e) e.stopPropagation();
-  document.querySelector("header").classList.toggle("menu");
-}
-function closeMenu() { document.querySelector("header").classList.remove("menu"); }
-document.addEventListener("click", e => {
-  if (!e.target.closest || !e.target.closest(".hmore")) closeMenu();
-});
 
 // --- learnings ---
 async function learnCall(payload) {
@@ -7211,39 +7267,13 @@ async function learnCall(payload) {
     headers: {"Content-Type": "application/json"},
     body: JSON.stringify(payload)})).json());
 }
-// The alerts, one string of markup each: the laptop's bar shows them in a
-// row; a phone shows only how many there are (⚠ 3), in the header, and opens
-// them as a sheet -- they never sit above the conversation.
-let alertList = [];
-function renderAlerts(sessions, slack, revision) {
-  alertList = alertParts(sessions, slack, revision);
-  setHTML(document.getElementById("alertbar"), alertList.join(" "));
-  drawAlertCount();
-}
-function alertButton() {
-  return alertList.length ? `<button class="ghost hbtn alertbtn" onclick="openAlerts(event)"
-    title="${alertList.length} alert${alertList.length === 1 ? "" : "s"}">⚠ ${alertList.length}</button>` : "";
-}
-function drawAlertCount() {
-  const slot = document.getElementById("alertslot");
-  if (slot) setHTML(slot, alertButton());
-  const list = document.getElementById("alertlist");
-  if (list) setHTML(list, alertList.length
-    ? alertList.map(a => `<div class="aitem">${a}</div>`).join("")
-    : `<div class="empty">Nothing to look at.</div>`);
-  drawChatHead();
-}
-function openAlerts(e) {
-  if (e && e.stopPropagation) e.stopPropagation();
-  const sheet = document.getElementById("alertsheet");
-  if (sheet) sheet.classList.add("open");
-}
-function closeAlerts() {
-  const sheet = document.getElementById("alertsheet");
-  if (!sheet) return;
-  if (sheet.classList.contains && sheet.classList.contains("open")) ghostOut(sheet);
-  sheet.classList.remove("open");
-}
+// The alerts: one row each for something to do, with that thing on it --
+// the code running behind main (Deploy…, which asks first), a stalled thread
+// (Open), a turn that cost far more than its usual (Spend); Slack being down
+// has nothing to press, it restarts itself. On every width they are one line
+// with their count (alertLine) that opens into the rows; a phone shows the
+// rows themselves at the top of Needs you -- never above a conversation.
+let alertList = [], alertsOpen = false;
 function alertParts(sessions, slack, revision) {
   const stalled = sessions.filter(s => s.turn && s.turn.stalled);
   const pricey = sessions.filter(s => s.cost_flag);
@@ -7254,20 +7284,97 @@ function alertParts(sessions, slack, revision) {
   // "unknown" is not "fine" either — a bot too old to report the field gives
   // us nothing, which is the silence this is here to break.
   const stale = revision && revision.state && revision.state !== "current";
+  const rows = [];
+  if (stale) {
+    const behind = revision.state === "stale", n = revision.behind || 0;
+    rows.push({kind: "deploy", sev: behind ? "bad" : "warn", icon: "⚠",
+      title: behind ? `Running code is ${n ? `${n} commit${n === 1 ? "" : "s"} ` : ""}behind main`
+                    : "Running revision unknown",
+      sub: (behind && revision.started && revision.head
+        ? `running ${revision.started.slice(0, 8)} · main is ${revision.head.slice(0, 8)}`
+        : revision.message || "running revision unknown") + " · deploys once nothing is running",
+      act: {label: "Deploy…", cls: "act", run: "deploy", arg: ""}});
+  }
+  if (down) rows.push({kind: "slack", sev: "bad", icon: "⚠",
+    title: "Not connected to Slack" + (slack.down_for ? " · " + dur(slack.down_for) : ""),
+    sub: "restarting itself", act: null});
+  for (const s of stalled) rows.push({kind: "stalled", sev: "warn", icon: "⏸",
+    title: s.title || s.key, sub: `${(s.kind || "thread") === "task" ? "task run · " : ""}stalled · silent ${dur(silence(s.turn))}`,
+    act: {label: "Open", cls: "ghost", run: "open", arg: s.key}});
+  for (const s of pricey) rows.push({kind: "cost", sev: "warn", icon: "$", acc: true,
+    title: `${s.title || s.key} · ${s.cost_flag.ratio}× usual`, sub: `cost per turn ${s.cost_flag.ratio}× its usual`,
+    act: {label: "Spend", cls: "ghost", run: "spend", arg: s.key}});
+  return rows;
+}
+// The line's words: the first alert's own, then the rest counted by kind.
+function alertSummary(rows) {
+  const count = (k, one, many) => { const n = rows.filter(r => r.kind === k).length;
+    return n ? `${n} ${n === 1 ? one : many}` : ""; };
   const parts = [];
-  if (stale) parts.push(`<span class="alert ${revision.state === "stale" ? "bad" : "warn"}">⚠ ${
-    esc(revision.message || "running revision unknown")} — silkworm deploy</span>`);
-  if (down) parts.push(`<span class="alert bad">⚠ not connected to Slack${
-    slack.down_for ? " · " + dur(slack.down_for) : ""} — restarting itself</span>`);
-  if (stalled.length) parts.push(
-    `<span class="alert bad">⚠ ${stalled.length} thread${stalled.length>1?"s":""} stalled</span>` +
-    stalled.map(s => `<button class="ghost" onclick="jumpTo('${s.key}')">${
-      esc(s.title || s.key)} · silent ${dur(silence(s.turn))}</button>`).join(""));
-  if (pricey.length) parts.push(
-    `<span class="alert warn">$ ${pricey.length} cost spike${pricey.length>1?"s":""}</span>` +
-    pricey.map(s => `<button class="ghost" onclick="jumpTo('${s.key}')">${
-      esc(s.title || s.key)} · ${s.cost_flag.ratio}×</button>`).join(""));
-  return parts;
+  for (const r of rows) if (r.kind === "deploy" || r.kind === "slack") parts.push(r.title);
+  parts.push(count("stalled", "thread stalled", "threads stalled"), count("cost", "cost spike", "cost spikes"));
+  const said = parts.filter(Boolean);
+  return said.length ? `<b>${esc(said[0])}</b>${said.slice(1).map(p => " · " + esc(p)).join("")}` : "";
+}
+function alertRowsHtml(rows) {
+  return rows.map(a => `<div class="arow ${a.sev}" data-alert="${a.kind}"><span class="ai ${a.acc ? "acc" : a.sev}" aria-hidden="true">${
+    a.icon}</span><b>${esc(a.title)}</b><small>${esc(a.sub)}</small>${a.act
+    ? `<button class="${a.act.cls}" onclick="alertAct('${a.act.run}', '${esc(a.act.arg)}')">${esc(a.act.label)}</button>` : ""}</div>`).join("");
+}
+function alertLine(rows, open) {
+  if (!rows.length) return "";
+  const bad = rows.some(a => a.sev === "bad");
+  return `<button class="abar ${bad ? "bad" : "warn"}" aria-expanded="${open ? "true" : "false"}" aria-controls="alist"
+    onclick="toggleAlerts()" title="${rows.length} alert${rows.length === 1 ? "" : "s"}"><span class="an">${rows.length}</span><span class="as">${
+    alertSummary(rows)}</span><span class="achev" aria-hidden="true">›</span></button><div class="alist" id="alist"${
+    open ? "" : " hidden"}>${alertRowsHtml(rows)}</div>`;
+}
+function renderAlerts(sessions, slack, revision) {
+  const had = alertList.length;
+  alertList = alertParts(sessions, slack, revision);
+  // All gone: the next ones arrive shut. (Asked open before the first read --
+  // ?modal=alerts -- it stays open for them.)
+  if (had && !alertList.length) alertsOpen = false;
+  drawAlerts();
+}
+function drawAlerts() {
+  const bar = document.getElementById("alertbar");
+  if (bar) setHTML(bar, alertLine(alertList, alertsOpen));
+  const rows = document.getElementById("inboxalerts");
+  if (rows) setHTML(rows, alertRowsHtml(alertList));
+}
+function toggleAlerts(on) {
+  alertsOpen = on === undefined ? !alertsOpen : !!on;
+  drawAlerts();
+}
+// ?modal=alerts: where the alerts are -- the line opened, or on a phone the
+// top of Needs you.
+function openAlerts() {
+  if (phone()) { closeMoreSheet(); closePanels(); goHome(); }
+  else toggleAlerts(true);
+}
+function alertAct(run, arg) {
+  if (run === "deploy") return deployAsk();
+  alertsOpen = false; drawAlerts();
+  if (run === "open") { closeMoreSheet(); closePanels(); jumpTo(arg); }
+  else if (run === "spend") { closeMoreSheet(); deskNav("spend"); }
+}
+// Deploy…: `silkworm deploy --after-turn`, asked for as !deploy in the
+// operator's thread -- the route a !command typed there takes (/api/send) --
+// so the checks, the wait and the outcome are reported in that thread.
+async function deployAsk() {
+  const key = operatorHome;
+  if (!key) { toast("Deploy reports in the operator's thread: send !operator in Slack first"); return false; }
+  if (!confirm("Deploy main now?\n\nThis runs silkworm deploy --after-turn: the full test suite first, "
+               + "then it waits until nothing is running, restarts onto main and confirms it. "
+               + "The outcome is posted in the operator's thread.")) return false;
+  toast("Asking for a deploy…");
+  const r = await sendOnce({key, text: "!deploy", files: [], client_id: newClientId()});
+  const said = r && r.ok ? (r.replies || []).map(x => typeof x === "string" ? x : (x && x.text) || "").join(" ").trim() : "";
+  toast(r && r.ok ? (said ? said.replace(/:[a-z0-9_+-]+:\s*/g, "").replace(/[*`]/g, "").slice(0, 160) : "Deploy asked for — the outcome is posted in the operator's thread")
+                  : "Not sent: " + ((r && r.error) || "unknown"));
+  alertsOpen = false; drawAlerts();
+  return !!(r && r.ok);
 }
 function jumpTo(key) {
   const card = [...document.querySelectorAll("#list .card")].find(
@@ -10853,14 +10960,99 @@ function goHome() {
   if (active || (document.body && document.body.classList.contains("reading"))) closeSession();
   setHome("inbox");
 }
-// The phone's home: Needs you, or the thread list.
+// The phone's home: Needs you, or the thread list (two of the tab bar's tabs).
 function setHome(tab) {
   homeTab = tab === "threads" ? "threads" : "inbox";
   if (document.body && document.body.classList) document.body.classList.toggle("home-threads", homeTab === "threads");
-  const a = document.getElementById("htinbox"), b = document.getElementById("htthreads");
-  if (a) a.className = homeTab === "inbox" ? "on" : "";
-  if (b) b.className = homeTab === "threads" ? "on" : "";
   if (homeTab === "inbox") loadInbox();
+  tabSync();
+}
+
+// --- the phone's tab bar ---
+// Needs you, Threads, Projects, Tasks, More: one bar at the bottom, in place
+// of the header's emoji and the list's segment. A tab opens what the
+// sidebar's item of the same name opens on a laptop (deskNav); More is a
+// sheet of the rest. Which tab is lit is worked out from what is on screen
+// (tabNow), so a deep link, a panel's ✕ or the back gesture all leave the bar
+// right -- the bar is never the thing that remembers.
+const TAB_NAMES = {inbox: "Needs you", threads: "Threads", projects: "Projects", tasks: "Tasks", more: "More"};
+const MORE_NAMES = {trader: "Trader", playground: "Playground", spend: "Spend", learnings: "Learnings", settings: "Settings"};
+// What More's rows have open, if any.
+function moreSection() {
+  if (boardIsOpen() && spendOpen) return "spend";
+  if (traderIsOpen()) return "trader";
+  if (playIsOpen() || mockIsOpen()) return "playground";
+  if (panelOpen("learnmodal")) return "learnings";
+  return "";
+}
+function tabNow() {
+  if (moreSheetOpen()) return "more";
+  if (boardIsOpen() && spendOpen) return "more";
+  if (panelOpen("taskmodal")) return "tasks";
+  // A task's own page is a page of Tasks', wherever it was opened from.
+  if (boardIsOpen() && taskPageId) return "tasks";
+  if (boardIsOpen()) return "projects";
+  if (moreSection()) return "more";
+  return homeTab;
+}
+function flipClass(el, c, on) {
+  if (!el || !el.classList) return;
+  if (on) el.classList.add(c); else el.classList.remove(c);
+}
+function tabSync() {
+  const now = tabNow(), sec = moreSection();
+  for (const k of Object.keys(TAB_NAMES)) {
+    const el = document.getElementById("tb-" + k);
+    if (!el) continue;
+    const on = k === now;
+    flipClass(el, "on", on);
+    if (el.setAttribute) el.setAttribute("aria-selected", on ? "true" : "false");
+  }
+  for (const k of Object.keys(MORE_NAMES)) flipClass(document.getElementById("mr-" + k), "on", k === sec);
+  const t = document.getElementById("tabtitle");
+  const name = now === "more" ? (MORE_NAMES[sec] || "More") : TAB_NAMES[now];
+  if (t && t.textContent !== name) t.textContent = name;
+}
+function phoneTab(k) {
+  if (k === "more") {
+    if (moreSheetOpen()) closeMoreSheet(); else openMoreSheet();
+    return tabSync();
+  }
+  closeMoreSheet();
+  if (k === "inbox" || k === "threads") {
+    closePanels();
+    if (active || (document.body && document.body.classList.contains("reading"))) closeSession();
+    setHome(k);
+  } else deskNav(k);                // projects, tasks: as the sidebar does
+  tabSync();
+}
+function moreSheetOpen() {
+  const el = document.getElementById("moresheet");
+  return !!(el && el.classList && el.classList.contains("open"));
+}
+function openMoreSheet() {
+  const el = document.getElementById("moresheet");
+  if (el && el.classList) el.classList.add("open");
+  tabSync();
+}
+function closeMoreSheet() {
+  const el = document.getElementById("moresheet");
+  if (el && el.classList) el.classList.remove("open");
+  tabSync();
+}
+function moreGo(k) {
+  closeMoreSheet();
+  if (k === "settings") deskSettings();
+  else deskNav(k);                  // trader, playground, spend, learnings
+  tabSync();
+}
+// The Needs-you count on its tab: the badge's own (needsYouCount), so the
+// tab, the app icon and the sidebar never show three different numbers.
+function drawTabCount() {
+  const el = document.getElementById("tbc-inbox");
+  if (!el) return;
+  const n = needsYouCount(), v = n ? String(n) : "";
+  if (el.textContent !== v) el.textContent = v;
 }
 
 // --- phone ---
@@ -10886,7 +11078,7 @@ function leaveReading() {
     setTimeout(() => document.body.classList.remove("back"), 400);
     unstick(document.body);
   }
-  showJump(false); closeAlerts(); closeDrawer(); closeViewer();
+  showJump(false); closeMoreSheet(); closeDrawer(); closeViewer();
   active = null;                 // stops the transcript poll; the list unhighlights
   loadList();
 }
@@ -10925,6 +11117,7 @@ if (window.addEventListener)
 //   ?card=<task id>                       a task's detail, over the board
 //   ?modal=new-thread | new-project | new-task | settings&slug= | release&slug= | alerts
 //        | keys | prefs                  the shortcut list, and the sidebar's Settings
+//        | more                          the phone's More sheet
 //   ?q=<words>                            search: threads and tasks
 //   ?list=unread                          the list narrowed to unread threads
 //   &theme=dark | light | auto            drawn in that theme, this view only
@@ -11033,10 +11226,12 @@ async function openLink(q) {
   else if (modal === "new-task") newTaskForm();
   else if (modal === "settings" && slug) projectSettings(slug);
   else if (modal === "release" && slug) releaseForm(slug);
-  else if (modal === "alerts") openAlerts();
+  else if (modal === "alerts") openAlerts();         // the line opened; a phone's Needs you
+  else if (modal === "more" && phone()) openMoreSheet();
   else if (modal === "notify") notifySettings();
   else if (modal === "keys") deskKeys();
   else if (modal === "prefs") deskSettings();
+  tabSync();                     // the phone's tab bar lit for where it landed
   if (words) {
     document.body.classList.add("searching");     // the phone's search row
     const box = document.getElementById("search");
@@ -11291,8 +11486,7 @@ function midTask() {
     const el = document.getElementById(id);
     if (el && el.style.display === "flex") return true;
   }
-  const sheet = document.getElementById("alertsheet");
-  if (sheet && sheet.classList.contains("open")) return true;
+  if (moreSheetOpen()) return true;
   if (document.body && document.body.classList.contains("searching")) return true;
   for (const items of outgoing.values()) if (items.some(it => it.payload)) return true;
   return false;
@@ -11792,9 +11986,12 @@ gripWire("taskgrip", "--tlist-w", "sw-tlist-w", 320,
          () => rectOf("#taskmodal").left, () => rectOf("#taskmodal").width);
 // Only a wide window keeps this in step (a phone has no sidebar to keep, and
 // no timer it does not need); one that is widened starts it then.
-let deskTimer = 0;
+let deskTimer = 0, tabTimer = 0;
 function deskWatch() {
   if (desk() && !deskTimer) deskTimer = setInterval(deskSync, 400);
+  // The phone's tab bar, kept in step the same way (panels open and close
+  // from many places).
+  if (phone() && !tabTimer) tabTimer = setInterval(tabSync, 400);
 }
 deskSync();
 deskWatch();

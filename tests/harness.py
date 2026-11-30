@@ -880,7 +880,7 @@ def _web_bot(tmp: Path):
                absent=('CLAUDE_CWD', 'CLAUDE_MODEL', 'COST_NOTE', 'fmt_age',
                        'github_for_thread_project', 'install_git_guards', 'kill_terminal',
                        'learnings', 'new_project_from_thread', 'operator_command',
-                       'release_command', 'set_ideate_lenses', 'shelve_from_slack'))
+                       'release_command', 'deploy_command', 'set_ideate_lenses', 'shelve_from_slack'))
     shared = dict(store=st, task_store=ts, tasks=T, webthread=webthread, RUNNING=running,
                   RUNNING_TASKS={}, app=app, Path=Path, UPLOADS_ROOT=tmp / "uploads",
                   OUTBOX_ROOT=tmp / "outbox", CLAUDE_CWD=tmp / "scratch")

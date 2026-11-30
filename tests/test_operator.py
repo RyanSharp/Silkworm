@@ -2001,10 +2001,12 @@ def test_viz_phone_layout():
                   for k in ("backlog", "running", "review", "needs", "done")))
     check("the kind filter is one sideways-scrolling row on a phone",
           re.search(r"#kindfilter \{\s*flex-wrap: nowrap; overflow-x: auto;", phone) is not None)
-    check("the header is one row: search and the rest behind phone-only buttons",
+    check("the header is one row: the section's name, Search and New thread; the sections a tab bar",
           "header { position: relative; flex-wrap: nowrap;" in phone
-          and 'onclick="toggleSearch()"' in V.PAGE and 'onclick="toggleMenu(event)"' in V.PAGE
-          and '<div class="hmore" onclick="closeMenu()">' in V.PAGE)
+          and 'onclick="toggleSearch()"' in V.PAGE and 'onclick="newThreadForm()" title="new thread"' in V.PAGE
+          and "header > .hbtn:not(.phoneonly), .hmore { display: none; }" in phone
+          and all(f"phoneTab('{k}')" in V.PAGE for k in ("inbox", "threads", "projects", "tasks", "more"))
+          and "toggleMenu" not in V.PAGE)
     check("a laptop never sees the phone's controls",
           ".phoneonly, .bpick { display: none; }" in desktop and ".hmore { display: contents; }" in desktop)
     check("form buttons are pinned to the bottom of a phone sheet",
@@ -2134,7 +2136,7 @@ globalThis.getComputedStyle = () => ({lineHeight: "22px", paddingTop: "10px", pa
 ;globalThis.__p = {chatItems, toolsLabel, chatHtml, drawChat, toggleTools, chatOpen, chatEls,
   toggleCall, callOpen, fmtMs, placeFiles, drawerHtml, openDrawer, closeDrawer, drawerIsOpen,
   threadFiles, renderChips, addFiles, dropFile, staged, openMedia, closeViewer, viewerIsOpen,
-  alertParts, renderAlerts, alertCount: () => alertList.length, defaultKind, setKind,
+  alertParts, alertRowsHtml, renderAlerts, alertCount: () => alertList.length, defaultKind, setKind,
   kind: () => threadKind, chatHead, growReply, jumpTo, keepEnd, cardHtml, freshAges, transcriptHead,
   answeredAgo: s => readCache.set("/api/sessions", {etag: "x", data: {}, at: Date.now() - s * 1000}),
   forgetAnswer: () => readCache.delete("/api/sessions"),
@@ -2210,11 +2212,11 @@ out.alertsAll = P.alertParts(sess, {ready: true, connected: false, down_for: 30}
 out.alertsNone = P.alertParts([{key: "d"}], {ready: true, connected: true}, {state: "current"}).length;
 out.alertsTwo = P.alertParts(sess, {}, {}).length;
 P.renderAlerts(sess, {ready: true, connected: false}, {state: "stale", message: "x"});
-out.slot = byId("alertslot").innerHTML;
-out.bar = (byId("alertbar").innerHTML.match(/class="alert /g) || []).length;
-out.sheet = (byId("alertlist").innerHTML.match(/class="aitem"/g) || []).length;
+out.line = byId("alertbar").innerHTML;
+out.bar = (out.line.match(/class="arow /g) || []).length;
+out.sheet = (byId("inboxalerts").innerHTML.match(/class="arow /g) || []).length;
 P.renderAlerts([], {}, {state: "current"});
-out.slotEmpty = byId("alertslot").innerHTML;
+out.lineEmpty = byId("alertbar").innerHTML + byId("inboxalerts").innerHTML;
 // The phone opens the list on Conversations, when there are any.
 P.defaultKind([{kind: "task"}, {kind: "thread"}]); out.kindPhone = P.kind();
 P.defaultKind([{kind: "task"}, {kind: "thread", hidden: true}]); out.kindNoConv = P.kind();
@@ -2240,7 +2242,7 @@ const stuck = () => ({key: "s", title: "S", turn: {age_s: 5 * 3600, silent_s: 2 
                                                    stalled: true, child_alive: true}});
 out.stallCard = P.cardHtml(stuck());
 out.stallHead = P.chatHead(stuck(), {turns: []}, 0);
-out.stallAlert = P.alertParts([stuck()], {}, {}).join("");
+out.stallAlert = P.alertRowsHtml(P.alertParts([stuck()], {}, {}));
 try { out.stallBar = (P.transcriptHead(Object.assign(stuck(), {resume_cmd: "x", slack_link: "y"})).match(/<b>[^<]*Turn[^<]*<\/b>/) || [""])[0]; }
 catch (e) { out.stallBar = "threw: " + e.message; }
 out.stallOld = P.cardHtml({key: "o", turn: {age_s: 600, stalled: true, child_alive: false}});
@@ -2518,7 +2520,7 @@ out.viewer = {open: P.viewerIsOpen(), src: (byId("mviewstage").children[0] || {a
 P.closeViewer();
 out.viewerClosed = P.viewerIsOpen();
 // The header: Attachments (N), on a laptop and a phone.
-out.headFiles = P.chatHead({title: "F"}, {turns: []}, 0, P.threadFiles().length);
+out.headFiles = P.chatHead({title: "F"}, {turns: []}, P.threadFiles().length);
 out.toolbarFiles = P.transcriptHead({resume_cmd: "x", slack_link: "y"});
 // The drawer: all of it, newest first, images a grid, the rest a list.
 const many = [];
@@ -2561,15 +2563,16 @@ def test_viz_phone_chat():
     css = re.search(r"<style>(.*?)</style>", V.PAGE, re.S).group(1)
     at = css.index("@media (max-width: 700px)")
     desktop, phone = css[:at], css[at:]
-    check("a laptop never sees the phone's thread header, alert count or sheet",
-          "#alertslot, #chathead, #alertsheet { display: none; }" in desktop)
+    check("a laptop never sees the phone's tab bar, More sheet, alert rows or thread header",
+          "#tabbar, #moresheet, #inboxalerts, #chathead, #tabtitle { display: none; }" in desktop)
     check("the new-messages pill is the laptop's too: shown by opacity, untappable while hidden",
           re.search(r"#jumppill \{[^}]*opacity: 0;[^}]*pointer-events: none;", desktop) is not None
           and re.search(r"#jumppill\.show \{[^}]*opacity: 1;[^}]*pointer-events: auto;", desktop) is not None)
     check("on a phone the alerts are never a bar above anything", "#alertbar { display: none; }" in phone)
     check("an open thread on a phone has the screen: no app header, its own sticky one",
           "body.reading header { display: none; }" in phone
-          and re.search(r"body\.reading #chathead \{ display: flex;[^}]*position: sticky;", phone) is not None)
+          and re.search(r"body\.reading #chathead \{ display: grid;[^}]*position: sticky;", phone) is not None
+          and "body.reading #tabbar, body.kb #tabbar { display: none; }" in phone)
     check("the composer keeps above the keyboard (visual viewport height)",
           "body { height: var(--vvh, 100dvh); }" in phone and "visualViewport" in V.PAGE)
     check("the list header has ✏️ new thread on a phone",
@@ -2634,12 +2637,13 @@ def test_viz_phone_chat():
     check("a tools line opened stays open, and still open as it collects more",
           o["openAfterToggle"] is True and o["stillOpen"] is True)
     check("a thread with nothing in it says so", o["empty"] is True)
-    check("the alert count is one per alert: revision, Slack, stalled, cost",
-          o["alertsAll"] == 4 and o["alertsNone"] == 0 and o["alertsTwo"] == 2,
+    check("one alert per thing to do: revision, Slack, each stalled thread, each cost spike",
+          o["alertsAll"] == 5 and o["alertsNone"] == 0 and o["alertsTwo"] == 3,
           f'{o["alertsAll"]} {o["alertsNone"]} {o["alertsTwo"]}')
-    check("the header's ⚠ shows that count, the bar and the sheet the same alerts",
-          "⚠ 4" in o["slot"] and o["bar"] == 4 and o["sheet"] == 4, f'{o["slot"]!r} {o["bar"]} {o["sheet"]}')
-    check("no alerts, no ⚠", o["slotEmpty"] == "", o["slotEmpty"])
+    check("the alert line counts them, and its rows and the phone's Needs-you rows are the same alerts",
+          '<span class="an">5</span>' in o["line"] and o["bar"] == 5 and o["sheet"] == 5,
+          f'{o["line"][:200]!r} {o["bar"]} {o["sheet"]}')
+    check("no alerts, no line and no rows", o["lineEmpty"] == "", o["lineEmpty"])
     check("a phone's list opens on Conversations", o["kindPhone"] == "thread", o["kindPhone"])
     check("with no conversation to show, it opens on All", o["kindNoConv"] == "all", o["kindNoConv"])
     check("a laptop keeps All, also after the window was phone-narrow",
@@ -2650,15 +2654,21 @@ def test_viz_phone_chat():
     check("on a laptop jumpTo is as it was: only a card in the list opens",
           o["jumpedWide"] is None, str(o["jumpedWide"]))
     h = o["headRun"]
-    check("the header: back, the title escaped, project, running time, queued, ⚠ and Stop",
+    check("the header: back, the title escaped, ⋯, and under it running time, queued, files, project, Stop",
           'onclick="closeSession()"' in h and "A &lt;b&gt; title" in h and "silkworm" in h
-          and "running 2m" in h and "1 queued" in h and "⚠ 3" in h and "cmdSend('!stop')" in h, h)
+          and "running 2m" in h and "1 queued" in h and "📎 3" in h and "cmdSend('!stop')" in h
+          and ">⋯</button>" in h and "ⓘ" not in h, h)
+    check("...and no global alert count in a thread's header", "⚠" not in h and "openAlerts" not in h, h)
+    sub = h[h.index('class="csub"'):]
+    check("the line under the title holds the status, files, project and Stop, in that order",
+          sub.index("running 2m") < sub.index("📎 3") < sub.index("silkworm") < sub.index("!stop"), sub)
     check("a stalled card says how long it has been silent, not how old it is",
           "stalled · silent 2h1" in o["stallCard"] and "5h" not in o["stallCard"], o["stallCard"])
     check("so does a stalled thread's header",
           "stalled · silent 2h1" in o["stallHead"] and "5h" not in o["stallHead"], o["stallHead"])
-    check("and the alert bar's button for it",
-          "silent 2h1" in o["stallAlert"] and "5h" not in o["stallAlert"], o["stallAlert"])
+    check("and the alert row for it, with Open",
+          "silent 2h1" in o["stallAlert"] and "5h" not in o["stallAlert"]
+          and "alertAct('open', 's')\">Open<" in o["stallAlert"], o["stallAlert"])
     check("the open thread's turn bar leads with the silence, then the age",
           "Turn stalled · silent 2h1 · 5h in" in o["stallBar"], o["stallBar"])
     check("an answer without silent_s still shows a number (its age)",
