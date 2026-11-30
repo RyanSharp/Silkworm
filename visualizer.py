@@ -588,6 +588,7 @@ def load_sessions() -> dict:
          for e in entries.values() if e.get("pending")])
     counts = unread_counts(entries)
     shelved = archived_projects()
+    due = check_ins()
     out = []
     for key, entry in entries.items():
         channel, _, thread_ts = key.partition(":")
@@ -604,6 +605,11 @@ def load_sessions() -> dict:
             # Filed under an archived project: put away with the hidden ones.
             "shelved": (entry.get("project") or "") in shelved,
             "summary": entry.get("summary") or "",
+            # The row's preview: the newest reply's first line, stored when
+            # its turn ended (store.add_cost) -- never a transcript read here.
+            "last_reply": entry.get("last_reply") or "",
+            # A scheduled wake-up waiting on this thread: when it fires.
+            "check_in": due.get(key),
             "session_id": sid,
             "model": entry.get("model"),
             "cwd": cwd,
@@ -867,19 +873,17 @@ def harness_event(text: str, wakes=()) -> dict | None:
 
 
 _wakes_lock = threading.Lock()
-_wakes: dict = {"sig": None, "goals": {}}
+_wakes: dict = {"sig": None, "goals": {}, "due": {}}
 
 
-def wake_goals(thread: str | None = None) -> frozenset:
-    """The goals of `thread`'s scheduled wake-ups (every thread's, with none
-    named), from tasks.json -- read again only when the file changes (a
-    compacted task keeps its goal). Per thread, so the owner writing what
-    some other thread's wake-up once said is still the owner."""
+def _read_wakes() -> dict | None:
+    """The wake-up cache, read again from tasks.json only when the file
+    changed; None when there is no tasks.json to read."""
     try:
         st = TASKS_FILE.stat()
         sig = (st.st_mtime_ns, st.st_size, st.st_ino)
     except OSError:
-        return frozenset()
+        return None
     with _wakes_lock:
         if _wakes["sig"] != sig:
             try:
@@ -888,12 +892,39 @@ def wake_goals(thread: str | None = None) -> frozenset:
                 raw = {}
             recs = raw.values() if isinstance(raw, dict) else raw if isinstance(raw, list) else ()
             by: dict = {}
+            due: dict = {}
             for r in recs:
-                if (isinstance(r, dict) and r.get("source") == "defer"
-                        and isinstance(r.get("goal"), str) and r["goal"].strip()):
-                    by.setdefault(str(r.get("thread") or ""), set()).add(r["goal"])
-            _wakes.update(sig=sig, goals={k: frozenset(v) for k, v in by.items()})
-        goals = _wakes["goals"]
+                if not (isinstance(r, dict) and r.get("source") == "defer"):
+                    continue
+                thread = str(r.get("thread") or "")
+                if isinstance(r.get("goal"), str) and r["goal"].strip():
+                    by.setdefault(thread, set()).add(r["goal"])
+                # Still waiting to fire (tasks.TaskStore.wake_pending's rule):
+                # the list's "check-in" marker, at the soonest one.
+                at = r.get("retry_at")
+                if thread and r.get("state") == "blocked" and isinstance(at, (int, float)) and at > 0:
+                    due[thread] = min(due.get(thread, at), float(at))
+            _wakes.update(sig=sig, goals={k: frozenset(v) for k, v in by.items()}, due=due)
+        return _wakes
+
+
+def check_ins() -> dict:
+    """{thread key: unix time of its next scheduled wake-up} for every
+    thread with one waiting; {} when tasks.json cannot be read."""
+    w = _read_wakes()
+    return dict(w["due"]) if w else {}
+
+
+def wake_goals(thread: str | None = None) -> frozenset:
+    """The goals of `thread`'s scheduled wake-ups (every thread's, with none
+    named), from tasks.json -- read again only when the file changes (a
+    compacted task keeps its goal). Per thread, so the owner writing what
+    some other thread's wake-up once said is still the owner."""
+    w = _read_wakes()
+    if w is None:
+        return frozenset()
+    with _wakes_lock:
+        goals = w["goals"]
     if thread is not None:
         return goals.get(thread, frozenset())
     return frozenset().union(*goals.values()) if goals else frozenset()
@@ -2579,21 +2610,38 @@ PAGE = r"""<!doctype html>
 
   .layout { display: flex; flex: 1; min-height: 0; }
   nav { width: 350px; flex: none; overflow-y: auto; border-right: 1px solid var(--line);
-        padding: var(--sp-25); display: flex; flex-direction: column; gap: var(--sp-2); }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-md);
-          padding: var(--sp-25) var(--sp-3); cursor: pointer; }
-  .card:hover { border-color: var(--gold); }
-  .card.active { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold); }
-  .card .key { font-family: var(--mono); font-size: var(--fs-sm); color: var(--silk);
-               word-break: break-all; display: flex; gap: var(--sp-15); align-items: center; }
-  .card .key .title { font-family: inherit; font-size: var(--fs-md); font-weight: var(--fw-semi);
-                      color: var(--ink); }
-  .card .subkey { font-family: var(--mono); font-size: var(--fs-2xs); color: var(--muted);
-                  word-break: break-all; margin-top: 1px; }
-  /* Sidebar gets a 3-line clamp; the full text lives in the detail header. */
-  .card .summary { font-size: var(--fs-xs); line-height: 1.45; color: var(--muted);
-                   margin-top: var(--sp-15); word-break: normal; display: -webkit-box;
-                   -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+        padding: 0 0 var(--sp-25); display: flex; flex-direction: column; }
+  /* A thread is one row (cardHtml): the unread dot, its title and when, the
+     newest reply's first line, then project and what it is doing. Six and
+     more fit a phone's screen; the summary and the figures are the thread's. */
+  .card { display: grid; grid-template-columns: var(--sp-3) minmax(0, 1fr) auto; gap: var(--sp-05) var(--sp-2);
+          align-items: baseline; padding: var(--sp-25) var(--sp-3) var(--sp-25) var(--sp-2);
+          border-bottom: 1px solid var(--line-soft); cursor: pointer;
+          border-left: var(--sp-05) solid transparent; }
+  .card:hover { background: var(--fill-1); }
+  .card.active { background: var(--fill-2); border-left-color: var(--gold); }
+  .card .u { width: var(--sp-2); height: var(--sp-2); border-radius: var(--r-pill); align-self: center; }
+  .card.isunread .u { background: var(--info); }
+  .card .ti { font-size: var(--fs-base); font-weight: var(--fw-medium); color: var(--ink); line-height: 1.3;
+              white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .card.isunread .ti { font-weight: var(--fw-bold); }
+  .card .ti.untitled { color: var(--muted); font-style: italic; }
+  .card .tm { font-size: var(--fs-xs); color: var(--muted); font-family: var(--mono); white-space: nowrap; }
+  .card .pv { grid-column: 2; font-size: var(--fs-sm); color: var(--muted); line-height: 1.4;
+              white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .card .pv.none { color: var(--quiet); font-style: italic; }
+  .card .mt { grid-column: 2 / 4; display: flex; align-items: center; gap: var(--sp-25); min-width: 0;
+              font-size: var(--fs-xs); color: var(--quiet); white-space: nowrap; overflow: hidden; }
+  .card .mt > * { flex: none; }
+  .card .mt .run { color: var(--ok); }
+  .card .mt .stall { color: var(--bad); font-weight: var(--fw-bold); }
+  .card .mt .pin { color: var(--gold); }
+  .card .mt .term, .card .mt .cost { color: var(--gold); }
+  .card .mt .new { color: var(--info); }
+  .card .mt .cproj { color: var(--muted); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .card .hidebtn { justify-self: end; align-self: center; float: none; width: var(--sp-6); height: var(--sp-5);
+                   margin-right: calc(-1 * var(--sp-15)); border-radius: var(--r-pill); color: var(--quiet); }
+  .card .hidebtn:hover { background: var(--fill-2); color: var(--fg); }
   .ctx { background: var(--panel2, var(--fill-1)); border-left: 2px solid var(--gold);
          border-radius: 0 var(--r-sm) var(--r-sm) 0; padding: var(--sp-2) var(--sp-3); margin: 0 0 var(--sp-25);
          font-size: var(--fs-sm); line-height: 1.5; color: var(--ink); }
@@ -2611,18 +2659,6 @@ PAGE = r"""<!doctype html>
              border-left: 2px solid var(--ok); }
   .turnbar.bad { background: var(--bad-soft); border-left-color: var(--bad); }
   .badge.kind { background: var(--fill-2); color: var(--muted); border: 1px solid var(--line); }
-  /* The operator's home thread, pinned first: the label leads the row. */
-  .card .key .badge.pin { order: -1; background: var(--fill-2); color: var(--gold);
-                          border: 1px solid var(--gold); white-space: nowrap; flex: none; }
-  .card.pinned { border-left: 3px solid var(--gold); }
-  /* Unread: a dot and how many replies, before the title; the title reads
-     brighter until the thread is read. */
-  .card .unread { margin-right: var(--sp-15); vertical-align: 1px; display: inline-flex; align-items: center; gap: var(--sp-1);
-                  font-family: var(--mono); font-size: var(--fs-2xs); font-weight: var(--fw-bold);
-                  color: var(--info); }
-  .card .unread::before { content: ""; width: 8px; height: 8px; border-radius: var(--r-pill);
-                          background: var(--info); }
-  .card.isunread .key .title { font-weight: var(--fw-bold); }
   /* As wide as the list, so the filter chips wrap rather than widen it. */
   .listcol { display: flex; flex-direction: column; min-width: 0; flex: none; width: 350px; }
   #kindfilter { display: flex; gap: var(--sp-1); padding: var(--sp-15) var(--sp-2) var(--sp-05); flex-wrap: wrap; }
@@ -2631,6 +2667,18 @@ PAGE = r"""<!doctype html>
     border-radius: var(--r-sm); padding: var(--sp-05) var(--sp-2); }
   #kindfilter button:hover { color: var(--fg); }
   #kindfilter button.on { background: var(--fill-3); color: var(--fg); border-color: var(--muted); }
+  /* More: the filters past Conversations and Unread, as a menu over the list */
+  #kindfilter { position: relative; z-index: 6; align-items: center; }
+  #kindfilter .kmore { margin-left: auto; position: relative; }
+  #kindfilter .kmore summary { list-style: none; cursor: pointer; font-size: var(--fs-xs); font-family: var(--mono);
+    color: var(--muted); border: 1px solid var(--line); border-radius: var(--r-sm); padding: var(--sp-05) var(--sp-2);
+    white-space: nowrap; }
+  #kindfilter .kmore summary::-webkit-details-marker { display: none; }
+  #kindfilter .kmore summary.on, #kindfilter .kmore[open] summary { color: var(--fg); border-color: var(--muted); }
+  #kindfilter .kmenu { position: absolute; right: 0; top: calc(100% + var(--sp-1)); display: flex; flex-direction: column;
+    align-items: stretch; gap: var(--sp-1); min-width: 180px; padding: var(--sp-15); background: var(--panel);
+    border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: var(--el-2); }
+  #kindfilter .kmenu button { text-align: left; white-space: nowrap; }
   #nightly { display: flex; gap: var(--sp-15); flex-wrap: wrap; align-items: center;
     padding: var(--sp-1) 0 var(--sp-25); }
   #nightly .nlabel { font-size: var(--fs-xs); color: var(--muted); font-family: var(--mono); }
@@ -2663,7 +2711,6 @@ PAGE = r"""<!doctype html>
     color: var(--muted); font-size: var(--fs-md); line-height: 1; padding: 0 var(--sp-05); }
   .hidebtn:hover { color: var(--fg); }
   .badge.cost { background: var(--accent-soft); color: var(--gold); border: 1px solid var(--accent-line); }
-  .card .untitled { color: var(--muted); font-style: italic; font-size: var(--fs-sm); }
   .pill { font-size: var(--fs-2xs); font-family: var(--mono); color: var(--gold);
           border: 1px solid var(--accent-line); border-radius: var(--r-sm); padding: 1px var(--sp-15);
           white-space: nowrap; }
@@ -2713,9 +2760,6 @@ PAGE = r"""<!doctype html>
   .turnbar .what { color: var(--muted); font-family: var(--mono); font-size: var(--fs-xs);
                    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
                    max-width: 40%; }
-  .card .meta { color: var(--muted); font-size: var(--fs-sm); margin-top: var(--sp-1); display: flex;
-                gap: var(--sp-25); flex-wrap: wrap; }
-  .card .meta b { color: var(--gold); font-weight: var(--fw-semi); }
 
   /* No bottom padding: the composer, stuck to main's bottom, brings its own,
      and a padded scroller would hold it up with the thread showing under it. */
@@ -3243,8 +3287,32 @@ PAGE = r"""<!doctype html>
   .task .land.ok { color: var(--ok); }
   .task .land .d { color: var(--muted); font-family: var(--mono); font-size: var(--fs-2xs);
                    white-space: pre-wrap; margin-top: var(--sp-1); }
-  #tproj { background: var(--bg); color: var(--ink); border: 1px solid var(--line);
-           border-radius: var(--r-md); font: inherit; font-size: var(--fs-sm); padding: var(--sp-1) var(--sp-2); }
+  /* Tasks: the list on the first screen. Projects are chips with what each
+     has in the view (renderTaskChips); a branch never merged, or a checkout
+     holding files, is one sideways line above the list; spend, the nightly
+     review and + New project are the footer. */
+  #tprojchips { display: flex; gap: var(--sp-15); overflow-x: auto; scrollbar-width: none;
+                overscroll-behavior-x: contain; padding: var(--sp-1) 0 var(--sp-25); }
+  #tprojchips::-webkit-scrollbar { display: none; }
+  #tprojchips button { flex: none; white-space: nowrap; cursor: pointer; font-size: var(--fs-sm);
+    background: transparent; color: var(--muted); border: 1px solid var(--line);
+    border-radius: var(--r-pill); padding: var(--sp-05) var(--sp-25); }
+  #tprojchips button:hover { color: var(--fg); }
+  #tprojchips button.on { background: var(--fill-3); color: var(--fg); border-color: var(--muted); }
+  #tprojchips button b { font-weight: var(--fw-semi); margin-left: var(--sp-05); }
+  #taskmodal #unmerged, #taskmodal #holding { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
+    overscroll-behavior-x: contain; margin: 0 0 var(--sp-25); padding: var(--sp-15) var(--sp-25);
+    border-radius: var(--r-md); }
+  #taskmodal #unmerged::-webkit-scrollbar, #taskmodal #holding::-webkit-scrollbar { display: none; }
+  #taskmodal #unmerged:empty, #taskmodal #holding:empty { display: none; }
+  #taskmodal #unmerged { background: var(--info-soft); border: 1px solid var(--info-line); }
+  #taskmodal #holding { background: var(--accent-soft); border: 1px solid var(--accent-line); }
+  #taskmodal #unmerged .nlabel, #taskmodal #holding .nlabel { flex: none; white-space: nowrap; }
+  #taskmodal #unmerged .ub { flex: none; display: inline-flex; gap: var(--sp-1); align-items: center; }
+  .tfoot { margin-top: var(--sp-4); padding-top: var(--sp-3); border-top: 1px solid var(--line-soft);
+           display: flex; flex-direction: column; gap: var(--sp-2); }
+  .tfoot #spend:empty, .tfoot #unregistered:empty { display: none; }
+  .tfoot .lform { margin: 0; align-items: center; }
   /* the Playground: mocks agents published (mocks.py), each run sandboxed */
   #playmodal { position: fixed; inset: 0; background: var(--scrim); z-index: 40;
                display: none; align-items: flex-start; justify-content: center; padding: var(--sp-8) var(--sp-4); }
@@ -3666,15 +3734,6 @@ PAGE = r"""<!doctype html>
      What the phone pass settled is the laptop's too: a card's title is the
      proportional face and wraps on spaces (never mid-word), its badges on a
      line under it; a row's title reads as a title, not as code. */
-  .card .key { font-family: var(--sans); word-break: normal; flex-wrap: wrap; row-gap: var(--sp-1); }
-  .card .key .title, .card .key .untitled { flex: 1 1 calc(100% - var(--tap) - var(--sp-15)); min-width: 0;
-                                            line-height: 1.3; overflow-wrap: break-word; }
-  .card .key .hidebtn { order: 1; flex: none; width: var(--tap); height: var(--tap); margin: calc(-1 * var(--sp-15)) calc(-1 * var(--sp-1)) 0 0;
-                        border-radius: var(--r-pill); font-size: var(--fs-lg); padding: 0; }
-  .card .key .hidebtn:hover { background: var(--fill-2); }
-  .card .key .badge { order: 2; }
-  .card .subkey { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; word-break: normal; }
-  .card .meta { gap: var(--sp-1) var(--sp-3); }
   .task { align-items: flex-start; gap: var(--sp-25); padding: var(--sp-3) var(--sp-05); border-bottom-color: var(--line-soft); }
   .task .st { margin-top: 3px; }
   .task .tt { min-width: 0; }
@@ -3736,8 +3795,8 @@ PAGE = r"""<!doctype html>
   header .hfirst { margin-left: var(--sp-4); }
 
   /* --- surfaces: one border, one shadow per height ------------------------ */
-  .card, .bcard, .pcard, .tr-card, .tr-w, #dash, .tr-verdict { box-shadow: var(--el-1); }
-  .card:hover, .bcard:hover, .pcard:hover { box-shadow: var(--el-2); }
+  .bcard, .pcard, .tr-card, .tr-w, #dash, .tr-verdict { box-shadow: var(--el-1); }
+  .bcard:hover, .pcard:hover { box-shadow: var(--el-2); }
   #searchresults, header.menu .hmore, #tip, .tr-tip { box-shadow: var(--el-3); }
   .st { font-family: var(--mono); font-size: var(--fs-2xs); border-radius: var(--r-xs);
         padding: 1px var(--sp-15); white-space: nowrap; }
@@ -3792,7 +3851,8 @@ PAGE = r"""<!doctype html>
   button.act:hover { filter: brightness(1.06); }
   .card, .bcard, .pcard { transition: transform var(--dur-1) var(--ease-std), border-color var(--dur-1) var(--ease-std),
                                       box-shadow var(--dur-2) var(--ease-std), opacity var(--dur-2) var(--ease-std); }
-  .card:active, .pcard:active { transform: scale(.985); }
+  .pcard:active { transform: scale(.985); }
+  .card:active { background: var(--fill-2); }
   .bcard:active:not(.swiping) { transform: scale(.985); }
   /* an action on its way: the row dims and takes no second tap */
   .busy { opacity: .5; pointer-events: none; }
@@ -3954,8 +4014,6 @@ PAGE = r"""<!doctype html>
     body.resizing, body.resizing * { cursor: col-resize !important; user-select: none; }
     main > #content, main > #composer, main > #chathead { width: 100%; max-width: var(--read-max); margin-left: auto; margin-right: auto; }
     main { padding-left: var(--sp-8); padding-right: var(--sp-8); }
-    .card { padding: var(--sp-25) var(--sp-3); }
-    .card .summary { -webkit-line-clamp: 2; }
     .listtop { display: none; }      /* Needs you and + New thread live in the sidebar */
 
     /* the panels are pages beside the sidebar: no backdrop, no floating box */
@@ -3977,7 +4035,7 @@ PAGE = r"""<!doctype html>
     /* a task opened from Tasks: the list stays, docked beside its page */
     body.tsplit #taskmodal { right: auto; width: var(--tlist-w); border-right: 1px solid var(--line); }
     body.tsplit #taskmodal .box { --box-px: var(--sp-5); animation: none; }
-    body.tsplit #taskmodal .box > :is(.hint, #nightly, #spend, #unmerged, #holding, #taskadd, #unregistered) { display: none; }
+    body.tsplit #taskmodal .box > :is(.hint, .tfoot, #unmerged, #holding) { display: none; }
     body.tsplit #taskmodal .task { flex-wrap: wrap; gap: var(--sp-15) var(--sp-2); padding-left: var(--sp-2); padding-right: var(--sp-2); }
     body.tsplit #taskmodal .task .tt { flex: 1 1 calc(100% - var(--sp-8) * 3); min-width: 0; overflow-wrap: break-word; }
     body.tsplit #taskmodal .task > :is(button, a.ghost) { font-size: var(--fs-xs); order: 1; }
@@ -3996,7 +4054,7 @@ PAGE = r"""<!doctype html>
     #bdetail { top: var(--head-h); width: min(620px, 46vw); border-top-left-radius: var(--r-lg); }
 
     /* where a click or a key lands */
-    .card:hover, .bcard:hover, .pcard:hover, .icard:hover { border-color: var(--accent-line); }
+    .bcard:hover, .pcard:hover, .icard:hover { border-color: var(--accent-line); }
     .task:hover { background: var(--fill-1); }
     .ksel { outline: 2px solid var(--accent); outline-offset: 2px; }
     .task.ksel { outline-offset: -2px; border-radius: var(--r-md); }
@@ -4134,7 +4192,9 @@ PAGE = r"""<!doctype html>
     /* the list and the open thread take turns */
     .layout { display: block; flex: 1; overflow: hidden; }
     .listcol { height: 100%; width: auto; }
-    .listtop { padding: var(--sp-25) var(--safe-r) 0 var(--safe-l); }
+    /* the list starts at the top: + New thread is the header's ✏️, the
+       stats strip is Spend's (?view=stats still opens it here) */
+    .listtop { display: none; }
     #dashm { margin: var(--sp-2) var(--safe-r) 0 var(--safe-l); }
     #dashm summary { min-height: var(--tap); display: flex; align-items: center;
                      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -4153,20 +4213,21 @@ PAGE = r"""<!doctype html>
       overscroll-behavior: contain;
       padding: var(--sp-25) var(--safe-r) var(--sp-25) var(--safe-l); }
     .icard .acts button { flex: 1 1 auto; }
-    #dashm { display: block; }
+    body.stats-open #dashm { display: block; }
     #dashphone .tiles { gap: var(--sp-35) var(--sp-6); }
     #dashphone .tile .n { font-size: var(--fs-xl); }
     #dashphone .xlabels span { white-space: nowrap; overflow: visible; }
 
-    /* chip rows: one line, scrolled sideways inside themselves */
-    #kindfilter {
-      flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
-      -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
-    #kindfilter::-webkit-scrollbar, .bpick::-webkit-scrollbar { display: none; }
-    #kindfilter { padding: var(--sp-2) var(--safe-r) var(--sp-05) var(--safe-l); gap: var(--sp-15); }
-    #kindfilter button, #nightly button, #unmerged .b, #holding .b {
+    /* chip rows: one line. The list's is Conversations, Unread and More,
+       which fit; its menu drops over the list, so the row does not clip. */
+    #kindfilter { flex-wrap: nowrap; overflow: visible; }
+    .bpick::-webkit-scrollbar { display: none; }
+    #kindfilter { padding: var(--sp-2) var(--safe-r) var(--sp-2) var(--safe-l); gap: var(--sp-15); }
+    #kindfilter button, #nightly button, #unmerged .b, #holding .b, #tprojchips button, #kindfilter .kmore summary {
       flex: none; white-space: nowrap; font-family: var(--sans); font-size: var(--fs-md);
       min-height: var(--tap); padding: 0 var(--sp-3); border-radius: var(--r-md); }
+    #kindfilter .kmore summary { display: flex; align-items: center; border-radius: var(--r-pill); }
+    #kindfilter .kmenu button { min-height: var(--tap); border-radius: var(--r-sm); }
     /* the task panel's strips are actions, not filters: they wrap, under
        their label */
     #nightly .nlabel, #unmerged .nlabel, #holding .nlabel {
@@ -4182,19 +4243,12 @@ PAGE = r"""<!doctype html>
     /* filters read as pills */
     #kindfilter button, #nightly button, .bpick button { border-radius: var(--r-pill); }
 
-    /* session cards: title on the first line beside its ×, badges below */
-    .card { padding: var(--sp-25) var(--sp-15) var(--sp-25) var(--sp-3); }
-    .card .key { flex-wrap: wrap; row-gap: var(--sp-1); font-family: var(--sans); word-break: normal; }
-    .card .key .title { flex: 1 1 calc(100% - var(--tap) - 6px); min-width: 0; font-size: var(--fs-base);
-                        line-height: 1.3; overflow-wrap: break-word; }
-    .card .key .untitled { flex: 1 1 calc(100% - var(--tap) - 6px); }
-    .card .key .hidebtn { order: 1; flex: none; width: var(--tap); height: var(--tap);
-                          margin: -10px -2px -6px 0; font-size: var(--fs-xl); padding: 0; }
-    .card .key .badge { order: 2; }
-    .card .subkey { white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-                    word-break: normal; margin-right: var(--sp-15); }
-    .card .summary { font-size: var(--fs-md); margin-right: var(--sp-15); }
-    .card .meta { font-size: var(--fs-md); gap: var(--sp-1) var(--sp-3); }
+    /* thread rows: edge to edge, the row a tap target of its own; the
+       mock's sizes, so six and more fit a phone's screen */
+    .card { padding: var(--sp-2) var(--sp-4) var(--sp-2) var(--sp-25); }
+    .card .pv { font-size: var(--fs-md); line-height: 1.35; }
+    .card .hidebtn { width: var(--tap); height: var(--tap); font-size: var(--fs-lg);
+                     margin: calc(-1 * var(--sp-25)) calc(-1 * var(--sp-25)) calc(-1 * var(--sp-25)) 0; }
     .badge { font-family: var(--sans); font-size: var(--fs-xs); padding: var(--sp-05) var(--sp-2); }
 
     /* the open thread */
@@ -4330,7 +4384,6 @@ PAGE = r"""<!doctype html>
                             font-family: var(--sans); font-size: var(--fs-base); color: var(--ink);
                             font-weight: var(--fw-semi); overflow-wrap: break-word; }
     .task .sub { overflow-wrap: anywhere; }
-    #tproj { height: var(--tap); flex: 1 1 100%; padding: 0 var(--sp-25); font-weight: var(--fw-regular); }
 
     /* projects: overview cards and one board column at a time */
     .bfilters select, .bfilters input { flex: 1 1 140px; width: auto; min-width: 0;
@@ -4481,7 +4534,7 @@ PAGE = r"""<!doctype html>
     <div id="inboxalerts" aria-label="Alerts"></div>
     <div id="inboxphone" class="inbox"></div>
     <div class="listtop"><button class="ghost" id="homebtn" onclick="goHome()" title="what needs you">📥 Needs you<span id="homecount"></span></button><button class="act" onclick="newThreadForm()">+ New thread</button></div>
-    <details id="dashm"><summary id="dashsum">📊 Stats</summary><div id="dashphone"></div></details>
+    <details id="dashm" ontoggle="if(!this.open)document.body.classList.remove('stats-open')"><summary id="dashsum">📊 Stats</summary><div id="dashphone"></div></details>
     <div id="kindfilter"></div>
     <nav id="list"><div id="listskel" class="skels" aria-hidden="true"><div class="skel skel-card"></div><div class="skel skel-card"></div><div class="skel skel-card"></div><div class="skel skel-card"></div><div class="skel skel-card"></div></div></nav>
   </div>
@@ -4551,24 +4604,20 @@ PAGE = r"""<!doctype html>
     <button class="ghost xclose" onclick="toggleTasks()" title="close">✕</button>
     <h2>📋 Tasks
       <span class="seg"><button id="tabneed" class="on" onclick="setTaskView('attention')">Needs you</button><button id="taball" onclick="setTaskView('all')">All</button></span>
-      <select id="tproj" onchange="renderTasks()" title="filter by project"></select></h2>
-    <div class="hint">Work Silkworm is managing. This opens on what needs you —
-      tasks proposed for triage, waiting on approval, asking a question, or failed.
-      Everything else is the system's business and stays out of the way.
-      A finished task's commits stay on its own branch, so any that never reached
-      the base are listed below — nothing here merges them. A checkout still
-      holding uncommitted files is listed too, because approving or dismissing
-      that task is the last time anything will mention it.</div>
-    <div id="nightly"></div>
-    <div id="spend" class="hint"></div>
+      <input type="hidden" id="tproj" value=""></h2>
+    <div id="tprojchips" role="toolbar" aria-label="filter by project"></div>
     <div id="unmerged"></div>
     <div id="holding"></div>
-    <div class="lform" id="taskadd">
-      <button class="act" onclick="newProjectForm()">+ New project</button>
-      <span class="hint u-m0">New tasks are filed from a project's board — 🗂 Projects, open one, + New task.</span>
-    </div>
-    <div id="unregistered" class="hint"></div>
     <div id="tlist"></div>
+    <div class="tfoot">
+      <div id="spend" class="hint"></div>
+      <div id="nightly"></div>
+      <div class="lform" id="taskadd">
+        <button class="ghost" onclick="newProjectForm()">+ New project</button>
+        <span class="hint u-m0">New tasks are filed from a project's board — 🗂 Projects.</span>
+      </div>
+      <div id="unregistered" class="hint"></div>
+    </div>
   </div>
 </div>
 <div id="boardmodal" onclick="if(event.target.id==='boardmodal')toggleBoard()">
@@ -5507,18 +5556,24 @@ function setKind(k) {
   kindChosen = true;
   loadList();
 }
-// A phone opens the list on Conversations: those are the threads its owner
-// writes in. Task runs outnumber them fifteen to one (407 to 27 in
-// sessions.json on 2026-10-15; 77 to 11 touched that week) and are reached
-// from 📋 Tasks when one needs them. A laptop keeps All, and a choice made
-// on either sticks.
+// The list opens on Conversations, on a phone and a laptop alike: those are
+// the threads their owner writes in. Task runs outnumber them fifteen to one
+// (407 to 27 in sessions.json on 2026-10-15; 695 to 41 on 2026-11-29) and
+// are reached from 📋 Tasks, or More › Task runs, when one needs them. A
+// choice made by hand sticks.
 let kindChosen = false;
 function defaultKind(sessions) {
   if (kindChosen) return;
-  if (!phone()) { threadKind = "all"; return; }   // widened again: the laptop's All
   threadKind = sessions.some(s => !s.hidden && (s.kind || "thread") === "thread") ? "thread" : "all";
 }
 
+let kmoreOpen = false;            // the list's More menu, open across redraws
+document.addEventListener("click", e => {
+  if (!kmoreOpen || (e.target && e.target.closest && e.target.closest("#kindfilter .kmore"))) return;
+  kmoreOpen = false;
+  const d = document.querySelector("#kindfilter details.kmore");
+  if (d) d.open = false;
+});
 function renderKindFilter(sessions) {
   const bar = document.getElementById("kindfilter");
   const counts = {};
@@ -5530,32 +5585,50 @@ function renderKindFilter(sessions) {
   const btn = (k, label, n) =>
     `<button class="${threadKind === k ? "on" : ""}" onclick="setKind('${k}')">` +
     `${label} <b>${n}</b></button>`;
-  // One kind is not a choice, but the hidden controls still belong here.
-  const kindBtns = kinds.length < 2 ? "" :
-    btn("all", "All", sessions.length) +
-    kinds.map(k => btn(k, KIND_LABEL[k] || k, counts[k])).join("");
+  // One line: Conversations and Unread, and the kind on show when it is
+  // another; everything else -- All, Task runs, unread first, Mark all read,
+  // hidden, tidy -- under More. One kind is not a choice, but the hidden
+  // controls still belong here.
+  const many = kinds.length >= 2;
+  // The kind on show leads (Conversations unless another was picked), so
+  // the line is never more than three chips -- a phone's width.
+  const front = !many ? [] : [threadKind].filter(k => k === "all" || counts[k]);
+  const kindBtn = k => k === "all" ? btn("all", "All", sessions.length) : btn(k, KIND_LABEL[k] || k, counts[k]);
+  const lead = front.map(kindBtn).join("");
+  const rest = !many ? [] : ["all"].concat(kinds).filter(k => !front.includes(k)).map(kindBtn);
   const nUnread = unreadConversations(sessions);
   // Only while there is something unread (or a toggle is on): with nothing
   // to narrow or reorder, they are noise.
-  const unreadBtns = threadKind !== "task" && (nUnread || unreadOnly || unreadFirst)
+  const unreadOn = threadKind !== "task" && (nUnread || unreadOnly || unreadFirst);
+  const unreadBtn = unreadOn
     ? `<button class="${unreadOnly ? "on" : ""}" onclick="setUnreadOnly(${!unreadOnly})"
-         title="only conversations with replies you have not read">Unread <b>${nUnread}</b></button>` +
-      `<button class="${unreadFirst ? "on" : ""}" onclick="setUnreadFirst(${!unreadFirst})"
-         title="threads with unread replies at the top">unread first</button>` +
-      (nUnread ? `<button onclick="markAllRead()"
-         title="every conversation read, on the phone and the laptop alike (task runs are left as they are)">Mark all read</button>` : "")
-    : "";
+         title="only conversations with replies you have not read">Unread <b>${nUnread}</b></button>` : "";
+  if (unreadOn) {
+    rest.push(`<button class="${unreadFirst ? "on" : ""}" onclick="setUnreadFirst(${!unreadFirst})"
+         title="threads with unread replies at the top">unread first</button>`);
+    if (nUnread) rest.push(`<button onclick="markAllRead()"
+         title="every conversation read, on the phone and the laptop alike (task runs are left as they are)">Mark all read</button>`);
+  }
   const nHidden = sessions.filter(putAway).length;
   const oldRuns = sessions.filter(
     s => !s.hidden && !isPinned(s) && (s.kind || "thread") === "task"
          && (Date.now() / 1000 - s.updated) > 14 * 86400).length;
-  setHTML(bar, kindBtns + unreadBtns +
-    (nHidden ? `<button class="${showHidden ? "on" : ""}" onclick="toggleHidden()"
+  if (nHidden) rest.push(`<button class="${showHidden ? "on" : ""}" onclick="toggleHidden()"
                   title="hidden threads, and threads of archived projects: kept, not deleted"
-                >hidden <b>${nHidden}</b></button>` : "") +
-    (oldRuns ? `<button onclick="hideOldTaskRuns()"
+                >hidden <b>${nHidden}</b></button>`);
+  if (oldRuns) rest.push(`<button onclick="hideOldTaskRuns()"
                   title="hide task runs untouched for 14 days"
-                >tidy <b>${oldRuns}</b></button>` : ""));
+                >tidy <b>${oldRuns}</b></button>`);
+  // Open stays open across a poll's redraw (kmoreOpen, kept by its toggle);
+  // any choice on the line or in it closes it first -- before its action
+  // redraws the line -- and so does a tap anywhere else.
+  const closing = b => b.replace(/onclick="/g, 'onclick="kmoreOpen=false;');
+  const on = rest.some(b => /class="on"/.test(b));
+  const more = rest.length
+    ? `<details class="kmore"${kmoreOpen ? " open" : ""} ontoggle="kmoreOpen=this.open"><summary class="${on ? "on" : ""}"
+         title="the other filters, and tidying">More ▾</summary><div class="kmenu">${rest.map(closing).join("")}</div></details>`
+    : (kmoreOpen = false, "");
+  setHTML(bar, closing(lead + unreadBtn) + more);
 }
 
 // The time a running turn has been going, and has been silent, are the things
@@ -5596,37 +5669,61 @@ async function loadList() {
   }
   drawQuick();                   // the operator's home may have moved
 }
+// When, as a list says it: "now", 12m, 3h, 2d, then the date.
+function shortAge(ts) {
+  if (!(ts > 0)) return "";
+  const s = Date.now() / 1000 - ts;
+  if (s < 60) return "now";
+  if (s < 3600) return Math.round(s / 60) + "m";
+  if (s < 86400) return Math.round(s / 3600) + "h";
+  if (s < 7 * 86400) return Math.round(s / 86400) + "d";
+  return new Date(ts * 1000).toLocaleDateString(undefined, {month: "short", day: "numeric"});
+}
+// The row's second line: the newest reply's first line, stored when its turn
+// ended (store.reply_line, sent as last_reply) -- never read from a
+// transcript here. A thread with no turn ended since that was kept falls
+// back to its summary, and one with neither says so.
+function rowPreview(s) {
+  if (s.last_reply) return `<span class="pv">${esc(s.last_reply)}</span>`;
+  if (s.summary) return `<span class="pv">${esc(s.summary)}</span>`;
+  return `<span class="pv none">no reply yet</span>`;
+}
+// One line per thread: the unread dot, its title and when; the last reply;
+// then what it is doing -- pinned, running (or stalled), a check-in waiting,
+// checked out -- its project, how many unread, and its ×.
 function cardHtml(s) {
   const t = s.turn;
-  const badges =
-    (t && t.stalled ? `<span class="badge stall" title="${t.child_alive
-          ? "silent far past the idle limit" : "no claude process — it cannot finish"}"
-       >stalled · silent ${dur(silence(t))}</span>`
-     : t ? `<span class="badge run">running ${dur(t.age_s)}</span>`
-     : s.running ? '<span class="badge run">running</span>' : "") +
-    (s.checked_out ? `<span class="badge term">${s.terminal_live ? "in terminal" : "checked out"}</span>` : "");
-  // The dot goes inside the title, which a phone sizes to the row less ×.
   const n = unreadOf(s);
-  const dot = n ? `<span class="unread" title="${n} unread repl${n === 1 ? "y" : "ies"}"
-      aria-label="${n} unread">${n}</span>` : "";
-  const label = s.title ? `<span class="title">${dot}${esc(s.title)}</span>`
-                        : `<span class="untitled">${dot}untitled</span>`;
-  const kindTag = s.kind === "task" ? `<span class="badge kind">task run</span>` : "";
+  const marks = [];
   // Pinned: the operator's thread, which no hide puts away -- so no ×.
-  const pinTag = isPinned(s) ? `<span class="badge pin" title="the operator's home thread, pinned to the top"
-      aria-label="pinned: operator">📌 Operator</span>` : "";
-  const hideBtn = isPinned(s) ? "" : `<button class="hidebtn" title="${s.hidden ? "show again" : "hide"}"
-      onclick="hideThread('${s.key}', ${s.hidden ? "false" : "true"}, event)"
-    >${s.hidden ? "↺" : "×"}</button>`;
-  return `<div class="key">${pinTag}${label}${kindTag}${badges}${hideBtn}
-      ${s.cost_flag ? `<span class="badge cost" title="last turn $${s.cost_flag.last} vs median $${s.cost_flag.median}">${s.cost_flag.ratio}× cost</span>` : ""}</div>
-    <div class="subkey">${esc(s.key)}</div>
-    ${s.summary ? `<div class="summary">${esc(s.summary)}</div>` : ""}
-    <div class="meta">${s.project ? projLink(s.project, s.project, "cproj") : ""}<span><b>${s.turns}</b> turns</span>
-    <span title="API list-price equivalent, not billed"><b>$${(s.cost||0).toFixed(2)}</b></span>
-    <span>${esc(s.model || "default")}</span>
-    <span>${age(s.updated)}</span>
-    ${s.files ? `<span>📎 ${s.files}</span>` : ""}</div>`;
+  if (isPinned(s)) marks.push(`<span class="pin" title="the operator's home thread, pinned to the top"
+      aria-label="pinned: operator">📌 pinned</span>`);
+  if (t && t.stalled) marks.push(`<span class="stall" title="${t.child_alive
+      ? "silent far past the idle limit" : "no claude process — it cannot finish"}"
+    >stalled · silent ${dur(silence(t))}</span>`);
+  else if (t) marks.push(`<span class="run">● running ${dur(t.age_s)}</span>`);
+  else if (s.running) marks.push(`<span class="run">● running</span>`);
+  if (s.check_in) {
+    const at = new Date(s.check_in * 1000), today = new Date().toDateString() === at.toDateString();
+    marks.push(`<span class="wake" title="a scheduled check-in is waiting on this thread: ${esc(at.toLocaleString())}"
+      >⏱ check-in ${esc((today ? "" : at.toLocaleDateString([], {weekday: "short"}) + " ")
+                        + at.toLocaleTimeString([], {hour: "numeric", minute: "2-digit"}))}</span>`);
+  }
+  if (s.checked_out) marks.push(`<span class="term">${s.terminal_live ? "in terminal" : "checked out"}</span>`);
+  if (s.project) marks.push(projLink(s.project, s.project, "cproj"));
+  if (s.kind === "task") marks.push(`<span class="kind">task run</span>`);
+  if (n) marks.push(`<span class="new" title="${n} unread repl${n === 1 ? "y" : "ies"}">${n} new</span>`);
+  if (s.cost_flag) marks.push(`<span class="cost" title="last turn $${s.cost_flag.last} vs median $${
+      s.cost_flag.median}">${s.cost_flag.ratio}× cost</span>`);
+  // The × sits at the end of the preview's line, under the time; the third
+  // line is there only when it has something to say.
+  const hide = isPinned(s) ? "<span></span>" : `<button class="hidebtn" title="${s.hidden ? "show again" : "hide"}"
+      aria-label="${s.hidden ? "show again" : "hide"}"
+      onclick="hideThread('${s.key}', ${s.hidden ? "false" : "true"}, event)">${s.hidden ? "↺" : "×"}</button>`;
+  return `<span class="u"${n ? ` aria-label="${n} unread"` : ""}></span>` +
+    (s.title ? `<span class="ti">${esc(s.title)}</span>` : `<span class="ti untitled">untitled</span>`) +
+    `<span class="tm" title="${esc(new Date((s.updated || 0) * 1000).toLocaleString())}">${shortAge(s.updated)}</span>` +
+    rowPreview(s) + hide + (marks.length ? `<span class="mt">${marks.join("")}</span>` : "");
 }
 // One element per thread, kept across polls: a card is rewritten only when its
 // own markup changed, and the list is reordered only when the order did. The
@@ -7423,12 +7520,11 @@ async function deployAsk() {
   return !!(r && r.ok);
 }
 function jumpTo(key) {
-  const card = [...document.querySelectorAll("#list .card")].find(
-    c => c.querySelector(".subkey") && c.querySelector(".subkey").textContent === key);
+  const card = [...document.querySelectorAll("#list .card")].find(c => c.dataset && c.dataset.key === key);
   if (card) card.click();
-  // On a phone, filtered out of the list (a task run while it shows
-  // conversations): open it anyway. A laptop's list is as it always was.
-  else if (phone() && lastSessions.some(x => x.key === key)) openSession(key);
+  // Filtered out of the list (a task run while it shows conversations, as
+  // it does by default on a phone and a laptop alike): open it anyway.
+  else if (lastSessions.some(x => x.key === key)) openSession(key);
 }
 async function retitle() {
   if (!active) return;
@@ -7497,6 +7593,7 @@ function setTaskView(v) {
   taskView = v;
   document.getElementById("tabneed").className = v === "attention" ? "on" : "";
   document.getElementById("taball").className = v === "all" ? "on" : "";
+  renderTaskChips();
   renderTasks();
 }
 // Kept so the schedule prompt can show what a project is currently set to
@@ -7573,10 +7670,32 @@ async function renderProjects() {
   const rows = (r.projects || []).filter(p => !p.archived);
   projectRows = rows;
   renderNightly(rows, r.proposal_limit || 0);
-  sel.innerHTML = `<option value="">all projects</option>` + rows.map(p =>
-    `<option value="${esc(p.slug)}">${esc(p.title)}${
-      p.needs ? ` (${p.needs})` : p.open ? ` · ${p.open}` : ""}</option>`).join("");
-  sel.value = keep;
+  // A project archived since it was picked is not on offer: back to all.
+  sel.value = rows.some(p => p.slug === keep) ? keep : "";
+  renderTaskChips();
+}
+// The project filter, as chips: All projects, then each project with
+// something in the view on show (what needs you, or all that is open),
+// with how many -- and the one picked, whatever its count.
+function renderTaskChips() {
+  const el = document.getElementById("tprojchips");
+  if (!el) return;
+  const cur = document.getElementById("tproj").value || "";
+  const n = p => (taskView === "attention" ? p.needs : p.open) || 0;
+  const chip = (slug, label, k) => `<button class="${cur === slug ? "on" : ""}" data-slug="${esc(slug)}"
+      onclick="setTaskProject(this.dataset.slug)">${esc(label)}${k ? ` <b>${k}</b>` : ""}</button>`;
+  setHTML(el, chip("", "All projects", 0) + projectRows
+    .filter(p => n(p) > 0 || p.slug === cur)
+    .sort((a, b) => n(b) - n(a))
+    .map(p => chip(p.slug, p.title || p.slug, n(p))).join(""));
+}
+function setTaskProject(slug) {
+  const sel = document.getElementById("tproj");
+  if ((sel.value || "") === (slug || "")) return;
+  sel.value = slug || "";
+  swapIn(document.getElementById("tlist"));
+  renderTaskChips();
+  renderTasks();
 }
 async function sendBack(id, needsAnswer) {
   // Ask before returning work, so the rerun knows why. Cancelling the prompt
@@ -7880,7 +7999,7 @@ async function renderTasks() {
   if (!r.tasks.length) {
     setHTML(list, taskView === "attention"
       ? `<div class="hint">Nothing needs you. 🎉</div>`
-      : `<div class="hint">No tasks yet — queue one above.</div>`);
+      : `<div class="hint">No tasks yet — file one from a project's board.</div>`);
     return;
   }
   drawKeyed(list, r.tasks.map(t => {
@@ -11296,6 +11415,9 @@ async function openLink(q) {
   }));
   if (view === "threads" || view === "stats") setHome("threads");
   if (view === "stats") {
+    // Off the list's top on a phone (Spend has the figures); asked for by
+    // link, it is shown there, open.
+    if (document.body && document.body.classList) document.body.classList.add("stats-open");
     const d = document.getElementById("dashm");
     if (d) d.open = true;
   } else if (view === "inbox") {

@@ -1556,9 +1556,9 @@ const order = () => byId("list").children.filter(c => M.cards.has && [...M.cards
 (async () => {
   const out = {};
   await M.loadList(); await flushAsync();
-  out.dotA = card("A").innerHTML.includes('class="unread"') && card("A").innerHTML.includes(">3</span>");
-  out.dotB = card("B").innerHTML.includes('class="unread"');
-  out.dotInTitle = card("A").innerHTML.includes('<span class="title"><span class="unread"');
+  out.dotA = card("A").innerHTML.includes('class="new"') && card("A").innerHTML.includes(">3 new</span>");
+  out.dotB = card("B").innerHTML.includes('class="new"');
+  out.dotInTitle = card("A").innerHTML.startsWith('<span class="u" aria-label="3 unread"></span><span class="ti">');
   out.clsA = card("A").className; out.clsB = card("B").className;
   out.title = document.title; out.badge = badge.slice();
   out.filterBar = byId("kindfilter").innerHTML;
@@ -1580,16 +1580,16 @@ const order = () => byId("list").children.filter(c => M.cards.has && [...M.cards
                     {role: "assistant", ts: "2026-11-21T10:05:00.000Z", blocks: []}], true);
   M.markSeen(); await flushAsync();
   out.seenPosts = calls.filter(c => c.url === "/api/seen").map(c => c.body);
-  out.dotAfterRead = card("A").innerHTML.includes('class="unread"');
+  out.dotAfterRead = card("A").innerHTML.includes('class="new"');
   out.titleAfterRead = document.title;
   M.markSeen(); await flushAsync();
   out.seenPostsAgain = calls.filter(c => c.url === "/api/seen").length;
   // The next poll is a 304 of the same answer (the server still says 3): read here stays read.
   await M.loadList(); await flushAsync();
-  out.dotAfterSamePoll = card("A").innerHTML.includes('class="unread"');
+  out.dotAfterSamePoll = card("A").innerHTML.includes('class="new"');
   // A new reply since: the server's count moves, and it is the server's again.
   rows[0].unread = 4; await M.loadList(); await flushAsync();
-  out.dotAfterNewReply = card("A").innerHTML.includes(">4</span>");
+  out.dotAfterNewReply = card("A").innerHTML.includes(">4 new</span>");
   rows[0].unread = 3;
   // A panel over the thread: not read, however far down.
   M.setActive("D", [{role: "assistant", ts: "2026-11-21T12:00:00.000Z", blocks: []}], true);
@@ -1601,7 +1601,7 @@ const order = () => byId("list").children.filter(c => M.cards.has && [...M.cards
   const was = answer;
   answer = (url, b) => url === "/api/seen" ? {ok: false, error: "no"} : was(url, b);
   M.markSeen(); await flushAsync();
-  out.dotAfterRefused = card("D").innerHTML.includes('class="unread"');
+  out.dotAfterRefused = card("D").innerHTML.includes('class="new"');
   answer = was;
   M.markSeen(); await flushAsync();
   out.postsAfterRefused = calls.filter(c => c.url === "/api/seen").length;
@@ -1625,7 +1625,7 @@ const order = () => byId("list").children.filter(c => M.cards.has && [...M.cards
   M.markAllRead(); await flushAsync();
   out.markAllPosts = calls.filter(c => c.url === "/api/seen").slice(allBefore).map(c => c.body);
   out.titleAllRead = document.title;
-  out.dotsAllRead = [...M.cards.values()].some(c => c.innerHTML.includes('class="unread"'));
+  out.dotsAllRead = [...M.cards.values()].some(c => c.innerHTML.includes('class="new"'));
   out.runAfterAll = M.unreadOf(M.sessions().find(s => s.key === "R"));
   // Refused: the counts come back.
   const was2 = answer;
@@ -1763,7 +1763,7 @@ def test_unread_dot_filter_and_badge_in_the_page():
           o["noNeed"] == base + 3, o)
     check("or a fresh inbox's count when larger", o["noNeedInbox"] == base + 9, o)
     check("an unread thread's row has the dot and its count", o["dotA"], o)
-    check("the dot sits inside the title, which a phone sizes to the row less its ×", o["dotInTitle"])
+    check("the dot leads the row, before the title", o["dotInTitle"])
     check("...and reads as unread; a read one has neither",
           "isunread" in o["clsA"] and not o["dotB"] and "isunread" not in o["clsB"], (o["clsA"], o["clsB"]))
     check("the title counts conversations with unread replies, not replies, not hidden ones, not task runs",
@@ -1834,7 +1834,7 @@ const order = () => byId("list").children.filter(c => [...M.cards.values()].incl
   .map(c => [...M.cards.entries()].find(([k, v]) => v === c)[0]);
 const look = () => ({order: order(),
   pinned: [...M.cards.entries()].filter(([k, c]) => c.className.split(" ").includes("pinned")).map(([k]) => k),
-  labelled: [...M.cards.entries()].filter(([k, c]) => c.innerHTML.includes("📌 Operator")).map(([k]) => k),
+  labelled: [...M.cards.entries()].filter(([k, c]) => c.innerHTML.includes("📌 pinned")).map(([k]) => k),
   hideBtnOnPin: home && M.cards.get(home) ? M.cards.get(home).innerHTML.includes("hidebtn") : null});
 (async () => {
   const out = {};
@@ -1912,7 +1912,7 @@ def test_operator_home_is_pinned_first_in_the_thread_list():
     o = json.loads(p.stdout)
     for name in ("first", "all", "thread", "task", "unreadOnly", "unreadFirst", "showHidden", "deep"):
         v = o[name]
-        check(f"{name}: the home is first, once, marked pinned and labelled Operator",
+        check(f"{name}: the home is first, once, marked and labelled pinned",
               v["order"][:1] == ["O"] and v["order"].count("O") == 1
               and v["pinned"] == ["O"] and v["labelled"] == ["O"], v)
     check("...the rest keep their order beneath it",

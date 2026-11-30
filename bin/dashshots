@@ -950,6 +950,9 @@ def views(ex: dict, project: str) -> list[tuple[str, str]]:
         # The light theme (⋯ › Theme), a list, a thread and a board in it.
         ("light-inbox", "/?theme=light"),
         ("light-sessions", "/?view=threads&theme=light"),
+        ("light-sessions-unread", "/?list=unread&theme=light"),
+        ("light-tasks", "/?view=tasks&theme=light"),
+        ("light-tasks-all", "/?view=tasks&tab=all&theme=light"),
         ("light-thread", f"/?thread={quote(ex['thread'])}&theme=light"),
         ("light-board", f"/?view=board&slug={p}&theme=light"),
         ("light-project", f"/?view=project&slug={p}&theme=light"),

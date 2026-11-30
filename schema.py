@@ -57,6 +57,10 @@ FIELDS: dict[str, tuple] = {
     # The owner writing in a thread has read what came before: the dashboard's
     # unread count starts after it (unread.py). None = never recorded.
     "owner_said":        (None,  "unix time the owner last wrote in this thread"),
+    # The list's preview line: stored when a turn ends (store.add_cost), so
+    # the dashboard never reads a transcript per poll to show it. None =
+    # no turn has ended since this was added, not an empty reply.
+    "last_reply":        (None,  "first line of the newest reply, at most 200 characters"),
     "checked_out":       (False, "handed to a terminal session"),
     "terminal_live":     (False, "that terminal session is currently running"),
 }

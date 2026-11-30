@@ -750,9 +750,16 @@ def test_dashboard_composer_and_live_thread():
     check("a button starts a new thread", 'onclick="newThreadForm()"' in V.PAGE)
     css = re.search(r"<style>(.*?)</style>", V.PAGE, re.S).group(1)
     phone = css[css.index("@media (max-width: 700px)"):]
-    check("on a phone the stats sit atop the list, and not above the thread",
-          "#dashm { display: block; }" in phone and "#dash { display: none; }" in phone
-          and "#dashm { display: none;" in css[:css.index("@media (max-width: 700px)")])
+    # The list starts at the top: the stats strip is Spend's now, shown
+    # over the list only when a link asks for it (?view=stats).
+    check("on a phone the stats are off the list's top, there only by ?view=stats, never above the thread",
+          "body.stats-open #dashm { display: block; }" in phone
+          and phone.count("#dashm { display: block; }") == phone.count("body.stats-open #dashm { display: block; }")
+          and "#dash { display: none; }" in phone
+          and "#dashm { display: none;" in css[:css.index("@media (max-width: 700px)")]
+          and 'classList.add("stats-open")' in js)
+    check("nor is + New thread over a phone's list (the header's ✏️ is)",
+          ".listtop { display: none; }" in phone)
     node = shutil.which("node")
     if not node:
         print("  … node not installed — cannot run the page's own javascript")

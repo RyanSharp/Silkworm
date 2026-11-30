@@ -6,6 +6,7 @@ meaning live. Records are migrated forward on load.
 """
 
 import logging
+import re
 import threading
 import time
 from pathlib import Path
@@ -15,6 +16,37 @@ import schema
 
 log = logging.getLogger("silkworm.store")
 
+
+
+#: How much of a reply the list's preview keeps: one line on any screen.
+REPLY_LINE_MAX = 200
+
+
+def reply_line(text) -> str:
+    """The first line of `text` worth reading, as plain words: markdown's
+    heading, list, quote and emphasis marks off, whitespace collapsed, cut at
+    REPLY_LINE_MAX. "" when there is none (None, not text, only blanks)."""
+    if not isinstance(text, str):
+        return ""
+    fenced = False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("```"):
+            fenced = not fenced
+            continue
+        if fenced or not line or set(line) <= set("-*_=#|: "):
+            continue
+        line = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", line)        # [words](url) -> words
+        line = line.strip("|").replace(" | ", " · ") if line.startswith("|") else line
+        line = re.sub(r"^(#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)+", "", line)
+        line = re.sub(r"(\*\*|__|`)", "", line)
+        line = " ".join(line.split())
+        if not line:
+            continue
+        if len(line) > REPLY_LINE_MAX:
+            line = line[:REPLY_LINE_MAX - 1].rstrip() + "…"
+        return line
+    return ""
 
 class SessionStore:
     def __init__(self, path: Path):
@@ -90,8 +122,13 @@ class SessionStore:
                 self._save()
             return n
 
-    def add_cost(self, key: str, reported: float, session_id: str | None = None) -> float:
+    def add_cost(self, key: str, reported: float, session_id: str | None = None,
+                 reply: str | None = None) -> float:
         """Record one turn on `key`, given the cost its result event reported.
+
+        `reply` is what the turn answered; its first line (reply_line) is
+        kept as `last_reply`, the dashboard list's preview. A turn that
+        answered nothing (None, or only blank lines) leaves the last one.
 
         That figure is the session's running total once a session is resumed
         (turncost.py), so the turn's own cost is the increase since this
@@ -132,6 +169,9 @@ class SessionStore:
             costs = entry.setdefault("costs", [])
             costs.append(round(cost, 6))
             del costs[:-50]
+            line = reply_line(reply)
+            if line:
+                entry["last_reply"] = line
             entry["updated"] = time.time()
             self._save()
             return cost

@@ -1999,8 +1999,10 @@ def test_viz_phone_layout():
           ".bcols .bcol { display: none;" in phone and ".bpick { display: flex;" in phone
           and all(f'.bcols[data-show="{k}"] .bcol[data-col="{k}"]' in phone
                   for k in ("backlog", "running", "review", "needs", "done")))
-    check("the kind filter is one sideways-scrolling row on a phone",
-          re.search(r"#kindfilter \{\s*flex-wrap: nowrap; overflow-x: auto;", phone) is not None)
+    # One row that fits -- Conversations, Unread, More -- and does not clip
+    # the More menu dropping over the list.
+    check("the kind filter is one row on a phone, its menu not clipped",
+          re.search(r"#kindfilter \{ flex-wrap: nowrap; overflow: visible; \}", phone) is not None)
     check("the header is one row: the section's name, Search and New thread; the sections a tab bar",
           "header { position: relative; flex-wrap: nowrap;" in phone
           and 'onclick="toggleSearch()"' in V.PAGE and 'onclick="newThreadForm()" title="new thread"' in V.PAGE
@@ -2646,13 +2648,15 @@ def test_viz_phone_chat():
     check("no alerts, no line and no rows", o["lineEmpty"] == "", o["lineEmpty"])
     check("a phone's list opens on Conversations", o["kindPhone"] == "thread", o["kindPhone"])
     check("with no conversation to show, it opens on All", o["kindNoConv"] == "all", o["kindNoConv"])
-    check("a laptop keeps All, also after the window was phone-narrow",
-          o["kindWideBefore"] == "all", o["kindWideBefore"])
+    check("a laptop opens on Conversations too, as the phone does",
+          o["kindWideBefore"] == "thread", o["kindWideBefore"])
     check("a filter picked by hand is kept over the default", o["kindChosen"] == "task", o["kindChosen"])
     check("an alert's thread opens even when the list's filter hides it",
           o["jumped"] == "hidden-task", str(o["jumped"]))
-    check("on a laptop jumpTo is as it was: only a card in the list opens",
-          o["jumpedWide"] is None, str(o["jumpedWide"]))
+    # The laptop's list opens on Conversations too now, so a task run's
+    # Thread button (Tasks, a board card, the alert bar) must open it there.
+    check("on a laptop too, a thread the list filters out opens",
+          o["jumpedWide"] == "hidden-task", str(o["jumpedWide"]))
     h = o["headRun"]
     check("the header: back, the title escaped, ⋯, and under it running time, queued, files, project, Stop",
           'onclick="closeSession()"' in h and "A &lt;b&gt; title" in h and "silkworm" in h

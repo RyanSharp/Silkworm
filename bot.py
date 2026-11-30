@@ -5347,7 +5347,8 @@ def handle_prompt(event: dict, say, client) -> None:
                 store.update(key, session_id=result.session_id, model=entry.get("model"), cwd=str(cwd))
                 # The result reports the session's running total; what this
                 # turn cost is the increase since its last one (turncost.py).
-                turn_cost = store.add_cost(key, result.cost_usd, result.session_id)
+                turn_cost = store.add_cost(key, result.cost_usd, result.session_id,
+                                           reply=result.text)
                 if session_id is None and not entry.get("title"):
                     threading.Thread(target=name_thread, args=(key, text, result.text),
                                      daemon=True, name="namer").start()
@@ -5920,7 +5921,11 @@ def execute_task(task: dict) -> None:
                 if not fresh:
                     store.update(key, session_id=result.session_id,
                                  cwd=str(home_cwd))
-                turn_cost = store.add_cost(key, result.cost_usd, result.session_id)
+                # A quiet check-in posts nothing (below), so it is not the
+                # thread's last reply either: the list keeps the one before.
+                quiet = task.get("source") == "defer" and result.text.strip() == defer.QUIET
+                turn_cost = store.add_cost(key, result.cost_usd, result.session_id,
+                                           reply=None if quiet else result.text)
                 uploaded = upload_outbox(app.client, outbox, channel, thread_ts, key)
             finally:
                 shutil.rmtree(outbox, ignore_errors=True)
