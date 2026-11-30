@@ -16,6 +16,8 @@
     silkworm task <goal>            file scoped work as a task (from inside a turn)
     silkworm mock publish <file-or-dir> --title <t> [--project P]
                                     share a working mock in the dashboard's Playground
+    silkworm model publish <part.scad|part.stl|folder>... --title <t> [--project P] [--fn N]
+                                    share a 3D model (each file one part) in the Playground's viewer
     silkworm watching               scheduled wake-ups and when they fire
     silkworm status --json          the board, branches, revision, drain and wake-ups, as JSON
     silkworm health [--project P] [--json] [--probe] [--brief]  the latest project health checks (CI, …),
@@ -1337,6 +1339,91 @@ def do_mock(argv) -> int:
           + (f" under {r['project']}" if r.get("project") else "")
           + f" — open it in the dashboard: {r['link']}")
     return 0
+
+
+MODEL_USAGE = ("usage: silkworm model publish <part.scad | part.stl | folder of them> [more ...] "
+               "--title \"<title>\" [--project <slug>] [--fn <detail, default 24>]")
+
+
+def do_model(argv) -> int:
+    """`model publish`: share a 3D model in the Playground's viewer. Each file
+    named (or each .scad/.stl at a folder's top) is one part; a .scad is
+    rendered here with OpenSCAD (models.py) at reduced detail, an .stl taken
+    as it is. If OpenSCAD fails on any part, nothing is published and its
+    output is shown. The bot copies the parts in as a mock of kind "model";
+    the same title again adds a version. Exit status."""
+    import models
+    if not argv or argv[0] != "publish":
+        print(MODEL_USAGE)
+        return 2
+    paths, title, project, fn = [], "", "", models.DETAIL_FN
+    i = 1
+    while i < len(argv):
+        a = argv[i]
+        if a in ("--title", "--project", "--fn"):
+            if i + 1 >= len(argv):
+                print(f"not published: {a} needs a value\n{MODEL_USAGE}")
+                return 2
+            val = argv[i + 1]
+            if a == "--title":
+                title = val
+            elif a == "--project":
+                project = val
+            else:
+                try:
+                    fn = int(val)
+                    if not 3 <= fn <= 256:
+                        raise ValueError
+                except ValueError:
+                    print(f"not published: --fn is a whole number from 3 to 256\n{MODEL_USAGE}")
+                    return 2
+            i += 2
+        elif a.startswith("--"):
+            print(f"not published: unknown option {a}\n{MODEL_USAGE}")
+            return 2
+        else:
+            paths.append(a)
+            i += 1
+    if not paths or not title.strip():
+        print(MODEL_USAGE)
+        return 2
+    out = models.tempdir()
+    try:
+        try:
+            files = models.gather(paths)
+            names = [models.part_name(p) for p in files]
+            if any(p.suffix.lower() == ".scad" for p in files):
+                print(f"{WORM} rendering with OpenSCAD ($fn={fn})…", flush=True)
+            parts = models.build(paths, out, models.openscad_path(), fn=fn)
+        except models.Refused as e:
+            print(f"not published: {e}")
+            return 1
+        except OSError as e:
+            print(f"not published: could not read or write a part ({e})")
+            return 1
+        except models.RenderFailed as e:
+            print(f"not published: OpenSCAD could not render {e.part} ({e.why}). It said:\n")
+            print(e.output.strip() or "(nothing)")
+            return 1
+        r = bot_call("/mocks", {"action": "publish", "kind": "model", "path": str(out),
+                                "order": names, "title": title, "project": project,
+                                "key": os.environ.get("SILKWORM_THREAD", "")}, timeout=120)
+        if not r:
+            print("not published: the bot did not answer")
+            return 1
+        if not r.get("ok"):
+            print(f"not published: {r.get('error') or 'refused'}")
+            return 1
+        tris = sum(p["triangles"] for p in parts)
+        print(f"published {r['title']!r} as {r['id']} v{r['version']}"
+              + (" (new)" if r.get("new") else " (a new version)")
+              + (f" under {r['project']}" if r.get("project") else "")
+              + f": {len(parts)} part{'s' if len(parts) != 1 else ''} ("
+              + ", ".join(p["name"] for p in parts) + f"), {tris:,} triangles"
+              + f" — open it in the dashboard: {r['link']}")
+        return 0
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
 
 
 def caller(payload: dict) -> dict:
@@ -3247,6 +3334,8 @@ def main() -> None:
         do_defer(args[1:])          # args[0] is the subcommand itself
     elif cmd == "mock":
         raise SystemExit(do_mock(args[1:]))   # args[0] is the subcommand itself
+    elif cmd == "model":
+        raise SystemExit(do_model(args[1:]))  # args[0] is the subcommand itself
     elif cmd == "email":
         print(f"{WORM} scanning Gmail…")
         r = bot_call("/tasks", {"action": "ingest-email"}, timeout=600)

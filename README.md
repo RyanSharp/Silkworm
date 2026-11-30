@@ -1007,6 +1007,29 @@ mock's own folder. Any request that looks like a mock's (`Origin: null`, or a
 cross-site non-document request) is refused on every other route. Every other
 `.html` artifact is still download-only.
 
+### 3D models
+
+    silkworm model publish <part.scad | part.stl | folder of them> [more ...] --title "Bailey chair" [--project P] [--fn 24]
+
+Each file (or each `.scad`/`.stl` at a folder's top) is one named part. A
+`.scad` is rendered to binary STL by OpenSCAD at reduced detail (`-D
+'$fn=24'`; a call that sets its own `$fn` keeps it) -- by
+`/Applications/OpenSCAD-2021.01.app/Contents/MacOS/OpenSCAD`, or
+`/Applications/OpenSCAD.app`, `openscad` on PATH, or whatever
+`SILKWORM_OPENSCAD` names. If OpenSCAD fails or draws nothing, the CLI exits
+1 with OpenSCAD's own output and publishes nothing. An `.stl` is taken as it
+is. Parts are capped at 20 MB each, 24 per model, 25 MB in all; the bot
+checks each copy is an STL with triangles in it. The model is a mock of kind
+`model`: same store, versions, comments and project filter.
+
+In the Playground it opens a three.js viewer (vendored in `assets/three/`,
+r147, served from the model's own `/mocks/raw/` folder) in the same sandboxed
+frame under the same CSP. The frame fetches nothing: it asks the dashboard by
+`postMessage`, and the dashboard fetches the version's STL parts and posts
+them in. Orbit, zoom and pan by mouse or touch, a reset-view button, a colour
+per part with show/hide, and parts that overlap where they were modelled
+(printable parts at the origin) are laid out side by side.
+
 ## Watching something over time
 
 Ask for "keep an eye on the deploy and tell me when it's done" and Silkworm

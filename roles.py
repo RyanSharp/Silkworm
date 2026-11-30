@@ -114,7 +114,11 @@ MOCK_NOTE = (
     "--title \"<title>\" [--project <slug>]`. It appears in the dashboard's "
     "Playground, where they can run it at phone and desktop widths and comment "
     "(comments come back to this thread). Publishing the same title again adds "
-    "a version."
+    "a version.\n"
+    "To show a 3D model, run `{bin} model publish <part.scad | part.stl | folder "
+    "of them> --title \"<title>\" [--project <slug>]`: each file is one part, "
+    ".scad rendered by OpenSCAD (any error is printed and nothing is published), "
+    "shown in the Playground's 3D viewer."
 )
 
 IMPLEMENTOR_SYSTEM = (

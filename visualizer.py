@@ -1590,7 +1590,39 @@ MOCK_TYPES = {
     ".ico": "image/x-icon", ".woff": "font/woff", ".woff2": "font/woff2",
     ".ttf": "font/ttf", ".otf": "font/otf", ".mp4": "video/mp4", ".webm": "video/webm",
     ".mp3": "audio/mpeg", ".wav": "audio/wav", ".txt": "text/plain; charset=utf-8",
+    ".stl": "model/stl",
 }
+
+#: A model's viewer (a mock of kind "model", models.py): these names under a
+#: model version's /mocks/raw/ directory are the viewer's own files, from this
+#: checkout -- the same sandbox, CSP and cap as a page mock's files, so the
+#: viewer loads three.js from its own directory and nothing else. Its parts
+#: (<name>.stl) come from the store; the page fetches them and posts them into
+#: the frame, which can fetch nothing.
+MODEL_ASSETS = {
+    "index.html": CODE_DIR / "assets" / "model" / "index.html",
+    "viewer.js": CODE_DIR / "assets" / "model" / "viewer.js",
+    "viewer.css": CODE_DIR / "assets" / "model" / "viewer.css",
+    "three.min.js": CODE_DIR / "assets" / "three" / "three.min.js",
+    "STLLoader.js": CODE_DIR / "assets" / "three" / "STLLoader.js",
+    "OrbitControls.js": CODE_DIR / "assets" / "three" / "OrbitControls.js",
+}
+
+
+def mock_file(mid: str, v: int, rel: str) -> Path | None:
+    """The file /mocks/raw/<cap>/<mid>/<v>/<rel> serves: the viewer's own
+    for a model version, else the stored file (MockStore.file_path)."""
+    ver = MOCKS.version(mid, v)
+    if ver is None:
+        return None
+    if ver.get("kind") == "model":
+        if rel in MODEL_ASSETS:
+            return MODEL_ASSETS[rel]
+        if rel.lower().endswith(".stl"):
+            return MOCKS.file_path(mid, v, rel)
+        return None
+    return MOCKS.file_path(mid, v, rel)
+
 
 #: What a mock's path carries in place of a login: the frame's own requests
 #: come from an opaque origin, so a SameSite cookie never goes with them.
@@ -1648,10 +1680,18 @@ def mocks_listing(project: str | None = None) -> dict:
         return {"ok": False, "error": f"the mocks store cannot be read: {e}", "mocks": []}
     out = []
     for rec in mocks.listing(data, project):
-        vs = [dict(v, url=mock_url(rec["id"], v.get("v"), v.get("entry") or "index.html"))
-              for v in rec.get("versions") or []]
+        vs = []
+        for v in rec.get("versions") or []:
+            v = dict(v, url=mock_url(rec["id"], v.get("v"), v.get("entry") or "index.html"),
+                     kind=v.get("kind") or "page")
+            if v["kind"] == "model":
+                # Each part's STL: what the page fetches and hands the frame.
+                v["parts"] = [dict(p, url=mock_url(rec["id"], v["v"], p.get("file") or ""))
+                              for p in v.get("parts") or [] if isinstance(p, dict)]
+            vs.append(v)
         out.append({k: rec.get(k) for k in ("id", "title", "project", "created", "updated",
                                             "task", "thread")}
+                   | {"kind": rec.get("kind") or "page"}
                    | {"versions": vs, "comments": rec.get("comments") or []})
     projects = sorted({r.get("project") or "" for r in data.values() if isinstance(r, dict)})
     return {"ok": True, "mocks": out, "projects": projects, "sandbox": MOCK_SANDBOX}
@@ -2114,7 +2154,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(403, (refusal + "\n").encode(), "text/plain; charset=utf-8", MOCK_HEADERS)
             return
         got = parse_mock_path(url.path)
-        p = MOCKS.file_path(*got) if got else None
+        p = mock_file(*got) if got else None
         if p is None:
             self._send(404, b"no such mock file", "text/plain; charset=utf-8", MOCK_HEADERS)
             return
@@ -3224,6 +3264,11 @@ PAGE = r"""<!doctype html>
   .pl-card .t { font-weight: var(--fw-semi); font-size: var(--fs-base); overflow-wrap: anywhere; }
   .pl-card .m { color: var(--muted); font-size: var(--fs-xs); font-family: var(--mono); overflow-wrap: anywhere; }
   .pl-card .c { color: var(--muted); font-size: var(--fs-sm); }
+  .pl-card .pl-kind { color: var(--gold); font-size: var(--fs-xs); }
+  /* a 3D model: its viewer fills the stage; widths are a page's */
+  #mockview.model #mvwidth { display: none; }
+  #mockview.model .mv-stage { padding: 0; overflow: hidden; align-items: stretch; }
+  #mockview.model .mv-stage iframe { border: 0; border-radius: 0; box-shadow: none; background: transparent; }
   /* a mock open: the whole screen, its toolbar over the running frame */
   #mockview { position: fixed; inset: 0; z-index: 60; background: var(--sunken); display: none;
               flex-direction: column; }
@@ -4552,7 +4597,7 @@ PAGE = r"""<!doctype html>
   <div class="box">
     <button class="ghost xclose" onclick="togglePlay()" title="close">✕</button>
     <h2>🧪 Playground <span class="asof" id="plcount"></span></h2>
-    <div class="pl-bar"><select id="plproj" onchange="setPlayProject(this.value)" aria-label="project"><option value="*">All projects</option></select><span class="hint">Mocks agents shared with <code>silkworm mock publish</code>. Each runs sandboxed: it cannot reach the dashboard, its cookies or the network.</span></div>
+    <div class="pl-bar"><select id="plproj" onchange="setPlayProject(this.value)" aria-label="project"><option value="*">All projects</option></select><span class="hint">Mocks and 3D models agents shared with <code>silkworm mock publish</code> / <code>silkworm model publish</code>. Each runs sandboxed: it cannot reach the dashboard, its cookies or the network.</span></div>
     <div id="pllist"><div class="hint">Reading the mocks…</div></div>
   </div>
 </div>
@@ -4570,7 +4615,7 @@ PAGE = r"""<!doctype html>
     <aside class="mv-side" id="mvside">
       <h3>Comments</h3>
       <div id="mvnotes"></div>
-      <textarea id="mvtext" placeholder="Your note — it goes to the thread that made this mock"></textarea>
+      <textarea id="mvtext" placeholder="Your note — it goes to the thread that made this"></textarea>
       <button class="act" id="mvsend" onclick="sendMockComment()">Send to thread</button>
       <div class="hint" id="mvstatus" role="status"></div>
     </aside>
@@ -4854,6 +4899,7 @@ function applyTheme(t, keep) {
   if (meta) meta.setAttribute("content", light ? "#F8F3F7" : "#2C0E2E");
   const bar = document.querySelector && document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
   if (bar) bar.setAttribute("content", light ? "default" : "black-translucent");
+  if (typeof postModelTheme === "function") postModelTheme();
   return t;
 }
 function cycleTheme() {
@@ -8059,12 +8105,19 @@ function mockThreadTitle(key) {
   const s = key && lastSessions.find(x => x.key === key);
   return s && s.title ? s.title : "";
 }
+// "page" (a mock) or "model" (STL parts, drawn by the viewer: models.py).
+function mockKind(m, ver) {
+  const v = ver || ((m && m.versions) || [])[((m && m.versions) || []).length - 1] || {};
+  return (v.kind || (m && m.kind)) === "model" ? "model" : "page";
+}
 function playCard(m) {
   const last = (m.versions || [])[m.versions.length - 1] || {};
   const n = (m.versions || []).length, c = (m.comments || []).length;
   const from = m.task ? m.task : m.thread ? (mockThreadTitle(m.thread) || "a thread") : "";
+  const parts = (last.parts || []).length;
+  const kind = mockKind(m) === "model" ? `<span class="pl-kind">🧊 3D model · ${parts} part${parts === 1 ? "" : "s"}</span>` : "";
   return `<button class="pl-card" data-mock="${esc(m.id)}" onclick="openMock(this.dataset.mock)">`
-    + `<span class="t">${esc(m.title || m.id)}</span>`
+    + `<span class="t">${esc(m.title || m.id)}</span>${kind}`
     + `<span class="m">${esc(m.project || "no project")} · v${n} · ${age(m.updated || last.created || 0)}</span>`
     + `<span class="c">${n > 1 ? n + " versions" : "1 version"}${c ? " · 💬 " + c : ""}${from ? " · from " + esc(from) : ""}</span>`
     + `</button>`;
@@ -8094,9 +8147,10 @@ function drawPlay() {
   setHTML(el, `<div class="pl-grid">${list.map(playCard).join("")}</div>`);
 }
 // The frame a mock runs in: nothing else ever holds one.
-function playFrame(url, w) {
+// A model's viewer is the same frame, filling the stage.
+function playFrame(url, w, model) {
   return `<iframe id="mvframe" sandbox="${MOCK_SANDBOX}" referrerpolicy="no-referrer" `
-    + `src="${esc(url)}" title="mock" style="width:${w}px"></iframe>`;
+    + `src="${esc(url)}" title="${model ? "3D model" : "mock"}" style="width:${model ? "100%" : w + "px"}"></iframe>`;
 }
 async function openMock(id, v, w, comments) {
   if (!playAnswer || !(playAnswer.mocks || []).some(m => m.id === id)) await refreshPlay();
@@ -8140,19 +8194,69 @@ function drawMock(reload) {
   const cc = document.getElementById("mvccount");
   if (cc) cc.textContent = (m.comments || []).length ? " (" + m.comments.length + ")" : "";
   const stage = document.getElementById("mvstage"), w = MOCK_WIDTHS[mockOpen.w];
+  const model = mockKind(m, ver) === "model";
+  document.getElementById("mockview").classList.toggle("model", model);
   const f = document.getElementById("mvframe");
   if (reload || !f || f.dataset.src !== ver.url) {
-    stage.innerHTML = playFrame(ver.url || "about:blank", w);
+    // A model's frame is fed its parts once it asks (feedModel): set up
+    // before the frame exists, so its first ask is never missed.
+    modelFeed = model ? {ver, sent: false} : null;
+    stage.innerHTML = playFrame(ver.url || "about:blank", w, model);
     const nf = document.getElementById("mvframe");
     if (nf) nf.dataset.src = ver.url || "";
   }
   fitMock();
 }
+// A model's viewer can fetch nothing (MOCK_CSP: connect-src 'none'; an
+// opaque origin, no cookies). It asks this page, and this page -- only for
+// the frame it drew, once per frame -- fetches the version's STL parts from
+// /mocks/raw/ and hands them in. Nothing it sends back is ever acted on
+// beyond that ask.
+var modelFeed = null;     // var: applyTheme (run at load) may look before this line
+function themeLight() {
+  const t = theme();
+  return t === "light" || (t === "auto" && typeof matchMedia === "function"
+                           && matchMedia("(prefers-color-scheme: light)").matches);
+}
+async function feedModel(f, ver) {
+  const win = f.contentWindow;
+  if (!win) return;
+  try {
+    const parts = await Promise.all((ver.parts || []).map(async p => {
+      const res = await fetch(p.url, {credentials: "same-origin"});
+      if (!res.ok) throw new Error(`${p.name}: ${res.status}`);
+      return {name: p.name, triangles: p.triangles, data: await res.arrayBuffer()};
+    }));
+    if (document.getElementById("mvframe") !== f) return;      // replaced meanwhile
+    win.postMessage({type: "silkworm-model", theme: themeLight() ? "light" : "dark", parts},
+                    "*", parts.map(p => p.data));
+  } catch (e) {
+    win.postMessage({type: "silkworm-model-error",
+                     error: "The model's parts could not be read (" + (e && e.message || e) + ")."}, "*");
+  }
+}
+function postModelTheme() {
+  const f = document.getElementById("mvframe");
+  if (f && f.contentWindow && modelFeed)
+    f.contentWindow.postMessage({type: "silkworm-theme", theme: themeLight() ? "light" : "dark"}, "*");
+}
+if (typeof window !== "undefined" && window.addEventListener)
+  window.addEventListener("message", e => {
+    const f = document.getElementById("mvframe");
+    if (!f || !modelFeed || modelFeed.sent || e.source !== f.contentWindow) return;
+    if (!e.data || e.data.type !== "silkworm-model-ready") return;
+    modelFeed.sent = true;
+    feedModel(f, modelFeed.ver);
+  });
 // The frame at its width; narrower than that, scaled down to fit the stage
 // (a 1280 layout on a phone), never stretched.
 function fitMock() {
   const f = document.getElementById("mvframe"), stage = document.getElementById("mvstage");
   if (!f || !stage || !mockOpen) return;
+  if (modelFeed) {                       // a model: the whole stage, unscaled
+    Object.assign(f.style, {width: "100%", height: "100%", transform: "none", marginRight: "0", marginBottom: "0"});
+    return;
+  }
   const w = MOCK_WIDTHS[mockOpen.w];
   const pad = phone() ? 0 : 24;
   const room = Math.max(1, (stage.clientWidth || w) - pad), tall = Math.max(200, (stage.clientHeight || 600) - pad);
@@ -8183,6 +8287,8 @@ function closeMock() {
   const stage = document.getElementById("mvstage");
   if (stage) stage.innerHTML = "";
   mockOpen = null;
+  modelFeed = null;
+  view.classList.remove("model");
 }
 function openFromMock(href) {
   closeMock();
@@ -8214,7 +8320,7 @@ async function sendMockComment() {
       // Your words and the mock's id -- never its title, which the agent
       // chose -- and sent without your grant (mock_comment; see /api/send).
       const sent = await sendOnce({key: thread, client_id: newClientId(), mock_comment: true,
-        text: `💬 Comment on mock ${m.id} v${mockOpen.v} (Playground):\n\n${text}`});
+        text: `💬 Comment on ${mockKind(m) === "model" ? "3D model" : "mock"} ${m.id} v${mockOpen.v} (Playground):\n\n${text}`});
       mvSay(sent.ok ? "Comment sent to its thread" : "Saved, but not sent to the thread: " + (sent.error || "unknown"));
     } else mvSay("Saved (no thread made this mock, so it went nowhere else)");
     box.value = "";

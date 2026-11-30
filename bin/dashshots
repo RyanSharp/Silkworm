@@ -740,6 +740,15 @@ def pick_examples(base: str, project: str) -> dict:
         multi = [m for m in ms if len(m.get("versions") or []) > 1]
         if multi or ms:
             out["mock"] = (multi or ms)[0]["id"]
+        models = [m for m in ms if m.get("kind") == "model"]
+        if models:
+            out["model"] = models[0]["id"]
+            ms = [m for m in ms if m.get("kind") != "model"]
+            multi = [m for m in ms if len(m.get("versions") or []) > 1]
+            if multi or ms:
+                out["mock"] = (multi or ms)[0]["id"]
+            else:
+                out.pop("mock", None)
         probe = [m for m in ms if "probe" in (m.get("title") or "").lower()]
         if probe:
             out["mock_probe"] = probe[0]["id"]
@@ -931,6 +940,13 @@ def views(ex: dict, project: str) -> list[tuple[str, str]]:
            ("mock-desktop", f"/?view=playground&mock={quote(ex['mock'])}&w=desktop"),
            ("mock-v1", f"/?view=playground&mock={quote(ex['mock'])}&v=1")] if ex.get("mock") else []),
         *([("mock-probe", f"/?view=playground&mock={quote(ex['mock_probe'])}")] if ex.get("mock_probe") else []),
+        # A 3D model (models.py): the viewer, its comments, the first version,
+        # and the light theme.
+        *([("model", f"/?view=playground&mock={quote(ex['model'])}"),
+           ("model-comments", f"/?view=playground&mock={quote(ex['model'])}&comments=1"),
+           ("model-v1", f"/?view=playground&mock={quote(ex['model'])}&v=1"),
+           ("light-model", f"/?view=playground&mock={quote(ex['model'])}&theme=light"),
+           ("light-playground", "/?view=playground&theme=light")] if ex.get("model") else []),
         # The light theme (⋯ › Theme), a list, a thread and a board in it.
         ("light-inbox", "/?theme=light"),
         ("light-sessions", "/?view=threads&theme=light"),

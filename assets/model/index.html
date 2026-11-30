@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>3D model</title>
+<!-- The Playground's model viewer (visualizer.py serves it for a mock of kind
+     "model"). It runs in the mock's sandboxed frame under the mock's CSP: it
+     can load only these files, and fetch nothing at all -- the dashboard
+     hands it each part's STL by postMessage. -->
+<link rel="stylesheet" href="viewer.css">
+</head>
+<body class="dark">
+<div id="stage"></div>
+<div id="bar">
+  <button id="reset" type="button" title="Reset the view (R)">⟲ Reset view</button>
+  <button id="layout" type="button" title="Lay the parts out side by side, or as modelled (L)"></button>
+</div>
+<aside id="parts" aria-label="parts">
+  <button id="partshead" type="button" aria-expanded="true"><span id="partscount">Parts</span><span class="chev">▾</span></button>
+  <div id="partlist"></div>
+  <button id="showall" type="button">Show all</button>
+</aside>
+<div id="info"><span id="dims"></span><span id="help">Drag to orbit · scroll or pinch to zoom · right-drag or two fingers to pan</span></div>
+<div id="status" role="status">Loading the model…</div>
+<script src="three.min.js"></script>
+<script src="STLLoader.js"></script>
+<script src="OrbitControls.js"></script>
+<script src="viewer.js"></script>
+</body>
+</html>

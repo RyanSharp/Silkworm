@@ -4759,7 +4759,8 @@ def mock_thread(key: str, caller_task: str) -> str:
 def handle_mocks(payload: dict) -> dict:
     """Route for /mocks -- `silkworm mock publish` and the Playground.
 
-    publish: {path, title, project?, key, caller_task}. The CLI only names a
+    publish: {path, title, project?, key, caller_task, kind?, order?}. kind
+    "model" is `silkworm model publish`'s rendered STL parts. The CLI only names a
     path (a turn runs in a worktree; the store is this install's); the copy is
     made here, by mocks.collect's rules. The thread and task are the turn's
     own, from the environment the bot gave it -- what "made by" links to.
@@ -4778,14 +4779,18 @@ def handle_mocks(payload: dict) -> dict:
                     return {"ok": False, "error": f"no project {want!r}"}
             else:
                 slug = ((store.get(key) or {}).get("project") or "") if key else ""
+            kind = str(payload.get("kind") or "page")
+            order = payload.get("order")
+            order = [str(x) for x in order][:100] if isinstance(order, list) else None
             out = MOCKS.publish(str(payload.get("path") or ""), str(payload.get("title") or ""),
                                 project=slug, task=str(payload.get("caller_task") or ""),
-                                thread=key, by=str(payload.get("caller_role") or ""))
+                                thread=key, by=str(payload.get("caller_role") or ""),
+                                kind=kind, order=order)
             rec = out["mock"]
             log.info("mocks: %s v%d published (%s)", rec["id"], out["version"],
                      rec.get("project") or "no project")
             return {"ok": True, "id": rec["id"], "version": out["version"], "new": out["new"],
-                    "title": rec["title"], "project": rec.get("project") or "",
+                    "title": rec["title"], "project": rec.get("project") or "", "kind": kind,
                     "link": f"/?view=playground&mock={rec['id']}&v={out['version']}"}
         if action == "comment":
             out = MOCKS.comment(str(payload.get("id") or ""), str(payload.get("text") or ""),

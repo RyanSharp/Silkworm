@@ -37,6 +37,7 @@ import time
 from pathlib import Path
 
 import jsonstore
+import models
 
 #: A published copy's limits. A mock is a page and its pictures, not a build
 #: tree: a folder this big was pointed at the wrong place.
@@ -174,6 +175,53 @@ def collect(src: Path) -> tuple[list[tuple[Path, str]], str]:
     return out, "index.html"
 
 
+#: What a mock can be: a page (one .html, or a folder with an index.html), or
+#: a 3D model (models.py) -- STL parts the dashboard's viewer draws.
+KINDS = ("page", "model")
+
+
+def collect_model(src: Path, order=None) -> list[tuple[Path, str]]:
+    """The parts a model publishes, as (path on disk, stored name <part>.stl):
+    a folder's top-level .stl files (what `silkworm model publish` rendered
+    into), or one .stl file. In `order` where it names them. Raises Refused.
+    Reads nothing but sizes; publish checks each copy is an STL."""
+    src = Path(src).expanduser()
+    if src.is_symlink():
+        raise Refused(f"{src} is a symlink; publish the real file or folder")
+    if src.is_file():
+        found = [src]
+    elif src.is_dir():
+        found = sorted(p for p in src.iterdir() if p.suffix.lower() == ".stl"
+                       and not p.name.startswith("."))
+    else:
+        raise Refused(f"{src} is neither a file nor a folder")
+    out, total, seen = [], 0, set()
+    for p in found:
+        if p.is_symlink() or not p.is_file():
+            raise Refused(f"{p.name} is not a plain file; a model holds its own parts")
+        if p.suffix.lower() != ".stl":
+            raise Refused(f"{p.name} is not an .stl file")
+        if p.stat().st_nlink > 1:
+            raise Refused(f"{p.name} is a hard link; a model holds its own parts")
+        name = models.part_name(p)
+        if not models.PART_RE.match(name) or name.lower() in seen:
+            raise Refused(f"{p.name} is not a part name a model can hold")
+        seen.add(name.lower())
+        total += p.stat().st_size
+        if p.stat().st_size > models.MAX_PART_BYTES or total > MAX_BYTES:
+            raise Refused(f"{p.name}: over the size a model may be (a part at most "
+                          f"{models.MAX_PART_BYTES // (1024 * 1024)} MB, all of them "
+                          f"{MAX_BYTES // (1024 * 1024)} MB); render at a lower --fn")
+        out.append((p, p.name))      # its own name: publish opens it by that
+    if not out:
+        raise Refused(f"{src} has no .stl parts")
+    if len(out) > models.MAX_PARTS:
+        raise Refused(f"{len(out)} parts; a model is at most {models.MAX_PARTS}")
+    rank = {n: i for i, n in enumerate(order or [])}
+    out.sort(key=lambda x: (rank.get(models.part_name(x[0]), len(rank)), x[1]))
+    return out
+
+
 class MockStore:
     """mocks/index.json and the copies beside it. One per process that
     writes (the bot); readers use load()."""
@@ -206,6 +254,13 @@ class MockStore:
         d = self.root / mid / f"v{v}"
         return d if d.is_dir() else None
 
+    def version(self, mid: str, v) -> dict | None:
+        """Version `v`'s record (its kind, parts, ...), if it is a real one."""
+        if self.version_dir(mid, v) is None:
+            return None
+        rec = self.get(mid) or {}
+        return next((x for x in rec.get("versions") or [] if x.get("v") == int(v)), None)
+
     def file_path(self, mid: str, v, rel: str) -> Path | None:
         """The stored file `rel` of a version, or None -- never anything
         outside that version's directory, whatever `rel` says."""
@@ -225,20 +280,31 @@ class MockStore:
 
     # --- writing (the bot) ----------------------------------------------------
     def publish(self, src, title: str, project: str = "", task: str = "",
-                thread: str = "", by: str = "") -> dict:
+                thread: str = "", by: str = "", kind: str = "page", order=None) -> dict:
         """Copy `src` in as a new mock or the next version of the mock with
-        this title. Returns {"mock": record, "version": n, "new": bool}."""
+        this title. Returns {"mock": record, "version": n, "new": bool}.
+        kind "model": `src` is STL parts (collect_model), each checked once
+        copied to be an STL with triangles in it."""
         title = " ".join((title or "").split())
         if not title:
             raise Refused("a mock needs --title")
         if len(title) > MAX_TITLE:
             raise Refused(f"the title is over {MAX_TITLE} characters")
         project = (project or "").strip()
-        files, entry = collect(Path(src))
+        if kind not in KINDS:
+            raise Refused(f"not a kind of mock: {kind!r}")
+        if kind == "model":
+            files, entry = collect_model(Path(src), order), "index.html"
+        else:
+            files, entry = collect(Path(src))
         mid = mock_id(title, project)
         with self.lock:
             data = self.load()
             rec = data.get(mid)
+            had = (rec or {}).get("kind") or "page"
+            if rec and had != kind:
+                raise Refused(f"{rec['title']!r} is a {'3D model' if had == 'model' else 'page mock'}"
+                              f" already; publish this under another title")
             now = self.clock()
             v = max([x.get("v", 0) for x in (rec or {}).get("versions") or []] or [0]) + 1
             # A version folder the index no longer names (a save that failed,
@@ -262,16 +328,40 @@ class MockStore:
                     size += dest.stat().st_size
                 if size > MAX_BYTES:       # grew while it was being copied
                     raise Refused(f"over {MAX_BYTES // (1024 * 1024)} MB once copied")
+                parts = []
+                for p, rel in files if kind == "model" else []:
+                    # The copy, not the source: what is checked is what is served.
+                    try:
+                        stl = (tmp / rel).read_bytes()
+                        n = models.stl_triangles(stl)
+                        if n and len(stl) != 84 + 50 * n:
+                            # ASCII: stored as binary, which also checks every
+                            # facet is a triangle the viewer can draw.
+                            stl = models.ascii_to_binary(stl)
+                            (tmp / rel).write_bytes(stl)
+                            n = models.stl_triangles(stl)
+                    except models.Refused as e:
+                        raise Refused(f"{rel} {e}")
+                    if len(stl) > models.MAX_PART_BYTES:
+                        raise Refused(f"{rel} is over {models.MAX_PART_BYTES // (1024 * 1024)} MB once copied")
+                    if n == 0:
+                        raise Refused(f"{rel} has no triangles; nothing to show")
+                    parts.append({"name": models.part_name(Path(rel)), "file": rel, "triangles": n,
+                                  "bytes": (tmp / rel).stat().st_size})
                 os.replace(tmp, self.root / mid / f"v{v}")
             except BaseException:
                 shutil.rmtree(tmp, ignore_errors=True)
                 raise
             version = {"v": v, "created": now, "task": task or "", "thread": thread or "",
-                       "by": by or "", "entry": entry, "files": len(files), "bytes": size}
+                       "by": by or "", "entry": entry, "files": len(files), "bytes": size,
+                       "kind": kind}
+            if kind == "model":
+                version["parts"] = parts
+                version["bytes"] = sum(x["bytes"] for x in parts)    # ASCII stored as binary
             new = rec is None
             if new:
                 rec = {"id": mid, "title": title, "project": project, "created": now,
-                       "versions": [], "comments": []}
+                       "versions": [], "comments": [], "kind": kind}
             rec["title"] = title          # the latest spelling
             rec["versions"] = (rec.get("versions") or []) + [version]
             # Where "made by" links and comments go: the newest version's

@@ -1,0 +1,48 @@
+/* The Playground's model viewer: a full-frame canvas, a toolbar, the parts. */
+:root { color-scheme: dark; --bg: #1c0b1e; --panel: rgba(44, 20, 47, 0.92); --ink: #f4e9f2;
+        --muted: #c2a9bf; --line: rgba(244, 233, 242, 0.16); --accent: #e7b84f; --tap: 40px; }
+body.light { color-scheme: light; --bg: #f3edf2; --panel: rgba(255, 255, 255, 0.94); --ink: #2c0e2e;
+             --muted: #6f5770; --line: rgba(44, 14, 46, 0.16); --accent: #a2681a; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--ink);
+             font: 14px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+             -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+#stage { position: fixed; inset: 0; }
+#stage canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+button { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line);
+         border-radius: 10px; min-height: var(--tap); padding: 0 12px; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#bar { position: fixed; top: 10px; left: 10px; display: flex; gap: 8px; flex-wrap: wrap; z-index: 2; }
+#bar button { backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+#parts { position: fixed; top: 10px; right: 10px; width: 250px; max-height: calc(100% - 70px);
+         display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line);
+         border-radius: 12px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); z-index: 2; }
+#partshead { display: flex; justify-content: space-between; align-items: center; border: 0; background: none;
+             font-weight: 600; border-radius: 12px 12px 0 0; }
+#partshead .chev { color: var(--muted); transition: transform 0.15s; }
+#parts.closed #partshead .chev { transform: rotate(-90deg); }
+#parts.closed #partlist, #parts.closed #showall { display: none; }
+#partlist { overflow: auto; padding: 0 6px; display: flex; flex-direction: column; gap: 4px; }
+.part { display: flex; align-items: center; gap: 10px; text-align: left; width: 100%; border-color: transparent;
+        background: none; padding: 4px 8px; }
+.part .sw { width: 16px; height: 16px; border-radius: 4px; flex: none; border: 2px solid transparent; }
+.part .nm { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.part .tc { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.part[aria-pressed="false"] .sw { background: transparent !important; }
+.part[aria-pressed="false"] .nm { color: var(--muted); text-decoration: line-through; }
+#showall { margin: 6px; min-height: 34px; font-size: 13px; }
+#info { position: fixed; left: 10px; bottom: 10px; right: 10px; display: flex; flex-wrap: wrap; gap: 4px 14px;
+        color: var(--muted); font-size: 12px; pointer-events: none; z-index: 1;
+        padding-bottom: env(safe-area-inset-bottom); }
+#dims { color: var(--ink); font-variant-numeric: tabular-nums; }
+#status { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px;
+          text-align: center; color: var(--muted); pointer-events: none; white-space: pre-wrap; z-index: 3; }
+#status.err { color: #ff8a80; }
+#status:empty { display: none; }
+/* a phone: the parts are a sheet at the bottom, folded by default */
+@media (max-width: 600px) {
+  #parts { top: auto; bottom: 10px; left: 10px; right: 10px; width: auto; max-height: 45%;
+           margin-bottom: env(safe-area-inset-bottom); }
+  #info { bottom: auto; top: 60px; }
+  #help { display: none; }
+}
