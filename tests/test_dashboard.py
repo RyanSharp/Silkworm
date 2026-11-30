@@ -3732,3 +3732,184 @@ def test_dashshots_perf_probe():
     if node:
         r = _sp.run([node, "--check", str(root / "bin" / "perfprobe.js")], capture_output=True, text=True)
         check("bin/perfprobe.js parses", r.returncode == 0, r.stderr[-400:])
+
+
+# --- the chat: what the harness says as the user ----------------------------
+
+SYSLINE_HARNESS = r"""
+function mk() {
+  const cls = new Set();
+  const e = {style: {}, dataset: {}, children: [], _inner: "", parent: null,
+    classList: {add: c => cls.add(c), remove: c => cls.delete(c), contains: c => cls.has(c),
+                toggle: (c, on) => { if (on === undefined ? !cls.has(c) : on) cls.add(c); else cls.delete(c); }},
+    cls, addEventListener(){}, querySelectorAll: () => [], querySelector: () => null,
+    appendChild(c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1);
+                     this.children.push(c); c.parent = this; },
+    remove() { if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1); },
+    setAttribute(){}, scrollIntoView(){}, focus(){}};
+  Object.defineProperty(e, "innerHTML", {get() { return this._inner; },
+    set(v) { this._inner = v; this.children.length = 0; }});
+  return e;
+}
+const els = {};
+globalThis.document = {getElementById: id => els[id] || (els[id] = mk()), addEventListener(){},
+  querySelectorAll: () => [], querySelector: () => null, createElement: () => mk(), hidden: false,
+  body: {classList: {add(){}, remove(){}, contains: () => false, toggle(){}}}};
+globalThis.history = {state: null, replaceState(){}, pushState(){}, back(){}};
+globalThis.window = {addEventListener(){}, history: globalThis.history, location: {search: ""}};
+globalThis.matchMedia = () => ({matches: false});
+globalThis.requestAnimationFrame = () => 0;
+Object.defineProperty(globalThis, "navigator", {value: {}, configurable: true});
+globalThis.localStorage = {getItem: () => null, setItem(){}};
+globalThis.setInterval = () => 0; globalThis.setTimeout = () => 0;
+globalThis.fetch = () => new Promise(() => {});
+(0, eval)(__JS__ + "\n;globalThis.__p = {chatItems, drawChat, liveLine};");
+const P = globalThis.__p, msgs = __MSGS__, out = {};
+const items = P.chatItems(msgs);
+out.kinds = items.map(i => i.kind + ":" + (i.role || ""));
+const box = mk();
+P.drawChat(box, msgs, "s");
+out.drawn = box.children.map(d => ({cls: [...d.cls], html: d._inner}));
+// The running turn's line is found past a harness line, as it would be past
+// the reply that preceded it: a line is no owner turn.
+// A notification lands inside a turn: past it, the turn's line is still the
+// live one. A wake-up starts a turn: no older line spins past it.
+const running = {running: true, turns: [{state: "running", ref: "0"}]};
+const toNote = P.chatItems(msgs.slice(0, 5));
+out.live = P.liveLine(toNote, running);
+out.lastTools = (toNote.filter(i => i.kind === "tools").pop() || {}).id || null;
+out.noteLast = (toNote[toNote.length - 1] || {}).kind;
+out.liveAfterWake = P.liveLine(P.chatItems(msgs.slice(0, -1)), running);
+process.stdout.write(JSON.stringify(out));
+"""
+
+
+def test_chat_system_lines():
+    sys.argv = ["x"]
+    import visualizer as V
+    import tasks as T
+    import unread
+    print("\nchat: task notifications and wake-ups are lines, not the owner's bubble")
+
+    check("the resume prompt's lead is how tasks.RESUME_PROMPT starts",
+          T.RESUME_PROMPT.startswith(V.RESUME_LEAD))
+    wake = "check whether the deploy finished\nand say what it printed"
+    note_ok = ("<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n"
+               "<status>completed</status>\n<summary>Background command \"Rebuild and run every "
+               "suite\" completed (exit code 0)</summary>\n</task-notification>")
+    note_bad = ("<task-notification>\n<task-id>b2</task-id>\n<status>killed</status>\n"
+                "<summary>Monitor \"375 screenshots\" stopped</summary>\n</task-notification>")
+    note_mon = ("<task-notification>\n<task-id>b3</task-id>\n<summary>Monitor event: "
+                "\"heads\"</summary>\n<event>reading:5463d5c</event>\n</task-notification>")
+    E = V.harness_event
+    check("a finished job is ok, by the name it ran as",
+          E(note_ok) == {"kind": "notify", "status": "ok", "label": "Background job finished",
+                         "summary": "Rebuild and run every suite"}, str(E(note_ok)))
+    check("a killed one is a stop", (E(note_bad) or {}).get("status") == "bad"
+          and E(note_bad)["label"] == "Background job stopped", str(E(note_bad)))
+    check("a Monitor's event (no status) is its own label",
+          (E(note_mon) or {}).get("label") == "Monitor event"
+          and E(note_mon)["summary"] == "heads", str(E(note_mon)))
+    check("a wake-up's goal is a check-in, by its first line",
+          E(wake, {wake}) == {"kind": "wake", "status": "wake", "label": "Scheduled check-in",
+                              "summary": "check whether the deploy finished"}, str(E(wake, {wake})))
+    check("the resume prompt is a line too", (E(T.RESUME_PROMPT) or {}).get("kind") == "resume")
+    check("words after a notification keep it a message of the owner's",
+          E(note_ok + "\nand also look at the logs") is None)
+    for said in ("ok — and show me the release notes when done",
+                 "what does <task-notification> mean?", wake + " please", ""):
+        check(f"the owner's own words stay theirs: {said[:30]!r}", E(said, {wake}) is None)
+
+    d = Path(tempfile.mkdtemp())
+    tp = d / "sid.jsonl"
+
+    def line(kind, content, ts, **extra):
+        return json.dumps({"type": kind, "timestamp": ts, "message": {"role": kind, "content": content},
+                           **extra}) + "\n"
+    tp.write_text(
+        line("user", "fix the grid", "2026-11-29T12:00:00Z")
+        + line("assistant", [{"type": "tool_use", "id": "t1", "name": "Bash",
+                              "input": {"command": "make"}}], "2026-11-29T12:00:05Z")
+        + line("user", [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}],
+               "2026-11-29T12:00:09Z")
+        + line("assistant", [{"type": "text", "text": "Running every suite now."}],
+               "2026-11-29T12:00:10Z")
+        + line("user", note_ok, "2026-11-29T12:10:00Z", origin={"kind": "task-notification"})
+        + line("assistant", [{"type": "tool_use", "id": "t2", "name": "Read",
+                              "input": {"file_path": "x"}}], "2026-11-29T12:10:02Z")
+        + line("user", [{"type": "text", "text": wake}], "2026-11-29T12:20:00Z")
+        + line("user", "ok — and show me the release notes when done", "2026-11-29T12:30:00Z"))
+    tasks_file = d / "tasks.json"
+    tasks_file.write_text(json.dumps({
+        "tsk_w": {"id": "tsk_w", "source": "defer", "goal": wake, "thread": "T:1"},
+        "tsk_x": {"id": "tsk_x", "source": "defer", "goal": "fix the grid", "thread": "T:2"},
+        "tsk_o": {"id": "tsk_o", "source": "slack", "goal": "fix the grid"}}))
+    saved = (V.find_transcript, V.TASKS_FILE)
+    try:
+        V.find_transcript = lambda sid: tp
+        V.TASKS_FILE = tasks_file
+        V._wakes.update(sig=None, goals=frozenset())
+        got = V.load_transcript("sid", thread="T:1")
+        anyw = V.wake_goals()
+    finally:
+        V.find_transcript, V.TASKS_FILE = saved
+        V._wakes.update(sig=None, goals=frozenset())
+    msgs = got.get("messages") or []
+    check("every thread's wake-ups, with none named", anyw == {wake, "fix the grid"}, str(anyw))
+    roles = [(m["role"], (m.get("event") or {}).get("kind")) for m in msgs]
+    check("the transcript sends a notification and a wake-up as system events, the owner as the user",
+          roles == [("user", None), ("assistant", None), ("user", None), ("assistant", None),
+                    ("system", "notify"), ("assistant", None), ("system", "wake"), ("user", None)],
+          str(roles))
+    ev = next((m["event"] for m in msgs if m["role"] == "system"), {})
+    check("an event keeps the raw text it stands for", ev.get("raw") == note_ok)
+    check("only the owner's own words are user text",
+          [b["text"] for m in msgs if m["role"] == "user" for b in m["blocks"] if b["type"] == "text"]
+          == ["fix the grid", "ok — and show me the release notes when done"])
+    # Unread counts the assistant's words only; owner_said is the bot's, on
+    # handle_prompt -- neither reads a harness line as the owner.
+    note_entry = json.loads(tp.read_text().splitlines()[4])
+    check("a notification is no reply for the unread count", unread.reply_time(note_entry) is None)
+    bot_src = (Path(__file__).resolve().parents[1] / "bot.py").read_text()
+    check("owner_said is stamped by handle_prompt alone",
+          bot_src.count("note_owner(") == 1, bot_src.count("note_owner("))
+
+    node = shutil.which("node")
+    if not node:
+        print("  … node not installed — the chat's lines checked server-side only")
+        return
+    js = _re.search(r"<script>(.*?)</script>", V.PAGE, _re.S).group(1)
+    r = subprocess.run([node, "-e", SYSLINE_HARNESS.replace("__JS__", json.dumps(js))
+                        .replace("__MSGS__", json.dumps(msgs))],
+                       capture_output=True, text=True, timeout=60)
+    check("the page's script runs in the harness", r.returncode == 0, r.stderr[-800:])
+    if r.returncode:
+        return
+    o = json.loads(r.stdout)
+    check("a notification and a wake-up are two lines; the owner's words two bubbles",
+          o["kinds"] == ["bubble:user", "tools:", "bubble:assistant", "event:system", "tools:",
+                         "event:system", "bubble:user"], str(o["kinds"]))
+    drawn = o["drawn"]
+    lines = [x for x in drawn if "cevent" in x["cls"]]
+    mine = [x for x in drawn if "cbubble" in x["cls"] and 'class="cmsg user"' in x["html"]]
+    check("drawn: two centred lines", len(lines) == 2
+          and all('<details class="cev' in x["html"] for x in lines), str(lines))
+    check("the owner's bubbles hold only what they wrote",
+          len(mine) == 2 and "task-notification" not in "".join(x["html"] for x in mine)
+          and "check whether" not in "".join(x["html"] for x in mine))
+    if len(lines) != 2:
+        return
+    check("the finished job: ✓, its name, the time, raw text behind a tap",
+          'cev ok' in lines[0]["html"] and "✓" in lines[0]["html"]
+          and "Background job finished" in lines[0]["html"]
+          and "Rebuild and run every suite" in lines[0]["html"]
+          and 'class="evtime"' in lines[0]["html"]
+          and '<pre class="evraw">&lt;task-notification&gt;' in lines[0]["html"], lines[0]["html"])
+    check("the wake-up: ⏱ Scheduled check-in, its goal's first line",
+          "cev wake" in lines[1]["html"] and "⏱" in lines[1]["html"]
+          and "Scheduled check-in" in lines[1]["html"]
+          and "check whether the deploy finished" in lines[1]["html"], lines[1]["html"])
+    check("a notification is no turn: past one, the running turn's line still spins",
+          o["noteLast"] == "event" and o["live"] is not None and o["live"] == o["lastTools"], str(o))
+    check("a wake-up starts a turn: the line before it does not spin",
+          o["liveAfterWake"] is None, str(o))

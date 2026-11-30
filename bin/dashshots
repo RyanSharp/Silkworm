@@ -78,6 +78,7 @@ import threading
 import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 
@@ -100,6 +101,10 @@ DESKTOPS = {1280: 860, 1440: 900, 1920: 1080}
 MIN_DESKTOP = 1024
 #: A thread key no session has: opened, it is an empty new thread.
 NEW_THREAD = "D0SHOTS:0000000000.000000"
+#: A thread the copy is given (seed_events), with what the harness says as the
+#: user -- background jobs ending, a scheduled wake-up -- among the owner's words.
+EVENTS_THREAD = "D0SHOTS:0000000001.000000"
+EVENTS_SID = "00000000-d0d0-4000-8000-dashshots001"
 
 #: /tasks actions that only read (visualizer.READ_TASK_ACTIONS, plus nothing).
 READ_TASKS = {"list", "attention", "counts", "board", "overview", "task", "unmerged",
@@ -599,6 +604,7 @@ def start_dashboard(source: Path, home: Path, tmp: Path, bot_port: int, port: in
     if mocks_src.is_dir():
         shutil.copytree(mocks_src, tmp / "mocks")
     own_turn(tmp / "sessions.json")
+    seed_events(tmp)
     seed_seen(home, tmp)
     (tmp / ".env").write_text(f"APPROVAL_PORT={bot_port}\n")
     env = {k: v for k, v in os.environ.items()
@@ -623,6 +629,71 @@ def start_dashboard(source: Path, home: Path, tmp: Path, bot_port: int, port: in
 #: every reply before it is read), the copy's starts this long ago instead:
 #: the photographed list has the last day's replies to show as unread.
 SEEN_SEED_S = 86400
+
+
+def seed_events(tmp: Path) -> None:
+    """The events thread, in the copy only: its transcript in a projects
+    directory of the copy's own (the real ones linked in beside it, so every
+    other thread reads as before), its record in the copy's sessions.json,
+    and its wake-up in the copy's tasks.json -- which is how the dashboard
+    knows a wake-up's prompt from the owner's words."""
+    projects = tmp / "claude-projects"
+    projects.mkdir()
+    real = Path.home() / ".claude" / "projects"
+    if real.is_dir():
+        for d in real.iterdir():
+            if d.is_dir():
+                (projects / d.name).symlink_to(d)
+    (projects / "-dashshots").mkdir()
+    now = time.time()
+    wake = "check whether the 375 and 430 screenshot runs finished, and post them"
+
+    def at(mins_ago):
+        return datetime.fromtimestamp(now - mins_ago * 60, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+    def line(kind, content, mins_ago, **extra):
+        return json.dumps({"type": kind, "timestamp": at(mins_ago), "sessionId": EVENTS_SID,
+                           "message": {"role": kind, "content": content}, **extra}) + "\n"
+
+    def note(tid, status, summary, mins_ago):
+        body = (f"<task-notification>\n<task-id>{tid}</task-id>\n<tool-use-id>toolu_{tid}</tool-use-id>\n"
+                f"<output-file>/private/tmp/claude-501/tasks/{tid}.output</output-file>\n"
+                f"<status>{status}</status>\n<summary>{summary}</summary>\n</task-notification>")
+        return line("user", body, mins_ago, origin={"kind": "task-notification"})
+
+    def call(cid, name, inp, out, mins_ago):
+        return (line("assistant", [{"type": "tool_use", "id": cid, "name": name, "input": inp}], mins_ago)
+                + line("user", [{"type": "tool_result", "tool_use_id": cid, "content": out}], mins_ago - 0.1))
+    (projects / "-dashshots" / f"{EVENTS_SID}.jsonl").write_text(
+        line("user", "ship the duplicate check once every suite passes", 30)
+        + call("c1", "Bash", {"command": "./run-suites.sh", "run_in_background": True}, "started", 29.5)
+        + line("assistant", [{"type": "text", "text": "Shipping the duplicate check now; running every "
+                              "suite on a fresh build."}], 29)
+        + note("b1", "completed", 'Background command "Rebuild and run every suite" completed (exit code 0)', 20)
+        + call("c2", "Bash", {"command": "tail -5 suites.log"}, "1325 passed", 19.8)
+        + call("c3", "Bash", {"command": "git log -1 --oneline"}, "abc1234 duplicate check", 19.6)
+        + call("c4", "Bash", {"command": "./bin/dashshots --widths 375"}, "started", 19.4)
+        + line("assistant", [{"type": "text", "text": "Now all five are pinned: with nothing new, a check "
+                              "takes 0.9 ms, against 225 ms without the shortcut. Final full run on a "
+                              "fresh build."}], 19)
+        + note("b2", "killed", 'Monitor "375 screenshots" stopped', 13)
+        + line("user", wake, 9)
+        + line("user", "ok — and show me the release notes when done", 3))
+    data = json.loads((tmp / "sessions.json").read_text()) if (tmp / "sessions.json").exists() else {}
+    box = data.get("sessions", data) if isinstance(data.get("sessions"), dict) else data
+    box[EVENTS_THREAD] = {"session_id": EVENTS_SID, "title": "Multi-view media grid",
+                          "updated": now - 180, "turns": 4, "cwd": str(tmp)}
+    (tmp / "sessions.json").write_text(json.dumps(data))
+    tasks_ = json.loads((tmp / "tasks.json").read_text()) if (tmp / "tasks.json").exists() else {}
+    tasks_["tsk_dashshots_wake"] = {"id": "tsk_dashshots_wake", "source": "defer", "goal": wake,
+                                    "title": wake[:70], "state": "done", "role": "assistant",
+                                    "thread": EVENTS_THREAD, "created": now - 900, "updated": now - 540}
+    (tmp / "tasks.json").write_text(json.dumps(tasks_))
+    viz = tmp / "visualizer.py"
+    src = viz.read_text()
+    old = 'PROJECTS_DIR = Path.home() / ".claude" / "projects"'
+    if old in src:
+        viz.write_text(src.replace(old, f"PROJECTS_DIR = Path({str(projects)!r})", 1))
 
 
 def seed_seen(home: Path, tmp: Path) -> None:
@@ -789,6 +860,10 @@ def views(ex: dict, project: str) -> list[tuple[str, str]]:
         # The operator's thread, with the sample plan's card (DASHSHOTS_PLAN).
         *([("thread-plan", f"/?thread={quote(ex['operator'])}")] if ex.get("operator") else []),
         *([("thread-running", f"/?thread={quote(ex['running'])}")] if ex.get("running") else []),
+        # A seeded thread (seed_events): task notifications and a wake-up
+        # between the owner's messages, each one centred line, not a bubble.
+        ("thread-events", f"/?thread={quote(EVENTS_THREAD)}"),
+        ("light-thread-events", f"/?thread={quote(EVENTS_THREAD)}&theme=light"),
         # The thread's longest turn, its one tools line opened onto the chain.
         ("thread-tools", f"/?thread={quote(ex['thread'])}&tools=open"),
         *([("thread-files", f"/?thread={quote(ex['files'])}&files=1"),

@@ -798,7 +798,126 @@ def _entries_of(lines):
             yield d
 
 
-def load_transcript(session_id: str, cursor: int | None = None) -> dict:
+# --- what the harness says as the user ---
+# Some of a transcript's "user" messages are not the owner: Claude Code's
+# word that a background job ended (a <task-notification> block), and the
+# bot's own prompts -- a scheduled wake-up's goal (silkworm defer, and the
+# operator's sweep, filed the same way), or the note that resumes a turn a
+# restart cut off. The chat draws those as one quiet line, not the owner's
+# bubble, and they are no turn of the owner's. Decided here, once:
+# harness_event says what such a message is; load_transcript sends it as a
+# "system" message with that event in place of its text.
+
+#: How tasks.RESUME_PROMPT starts (a test pins the two together; tasks is not
+#: imported here, for what it pulls in).
+RESUME_LEAD = "Your previous turn on this task was interrupted"
+_NOTE_TAG = re.compile(r"\A\s*<task-notification>([\s\S]*?)</task-notification>\s*\Z")
+_NOTE_FIELD = r"<{0}>([\s\S]*?)</{0}>"
+#: A notification's status, as the line says it: ok, or a stop of some kind.
+_NOTE_DONE = {"completed": ("ok", "Background job finished")}
+_NOTE_STOPPED = {"failed": "Background job failed", "error": "Background job failed",
+                 "killed": "Background job stopped", "stopped": "Background job stopped",
+                 "cancelled": "Background job stopped", "timeout": "Background job timed out"}
+_QUOTED = re.compile(r'"([^"]+)"')
+
+
+def _note_field(body: str, name: str) -> str:
+    m = re.search(_NOTE_FIELD.format(name), body)
+    return m.group(1).strip() if m else ""
+
+
+def harness_event(text: str, wakes=()) -> dict | None:
+    """What a user message's text is, when the harness wrote it rather than
+    the owner: {"kind": "notify"|"wake"|"resume", "status": "ok"|"bad"|
+    "info"|"wake"|"resume", "label", "summary"}. None when it is the owner's.
+
+    `wakes`: the goals of scheduled wake-ups (tasks of source "defer"). The
+    bot sends a wake-up's goal as the prompt, verbatim, with nothing to mark
+    it, so it is known by being one of them."""
+    if not isinstance(text, str) or not text.strip():
+        return None
+    m = _NOTE_TAG.match(text)
+    if m:
+        body = m.group(1)
+        status = _note_field(body, "status").lower()
+        summary = _note_field(body, "summary") or _note_field(body, "event")
+        quoted = _QUOTED.search(summary)
+        if status in _NOTE_DONE:
+            st, label = _NOTE_DONE[status]
+        elif status in _NOTE_STOPPED:
+            st, label = "bad", _NOTE_STOPPED[status]
+        elif status:
+            st, label = "info", "Background job " + status
+        else:
+            # A Monitor's event, say: no status, a summary "Monitor event: ...".
+            st = "info"
+            head = summary.split(":", 1)[0] if quoted and ":" in summary[:quoted.start()] else ""
+            label = head.strip() or "Background job"
+        what = quoted.group(1) if quoted else summary
+        return {"kind": "notify", "status": st, "label": label,
+                "summary": " ".join(what.split())[:300]}
+    if text.startswith(RESUME_LEAD):
+        return {"kind": "resume", "status": "resume", "label": "Resumed after a restart",
+                "summary": ""}
+    if text in wakes:
+        first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+        return {"kind": "wake", "status": "wake", "label": "Scheduled check-in",
+                "summary": first[:300]}
+    return None
+
+
+_wakes_lock = threading.Lock()
+_wakes: dict = {"sig": None, "goals": {}}
+
+
+def wake_goals(thread: str | None = None) -> frozenset:
+    """The goals of `thread`'s scheduled wake-ups (every thread's, with none
+    named), from tasks.json -- read again only when the file changes (a
+    compacted task keeps its goal). Per thread, so the owner writing what
+    some other thread's wake-up once said is still the owner."""
+    try:
+        st = TASKS_FILE.stat()
+        sig = (st.st_mtime_ns, st.st_size, st.st_ino)
+    except OSError:
+        return frozenset()
+    with _wakes_lock:
+        if _wakes["sig"] != sig:
+            try:
+                raw = jsonstore.load(TASKS_FILE, default={}, repair=False) or {}
+            except Exception:
+                raw = {}
+            recs = raw.values() if isinstance(raw, dict) else raw if isinstance(raw, list) else ()
+            by: dict = {}
+            for r in recs:
+                if (isinstance(r, dict) and r.get("source") == "defer"
+                        and isinstance(r.get("goal"), str) and r["goal"].strip()):
+                    by.setdefault(str(r.get("thread") or ""), set()).add(r["goal"])
+            _wakes.update(sig=sig, goals={k: frozenset(v) for k, v in by.items()})
+        goals = _wakes["goals"]
+    if thread is not None:
+        return goals.get(thread, frozenset())
+    return frozenset().union(*goals.values()) if goals else frozenset()
+
+
+def _as_events(d: dict, blocks: list, wakes) -> tuple:
+    """A user message's text blocks that the harness wrote, as one event
+    (with its raw text), and the blocks left over. (None, blocks) for the
+    owner's own words."""
+    if d.get("type") != "user":
+        return None, blocks
+    texts = [b for b in blocks if b["type"] == "text"]
+    if not texts:
+        return None, blocks
+    raw = "\n\n".join(b.get("text", "") for b in texts)
+    ev = harness_event(raw, wakes)
+    if ev is None:
+        return None, blocks
+    ev["raw"] = raw
+    return ev, [b for b in blocks if b["type"] != "text"]
+
+
+def load_transcript(session_id: str, cursor: int | None = None,
+                    thread: str | None = None) -> dict:
     """The transcript's messages. With `cursor` (a byte offset a previous
     answer returned), only those written since: the page polls the open
     thread every four seconds and used to take the whole file each time."""
@@ -815,6 +934,7 @@ def load_transcript(session_id: str, cursor: int | None = None) -> dict:
             return {"error": "no transcript found for this session"}
         entries = _entries_of(lines)
     messages = []
+    wakes = wake_goals(thread)
     for d in entries:
         msg = d.get("message") or {}
         blocks = _block_list(msg.get("content"))
@@ -822,6 +942,11 @@ def load_transcript(session_id: str, cursor: int | None = None) -> dict:
         # not the owner speaking: no bubble, and no new turn.
         if d.get("isMeta"):
             blocks = [b for b in blocks if b["type"] != "text"]
+        # Nor is what the harness says as the user: a line of its own.
+        ev, blocks = _as_events(d, blocks, wakes)
+        if ev is not None:
+            messages.append({"role": "system", "ts": d.get("timestamp", ""),
+                             "blocks": [], "event": ev})
         if not blocks:
             continue
         item = {"role": d["type"], "ts": d.get("timestamp", ""), "blocks": blocks}
@@ -868,7 +993,7 @@ def load_thread(key: str, held: str, cursor: int) -> dict:
     if not sid:
         data = {"session_id": "", "messages": [], "cursor": 0, "reset": moved}
     else:
-        data = load_transcript(sid, 0 if moved else max(0, cursor))
+        data = load_transcript(sid, 0 if moved else max(0, cursor), thread=key)
         if data.get("error") and entry.get("pending"):
             data = {"session_id": sid, "messages": [], "cursor": 0}
         data.update(session_id=sid, reset=moved)
@@ -2640,6 +2765,26 @@ PAGE = r"""<!doctype html>
                    list-style: none; }
   .cmeta summary::-webkit-details-marker { display: none; }
   .cmeta .usage { font-size: var(--fs-2xs); }
+  /* what the harness said as the user: one centred line, opening onto its raw text */
+  .cev { margin: 0 auto; max-width: 92%; width: fit-content; min-width: 0; }
+  .cev > summary { display: flex; align-items: center; gap: var(--sp-2); list-style: none; cursor: pointer;
+                   min-height: 28px; padding: var(--sp-05) var(--sp-25); border-radius: var(--r-pill);
+                   border: 1px solid var(--line); background: var(--fill-1); color: var(--muted);
+                   font-family: var(--sans); font-size: var(--fs-sm); transition: background-color var(--t-fast); }
+  .cev > summary::-webkit-details-marker { display: none; }
+  .cev > summary:hover { background: var(--fill-2); }
+  .cev .evmark { flex: none; width: 16px; height: 16px; border-radius: 50%; display: inline-grid;
+                 place-items: center; font-size: var(--fs-2xs); font-weight: var(--fw-semi);
+                 background: var(--fill-2); color: var(--quiet); }
+  .cev.ok .evmark { background: var(--ok-soft); color: var(--ok); }
+  .cev.bad .evmark { background: var(--bad-soft); color: var(--bad); }
+  .cev.wake .evmark { background: var(--ok-soft); color: var(--ok); }
+  .cev .evtext { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cev .evtime { flex: none; font-family: var(--mono); font-size: var(--meta-fs); color: var(--quiet);
+                 font-variant-numeric: tabular-nums; }
+  .cev[open] > summary { color: var(--ink); }
+  .cev .evraw { margin: var(--sp-1) 0 0; max-height: 300px; overflow: auto; font-size: var(--fs-xs);
+                white-space: pre-wrap; overflow-wrap: anywhere; }
   /* a run of tool calls: one line, unfolding with its height animated */
   .ctools { display: grid; grid-template-rows: auto 0fr;
             transition: grid-template-rows var(--t-fold) var(--ease); }
@@ -5489,6 +5634,15 @@ function chatItems(messages) {
   messages.forEach((m, i) => {
     const blocks = m.blocks || [];
     const at = m.ts ? Date.parse(m.ts) : NaN;
+    // What the harness said as the user (load_transcript's harness_event):
+    // one quiet line, never the owner's bubble, and no turn of theirs -- the
+    // calls that follow it are a line of their own, after it, so the thread
+    // still reads in order.
+    if (m.event) {
+      items.push({kind: "event", id: `${i}.e`, role: "system", ts: m.ts, event: m.event});
+      group = null;
+      if (!blocks.length) return;
+    }
     // The owner speaking starts a new turn, and so a new tools line -- not
     // a message that also carries a result (an interruption's note).
     if (m.role === "user" && blocks.some(b => b.type === "text")
@@ -5722,7 +5876,19 @@ function attachRow(files) {
   if (!files || !files.length) return "";
   return `<div class="atts">${files.map(f => attachHtml(f)).join("")}</div>`;
 }
+// A line the harness wrote: its mark, what it was, the time; it opens onto
+// the raw text it stands for.
+const EVENT_MARK = {ok: "✓", bad: "!", info: "•", wake: "⏱", resume: "↻"};
+function eventHtml(it) {
+  const e = it.event || {};
+  const st = EVENT_MARK[e.status] ? e.status : "info";
+  const sum = e.summary ? ` · <span class="evwhat">${esc(e.kind === "notify" ? "“" + e.summary + "”" : e.summary)}</span>` : "";
+  return `<details class="cev ${st}"><summary><span class="evmark" aria-hidden="true">${EVENT_MARK[st]}</span>` +
+    `<span class="evtext"><span class="evlabel">${esc(e.label || "")}</span>${sum}</span>` +
+    `<span class="evtime">${esc(chatTime(it.ts))}</span></summary><pre class="evraw">${esc(e.raw || "")}</pre></details>`;
+}
 function chatHtml(it) {
+  if (it.kind === "event") return eventHtml(it);
   if (it.kind === "bubble") {
     const when = esc(chatTime(it.ts));
     const meta = it.usage
@@ -5779,6 +5945,9 @@ function liveLine(items, live) {
   for (let i = items.length - 1; i >= 0; i--) {
     if (items[i].kind === "tools") return items[i].t0 >= since || isNaN(items[i].t0) ? items[i].id : null;
     if (items[i].role === "user") return null;
+    // A wake-up or a resume starts a turn of its own, as the owner's words
+    // do; a job's notification does not (it lands inside a turn).
+    if (items[i].kind === "event" && items[i].event && items[i].event.kind !== "notify") return null;
   }
   return null;
 }
@@ -5802,7 +5971,7 @@ function drawChat(msgs, messages, sessionId, files) {
     if (!div) {
       div = it.kind === "tools" ? toolsEl() : document.createElement("div");
       div.classList.add("citem");
-      div.classList.add(it.kind === "tools" ? "ctools" : "cbubble");
+      div.classList.add(it.kind === "tools" ? "ctools" : it.kind === "event" ? "cevent" : "cbubble");
       if (animate) {
         div.classList.add("enter");
         div.addEventListener("animationend", e => {
