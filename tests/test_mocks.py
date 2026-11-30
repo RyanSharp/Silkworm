@@ -406,11 +406,12 @@ globalThis.window = globalThis;
 globalThis.location = {origin: "http://dash", href: "http://dash/", search: "", pathname: "/"};
 globalThis.matchMedia = q => ({matches: false, addEventListener(){}, addListener(){}});
 const _posted = [];
+let _commentThread = "D1:1.1";
 let _answer = {ok: true, sandbox: "allow-scripts", projects: ["", "alpha", "beta"], mocks: []};
 globalThis.fetch = async (url, opts) => {
   if (opts && opts.method === "POST") {
     _posted.push([url, JSON.parse(opts.body)]);
-    if (url === "/api/mocks") return {json: async () => ({ok: true, thread: "D1:1.1"}), headers: {get: () => null}};
+    if (url === "/api/mocks") return {json: async () => ({ok: true, thread: _commentThread}), headers: {get: () => null}};
     return {json: async () => ({ok: true, ref: "r1"}), headers: {get: () => null}};
   }
   if (String(url).startsWith("/api/mocks")) return {status: 200, json: async () => _answer, headers: {get: () => null}};
@@ -456,8 +457,16 @@ process.on("unhandledRejection", () => {});
   out.query = deskQuery().toString();
   _el("mvtext").value = "Make the button bigger";
   await sendMockComment();
-  out.posted = _posted;
+  out.posted = _posted.slice();
   out.status = _el("mvstatus").textContent;
+  // The bot names no thread (it is now the operator's): nothing is sent,
+  // though the mock's record still names one.
+  _commentThread = "";
+  const before = _posted.length;
+  _el("mvtext").value = "Second note";
+  await sendMockComment();
+  out.blanked = _posted.slice(before);
+  out.blankStatus = _el("mvstatus").textContent;
   closeMock();
   out.closed = !_el("mockview").classList.contains("open") && _el("mvstage").innerHTML === "";
   console.log(JSON.stringify(out));
@@ -500,6 +509,9 @@ process.on("unhandledRejection", () => {});
           "agent-chosen title", posted[1][1].get("mock_comment") is True
           and "Newest" not in posted[1][1]["text"], posted)
     check("and says so", "sent" in out["status"], out["status"])
+    check("when the bot names no thread, the mock's own record is not used in its place",
+          [p[0] for p in out["blanked"]] == ["/api/mocks"] and "Saved" in out["blankStatus"],
+          (out["blanked"], out["blankStatus"]))
     check("closing stops the mock: its frame goes", out["closed"])
 
 

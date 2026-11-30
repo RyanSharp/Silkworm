@@ -7931,7 +7931,9 @@ async function sendMockComment() {
       r = await res.json();
     } catch (e) { r = {ok: false, error: "could not reach the dashboard"}; }
     if (!r.ok) { mvSay("Not saved: " + (r.error || "unknown")); return; }
-    const thread = r.thread || m.thread;
+    // Only the thread the bot names: it blanks one that is now the
+    // operator's, so the mock's own record must not stand in for it.
+    const thread = r.thread || "";
     if (thread) {
       // Your words and the mock's id -- never its title, which the agent
       // chose -- and sent without your grant (mock_comment; see /api/send).
