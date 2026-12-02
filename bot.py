@@ -399,17 +399,36 @@ def repo_guard(cwd, progress=None):
 #: branch has to know about all of them. See checkout_in_use.
 _checkout_users: dict[str, int] = {}
 _checkout_users_guard = threading.Lock()
+#: Checkouts a landing has switched to their base right now (see
+#: switched_checkout), and the condition turns wait on until they are back.
+_switched_checkouts: set[str] = set()
+_checkout_switched = threading.Condition(_checkout_users_guard)
+
+
+def _under(path: str, roots) -> bool:
+    p = Path(path)
+    return any(p == Path(r) or Path(r) in p.parents for r in roots)
 
 
 @contextlib.contextmanager
 def using_checkout(cwd):
-    """Count a turn as working in `cwd` for as long as it runs."""
+    """Count a turn as working in `cwd` for as long as it runs.
+
+    A turn starting in a checkout a landing has switched to its base waits
+    until it is back on its own branch. Ordinary turns already wait on
+    repo_guard; the operator's takes none, and without this could start on the
+    base and have the branch switched back under it mid-turn.
+    """
     try:
         path = str(Path(cwd).resolve())
     except Exception:
         yield
         return
-    with _checkout_users_guard:
+    with _checkout_switched:
+        if _under(path, _switched_checkouts):
+            log.info("waiting for a landing to put %s back on its branch", path)
+        while _under(path, _switched_checkouts):
+            _checkout_switched.wait()
         _checkout_users[path] = _checkout_users.get(path, 0) + 1
     try:
         yield
@@ -420,6 +439,30 @@ def using_checkout(cwd):
                 _checkout_users[path] = left
             else:
                 _checkout_users.pop(path, None)
+
+
+@contextlib.contextmanager
+def switched_checkout(repo):
+    """Hold turns out of `repo` while a landing has it switched to its base.
+
+    Taken by merge.land (its `hold`) before it last asks checkout_in_use and
+    let go once the checkout is back, so no turn of ours can start between
+    that ask and the switch, or while it lasts. Turns already running were
+    counted by the ask, which refuses the switch.
+    """
+    try:
+        path = str(Path(repo).resolve())
+    except Exception:
+        yield
+        return
+    with _checkout_switched:
+        _switched_checkouts.add(path)
+    try:
+        yield
+    finally:
+        with _checkout_switched:
+            _switched_checkouts.discard(path)
+            _checkout_switched.notify_all()
 
 
 def checkout_in_use(repo, cwds=None) -> str | None:
@@ -7527,7 +7570,8 @@ def land_if_ready(task: dict, approved: bool = False) -> dict:
                                     on_merge=on_merge,
                                     generated=list(proj.get("generated") or []),
                                     ci_gate=gate,
-                                    switch=lambda: checkout_in_use(cwd))
+                                    switch=lambda: checkout_in_use(cwd),
+                                    hold=lambda: switched_checkout(cwd))
     finally:
         worktrees.release(here)
     result = {**result, "eligible": True, "branch": branch}

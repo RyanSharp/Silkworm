@@ -33,9 +33,11 @@ It refuses rather than guesses: a dirty checkout, a conflicting rebase or a
 missing test command all stop the landing and hand it back with a reason.
 """
 
+import contextlib
 import functools
 import logging
 import subprocess
+import time
 from pathlib import Path
 
 import branches
@@ -212,7 +214,7 @@ def _cleans_ci_branch(fn):
 @_cleans_ci_branch
 def land(worktree, repo, branch: str, base: str, run_tests,
          publish: bool = False, on_merge=None, generated=None,
-         ci_gate=None, switch=None) -> dict:
+         ci_gate=None, switch=None, hold=None) -> dict:
     """Rebase, retest, fast-forward, retest, and revert if that broke it.
 
     `run_tests(cwd)` is injected so the caller owns what "the tests" means and
@@ -251,6 +253,14 @@ def land(worktree, repo, branch: str, base: str, run_tests,
     failing main was refused there with nothing anyone could do but switch
     by hand. If going back fails, the checkout is left on the base and the
     result says so (`returned` False).
+
+    `hold()` is a context manager held from just before that last ask until
+    the checkout is back on its own branch: the caller's way of keeping new
+    work out of it while it is on the base -- turns that take no repo_guard,
+    the operator's, wait on it. A `claude` session a person starts there in
+    that time is beyond any lock, so `switch()` is asked once more before
+    going back; if something is in it now, it is left on the base rather than
+    switched under it, and the result says so (`returned` False).
     """
     # Tracked changes only. Running the suite leaves build droppings --
     # __pycache__, .pytest_cache, coverage files -- in the very checkout it
@@ -449,7 +459,18 @@ def land(worktree, repo, branch: str, base: str, run_tests,
     # Only now, with everything that can happen outside the checkout done:
     # the CI wait above lets go of it, and a turn let back into its own
     # checkout must find it on its own branch, not on the base. Asked again,
-    # because that wait is long enough for someone to have started using it.
+    # because that wait is long enough for someone to have started using it --
+    # inside `hold`, so nothing of ours can start between the ask and the
+    # switch, or while it is switched.
+    with (hold() if hold else contextlib.nullcontext()):
+        return _switched_merge(repo, branch, base_name, before, run_tests,
+                               publish, on_merge, generated, ci_record,
+                               ci_note, home, switch)
+
+
+def _switched_merge(repo, branch, base_name, before, run_tests, publish,
+                    on_merge, generated, ci_record, ci_note, home, switch):
+    """land()'s steps 4-6 in a checkout switched from `home` to the base."""
     refusal = _may_switch(repo, home, base_name, switch)
     if refusal:
         return {**refusal, "base": base_name}
@@ -467,7 +488,7 @@ def land(worktree, repo, branch: str, base: str, run_tests,
         out = _merge(repo, branch, base_name, before, run_tests, publish,
                      on_merge, generated, ci_record, ci_note, home=home)
     finally:
-        back = _go_back(repo, home, base_name)
+        back = _go_back(repo, home, base_name, switch)
         note = back.pop("note")
         if out is not None:
             out.update(back)
@@ -532,8 +553,50 @@ def _checkout(repo, ref: str):
         return subprocess.CompletedProcess([], 1, "", f"git checkout {ref}: {exc}")
 
 
-def _go_back(repo, home: str, base_name: str) -> dict:
-    """Return a switched checkout to `home`; say so if it could not be."""
+#: How long going back waits for whatever is in a switched checkout to leave
+#: before leaving it on the base instead: GO_BACK_TRIES asks, GO_BACK_WAIT_S
+#: apart. Long enough for the bot's own passers-by -- a thread summary runs
+#: `claude -p` in a task's home checkout for up to 90 seconds -- and for a
+#: ps/lsof race that read as "could not check" to read again; a person's own
+#: session is still there at the end.
+GO_BACK_TRIES = 19
+GO_BACK_WAIT_S = 10.0
+
+
+def _still_in_use(switch) -> str | None:
+    """What is in the checkout once anything passing through has gone."""
+    why = None
+    for n in range(max(1, GO_BACK_TRIES)):
+        if n:
+            time.sleep(GO_BACK_WAIT_S)
+        try:
+            why = switch()
+        except Exception as exc:
+            why = f"could not tell whether it is in use ({exc})"
+        if not why:
+            return None
+    return why
+
+
+def _go_back(repo, home: str, base_name: str, switch=None) -> dict:
+    """Return a switched checkout to `home`; say so if it could not be.
+
+    Not if someone started working in it while it was on the base and is
+    still there after waiting (see GO_BACK_TRIES): switching then would move
+    the ground under them, the very thing `switch()` exists to prevent. Not
+    knowing, for that long, counts as in use, as it does before switching.
+    """
+    if switch is not None:
+        why = _still_in_use(switch)
+        if why:
+            log.error("not putting %s back on %r after landing: %s",
+                      repo, home, why)
+            return {"switched_from": home, "returned": False,
+                    "note": f"The checkout was on {home!r} and was switched to "
+                            f"{base_name!r} for the landing, but was NOT put "
+                            f"back, so it is left on {base_name!r}: something "
+                            f"started in it meanwhile ({why}). Check it out "
+                            f"again yourself once that is done."}
     co = _checkout(repo, home)
     if co.returncode == 0 and \
             _git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip() == home:

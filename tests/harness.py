@@ -133,6 +133,9 @@ STAND_INS = {
     # land_if_ready asks whether a checkout parked off its base is in use
     # before switching it; a test that started no turn there has none.
     "checkout_in_use": lambda: (lambda repo, cwds=None: None),
+    # ...and holds turns out of it while switched; a test with none to hold
+    # out holds nothing.
+    "switched_checkout": lambda: (lambda repo: contextlib.nullcontext()),
 }
 
 

@@ -9,6 +9,7 @@ is still refused.
 Run by tests/run.py with every other tests/test_*.py; see tests/harness.py."""
 
 from harness import *  # noqa: F401,F403
+import contextlib
 
 
 def _mondays_rig():
@@ -88,8 +89,9 @@ def test_a_clean_checkout_on_another_branch_is_switched_and_put_back():
     check("the result says it switched and put it back",
           r.get("switched_from") == "android-1.0" and r.get("returned") is True
           and "put back" in r.get("detail", ""), str(r)[:300])
-    check("whether it was in use was asked before the suite and again before switching",
-          len(asked) == 2, str(asked))
+    check("whether it was in use was asked before the suite, before switching, "
+          "and before switching back",
+          len(asked) == 3, str(asked))
 
 
 def test_a_switched_landing_that_breaks_main_is_reset_and_put_back():
@@ -206,7 +208,8 @@ def test_checkout_in_use_sees_turns_and_claude_sessions():
     root = Path(tempfile.mkdtemp())
     repo = root / "repo"; (repo / "android").mkdir(parents=True)
     other = root / "other"; other.mkdir()
-    ns = lift("_checkout_users", "_checkout_users_guard", "using_checkout",
+    ns = lift("_checkout_users", "_checkout_users_guard", "_switched_checkouts",
+              "_checkout_switched", "_under", "using_checkout",
               "checkout_in_use", threading=threading)
     use, in_use = ns["using_checkout"], ns["checkout_in_use"]
 
@@ -242,6 +245,8 @@ def test_landing_and_turns_are_wired_to_the_in_use_check():
     land = src[src.index("def land_if_ready("):src.index("_landing_serial: dict")]
     check("land_if_ready hands merge.land the switch hook",
           "switch=lambda: checkout_in_use(cwd)" in land)
+    check("and the hold that keeps turns out while it is switched",
+          "hold=lambda: switched_checkout(cwd)" in land)
     check("both turn paths count themselves in their checkout",
           src.count("with lock, guard, using_checkout(cwd):") == 2)
 
@@ -315,3 +320,131 @@ def test_a_switched_landing_checkpoints_the_branch_to_go_back_to():
           '"switched_from": switched_from' in src
           and '"switched_from", "returned")' in src
           and "+ _switched_note(landing)" in src)
+
+
+def test_a_session_started_on_the_base_is_not_switched_back_under():
+    import merge as M, verify as V
+    print("\nsomething started in the checkout while it was on the base: left there")
+    root, repo, g, fix = _mondays_rig()
+    wt, name = fix()
+    state = {"on_base": False, "held": []}
+
+    def tests(cwd):
+        if str(cwd) == str(repo):
+            state["on_base"] = True         # a person's claude starts here now
+        return V.run("true", cwd)
+
+    def switch():
+        return "a claude session is running in it (pid 42)" if state["on_base"] else None
+
+    @contextlib.contextmanager
+    def hold():
+        state["held"].append("in")
+        try:
+            yield
+        finally:
+            state["held"].append("out")
+
+    tries, wait = M.GO_BACK_TRIES, M.GO_BACK_WAIT_S
+    M.GO_BACK_TRIES, M.GO_BACK_WAIT_S = 3, 0
+    try:
+        r = M.land(wt, repo, name, "main", tests, generated=["Info.plist"],
+                   switch=switch, hold=hold)
+    finally:
+        M.GO_BACK_TRIES, M.GO_BACK_WAIT_S = tries, wait
+    check("the landing itself stands", r.get("landed") is True, str(r)[:300])
+    check("the checkout is left on main, not switched under the session",
+          _on(g, repo) == "main")
+    check("and the result says why, never that it was put back",
+          r.get("returned") is False and "NOT put back" in r.get("detail", "")
+          and "pid 42" in r["detail"], str(r.get("detail"))[:400])
+    check("the hold was taken and let go exactly once", state["held"] == ["in", "out"],
+          str(state["held"]))
+
+
+def test_a_hold_is_only_taken_to_switch():
+    import merge as M, verify as V
+    print("\nthe hold is taken around a switch, and let go when it is refused")
+    root, repo, g, fix = _mondays_rig()
+    wt, name = fix()
+    held = []
+
+    @contextlib.contextmanager
+    def hold():
+        held.append("in")
+        try:
+            yield
+        finally:
+            held.append("out")
+
+    answers = iter([None, "1 turn running in it"])
+    r = M.land(wt, repo, name, "main", lambda c: V.run("true", c),
+               generated=["Info.plist"], switch=lambda: next(answers), hold=hold)
+    check("refused at the last ask", r["stage"] == "base-branch", str(r)[:300])
+    check("the hold was taken for that ask and let go", held == ["in", "out"], str(held))
+
+
+def test_turns_wait_while_a_landing_has_their_checkout_switched():
+    print("\na turn starting in a switched checkout waits until it is back")
+    import threading
+    root = Path(tempfile.mkdtemp())
+    repo = root / "repo"; (repo / "android").mkdir(parents=True)
+    other = root / "repo-old"; other.mkdir()
+    ns = lift("_checkout_users", "_checkout_users_guard", "_switched_checkouts",
+              "_checkout_switched", "_under", "using_checkout",
+              "switched_checkout", "checkout_in_use", threading=threading)
+    use, switched, in_use = (ns["using_checkout"], ns["switched_checkout"],
+                             ns["checkout_in_use"])
+    started = threading.Event()
+
+    def turn(where):
+        with use(where):
+            started.set()
+
+    with switched(repo):
+        t = threading.Thread(target=turn, args=(repo / "android",), daemon=True)
+        t.start()
+        check("a turn below it does not start while it is switched",
+              not started.wait(0.3))
+        check("and is not counted as in use while it waits",
+              in_use(repo, cwds={}) is None)
+        sib = threading.Event()
+        threading.Thread(target=lambda: (use(other).__enter__(), sib.set()),
+                         daemon=True).start()
+        check("a turn in a sibling with a similar name is not held", sib.wait(2))
+    check("it starts once the checkout is back", started.wait(2))
+    t.join(2)
+    check("and its count is gone when it ends", in_use(repo, cwds={}) is None)
+
+
+def test_something_passing_through_does_not_strand_the_checkout():
+    import merge as M, verify as V
+    print("\na summary or a ps race in a switched checkout is waited out, not obeyed")
+    root, repo, g, fix = _mondays_rig()
+    wt, name = fix()
+    state = {"on_base": False}
+    # The bot's own thread summary, then an lsof race: both gone a moment later.
+    passing = iter(["a claude session is running in it (pid 7)",
+                    "could not check for claude sessions running in it"])
+
+    def tests(cwd):
+        if str(cwd) == str(repo):
+            state["on_base"] = True
+        return V.run("true", cwd)
+
+    def switch():
+        return next(passing, None) if state["on_base"] else None
+
+    tries, wait = M.GO_BACK_TRIES, M.GO_BACK_WAIT_S
+    M.GO_BACK_TRIES, M.GO_BACK_WAIT_S = 5, 0
+    try:
+        r = M.land(wt, repo, name, "main", tests, generated=["Info.plist"],
+                   switch=switch)
+    finally:
+        M.GO_BACK_TRIES, M.GO_BACK_WAIT_S = tries, wait
+    check("the landing stands", r.get("landed") is True, str(r)[:300])
+    check("and the checkout is put back once they have gone",
+          _on(g, repo) == "android-1.0" and r.get("returned") is True,
+          str(r.get("detail"))[:300])
+    check("the go-back waits long enough for a 90-second summary",
+          (M.GO_BACK_TRIES - 1) * M.GO_BACK_WAIT_S >= 90 + M.GO_BACK_WAIT_S)
