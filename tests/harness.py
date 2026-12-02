@@ -13,6 +13,10 @@ This file holds what the test files share: check() and its tallies, lift()
 and what it needs, discovery, and the fixtures more than one test file uses.
 Each test file starts `from harness import *` and gets all of it, underscored
 names included. A fixture only one file uses lives in that file.
+
+Scratch goes through tempfile (mkdtemp and friends), never a fixed path:
+tests/run.py points tempfile -- and TMPDIR, for every child process -- at one
+silkworm-tests-* root per run and removes it when the run ends, pass or fail.
 """
 
 import ast

@@ -2441,3 +2441,88 @@ def test_refile_is_routed_guarded_and_on_the_cli():
     cli = (BASE / "bin" / "silkworm").read_text()
     check("the CLI has it, through the same action",
           '"refile":  ("refile",  {"--notes": "notes"}, ()),' in cli)
+
+
+# --- a released checkout takes its Xcode build output with it ----------------
+# Each task checkout of an iOS project leaves a `<Project>-<hash>` folder of
+# several GB in Xcode's DerivedData, and nothing removed them: 129 GB on the
+# mini for task copies that no longer existed. Matching goes by the folder's own
+# info.plist (WorkspacePath), so the user's checkout and a sibling task's --
+# including one whose path merely starts the same -- are never touched.
+
+def test_released_checkout_drops_its_derived_data():
+    import plistlib
+    import worktrees as W
+    print("\nreleasing a task checkout removes its DerivedData, and nothing else")
+    root = Path(tempfile.mkdtemp())
+    saved = W.ROOT, W.DERIVED_DATA
+    W.ROOT, W.DERIVED_DATA = root / "wts", root / "DerivedData"
+    try:
+        repo = root / "repo"; repo.mkdir()
+        def git(cwd, *a): return subprocess.run(["git", *a], cwd=str(cwd),
+                                                capture_output=True, text=True)
+        git(repo, "init", "-q", "-b", "main")
+        git(repo, "config", "user.email", "t@t"); git(repo, "config", "user.name", "t")
+        (repo / "a.txt").write_text("base\n")
+        git(repo, "add", "-A"); git(repo, "commit", "-qm", "base")
+        wt = W.create(repo, "tsk_dd1", fetch=False)
+        wt2 = W.create(repo, "tsk_dd12", fetch=False)     # tsk_dd1's path is a prefix of this one
+        check("two task checkouts made", wt is not None and wt2 is not None)
+
+        def built(name, workspace):
+            d = W.DERIVED_DATA / name
+            (d / "Build" / "Products").mkdir(parents=True)
+            (d / "Build" / "Products" / "App.app").write_text("x" * 100)
+            if workspace is not None:
+                (d / "info.plist").write_bytes(plistlib.dumps({"WorkspacePath": workspace}))
+            return d
+
+        ours = built("App-aaaa", str(wt / "ios" / "App.xcodeproj"))
+        ours_root = built("Other-bbbb", str(wt))
+        sibling = built("App-cccc", str(wt2 / "ios" / "App.xcodeproj"))
+        users = built("App-dddd", str(repo / "ios" / "App.xcodeproj"))
+        unknown = built("App-eeee", None)
+        relative = built("App-hhhh", "ios/App.xcodeproj")
+        (wt / "ios").mkdir()
+        shared = W.DERIVED_DATA / "ModuleCache.noindex"; shared.mkdir()
+        check("found are exactly the released checkout's",
+              sorted(p.name for p in W.derived_data_for(wt)) == ["App-aaaa", "Other-bbbb"],
+              str(W.derived_data_for(wt)))
+
+        # A dirty checkout is kept, and so is everything it built.
+        (wt / "wip.txt").write_text("unfinished\n")
+        removed, _ = W.release(wt)
+        check("a dirty checkout stays, with its DerivedData", not removed and ours.exists()
+              and ours_root.exists())
+        (wt / "wip.txt").unlink()
+
+        here = os.getcwd()
+        os.chdir(wt)                # where a relative path would resolve into the checkout
+        try:
+            seen_from_inside = sorted(p.name for p in W.derived_data_for(wt))
+        finally:
+            os.chdir(here)
+        check("a relative WorkspacePath is not read against the current directory",
+              seen_from_inside == ["App-aaaa", "Other-bbbb"], str(seen_from_inside))
+        removed, note = W.release(wt)
+        check("the clean checkout is released", removed and not wt.exists(), note)
+        check("its DerivedData is gone", not ours.exists() and not ours_root.exists())
+        check("a sibling task's whose path starts the same is kept", sibling.exists())
+        check("the user's own checkout's is kept", users.exists())
+        check("a folder with no info.plist is kept", unknown.exists())
+        check("a relative WorkspacePath matches nothing", relative.exists())
+        check("Xcode's shared caches are kept", shared.exists())
+
+        # A checkout already gone (deleted by hand, or a restart) still sheds it.
+        again = built("App-ffff", str(wt / "ios" / "App.xcodeproj"))
+        check("releasing an already-gone checkout drops what it left", W.release(wt)[0]
+              and not again.exists())
+
+        # The read-only scratch checkout basered runs a base commit's suite in.
+        scratch = W.ROOT / "repo--base--x"
+        git(repo, "worktree", "add", "-q", "--detach", str(scratch))
+        built_s = built("App-gggg", str(scratch / "ios" / "App.xcodeproj"))
+        check("a dropped scratch checkout takes its DerivedData too",
+              W.drop_scratch(repo, scratch) and not built_s.exists() and sibling.exists())
+    finally:
+        W.ROOT, W.DERIVED_DATA = saved

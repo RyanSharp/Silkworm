@@ -39,6 +39,13 @@ log = logging.getLogger("silkworm.worktrees")
 #: task that thinks it is looking at its own project.
 ROOT = Path.home() / "workspace" / ".worktrees"
 
+#: Where Xcode puts a project's build output: one `<Project>-<hash>` folder per
+#: checkout, named for nothing a person would recognise. A task checkout of an
+#: iOS project leaves several GB here, and nothing else ever removes it once
+#: the checkout is gone -- 129 GB of folders for task copies that no longer
+#: existed, before release() started taking them with it.
+DERIVED_DATA = Path.home() / "Library" / "Developer" / "Xcode" / "DerivedData"
+
 BRANCH_PREFIX = "silkworm/"
 SEP = "--"          # repo name and task id both contain '-' and '_'
 
@@ -264,6 +271,62 @@ def attach(repo, task_id: str, branch: str, label: str = "land",
     return path
 
 
+def _real(path) -> str:
+    import os
+    return os.path.realpath(str(path))
+
+
+def derived_data_for(worktree, root=None) -> list[Path]:
+    """The DerivedData folders Xcode built for projects inside `worktree`.
+
+    Read from each folder's own info.plist (WorkspacePath), never guessed from
+    its name: the hash in the name is Xcode's business, and a folder belonging
+    to the user's own checkout -- or to a sibling task's -- must never match.
+    Folders without a readable info.plist are left alone, as are Xcode's shared
+    caches (ModuleCache.noindex and friends) and anything that is not a plain
+    directory.
+    """
+    import plistlib
+    root = Path(root or DERIVED_DATA)
+    mine = _real(worktree).rstrip("/")
+    if not mine or mine == "/":
+        return []
+    found = []
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        return []
+    for d in entries:
+        if d.is_symlink() or not d.is_dir() or d.name.endswith(".noindex"):
+            continue
+        try:
+            with open(d / "info.plist", "rb") as f:
+                where = plistlib.load(f).get("WorkspacePath")
+        except (OSError, ValueError, plistlib.InvalidFileException):
+            continue
+        if not isinstance(where, str) or not where.startswith("/"):
+            continue                # Xcode writes absolute paths; anything else is not ours
+        w = _real(where)
+        if w == mine or w.startswith(mine + "/"):
+            found.append(d)
+    return found
+
+
+def drop_derived_data(worktree, root=None) -> list[Path]:
+    """Remove what derived_data_for finds. Only once the checkout itself is gone.
+
+    Called after the worktree has been removed, so nothing can be building into
+    these folders any more. Returns what was removed.
+    """
+    gone = []
+    for d in derived_data_for(worktree, root):
+        shutil.rmtree(d, ignore_errors=True)
+        if not d.exists():
+            gone.append(d)
+            log.info("removed DerivedData %s for released checkout %s", d.name, worktree)
+    return gone
+
+
 def drop_scratch(repo, path) -> bool:
     """Remove a detached checkout that was only ever read, whatever is in it.
 
@@ -276,11 +339,15 @@ def drop_scratch(repo, path) -> bool:
     path = Path(path)
     if not path.exists():
         return True
+    where = _real(path)
     r = _git(repo, "worktree", "remove", "--force", str(path))
     if r.returncode != 0:
         shutil.rmtree(path, ignore_errors=True)
         _git(repo, "worktree", "prune")
-    return not path.exists()
+    if path.exists():
+        return False
+    drop_derived_data(where)
+    return True
 
 
 def main_repo(worktree) -> Path | None:
@@ -547,6 +614,7 @@ def release(worktree, delete_empty_branch: bool = True) -> tuple[bool, str]:
     """
     path = Path(worktree)
     if not path.exists():
+        drop_derived_data(path)      # gone already; its build output need not stay
         return True, ""
     branch = branch_of(path)
     if is_dirty(path):
@@ -557,6 +625,7 @@ def release(worktree, delete_empty_branch: bool = True) -> tuple[bool, str]:
     # What is left is regenerated build output, which `worktree remove` would
     # otherwise refuse over. Put it back as committed first; nothing else.
     discard_generated(path)
+    where = _real(path)
     if repo:
         r = _git(repo, "worktree", "remove", str(path))
         if r.returncode != 0:
@@ -564,6 +633,11 @@ def release(worktree, delete_empty_branch: bool = True) -> tuple[bool, str]:
             return False, f"could not be removed: `{path}`"
     else:
         shutil.rmtree(path, ignore_errors=True)
+        if path.exists():
+            return False, f"could not be removed: `{path}`"
+    # The checkout is gone; its Xcode build output would otherwise outlive it
+    # by months, several GB at a time.
+    drop_derived_data(where)
     if made:
         return True, f"branch `{branch}` ({made} commit{'s' if made != 1 else ''})"
     # A branch with nothing on it is not work, it is litter. Left alone they

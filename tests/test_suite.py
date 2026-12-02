@@ -81,3 +81,122 @@ def test_every_test_runs():
     missing = sorted(set(defined) - {fn.__name__ for fn in discover()})
     check("every test_* defined in this file is discovered and run", not missing,
           f"never runs: {', '.join(missing)} — defined below the __main__ guard?")
+
+
+# --- the run's scratch is removed, however the run ends ----------------------
+# The suite made thousands of temp folders, git repos and fake stores and
+# removed almost none: ~30 GB in /var/folders on the mini, ~10 GB a day.
+# tests/run.py now gives the whole run one root and removes it at the end. These
+# run the real run.main in a child, with a stand-in test list, and look for the
+# root afterwards -- after a pass, a failed check, an exception, sys.exit, a
+# SIGTERM and a Ctrl-C.
+
+_SCRATCH_DRIVER = r'''
+import os, subprocess, sys, tempfile, time
+sys.path.insert(0, sys.argv[1])
+import harness, run
+mode = sys.argv[2]
+
+def test_scratch():
+    d = tempfile.mkdtemp()
+    open(os.path.join(d, "f"), "w").write("x")
+    child = subprocess.run([sys.executable, "-c", "import tempfile; print(tempfile.mkdtemp())"],
+                           capture_output=True, text=True).stdout.strip()
+    import worktrees
+    print("ROOT", tempfile.gettempdir(), flush=True)
+    print("MADE", d, flush=True)
+    print("CHILD", child, flush=True)
+    print("WT", worktrees.ROOT, worktrees.DERIVED_DATA, flush=True)
+    if mode == "fail":
+        harness.check("a failing check", False)
+    elif mode == "raise":
+        raise RuntimeError("boom")
+    elif mode == "exit":
+        sys.exit(0)
+    elif mode == "wait":
+        print("WAITING", flush=True)
+        time.sleep(60)
+
+harness.collect = lambda: ([test_scratch], [])
+sys.exit(run.main([]))
+'''
+
+
+def _scratch_run(mode, sig=None):
+    import signal as _signal
+    drv = Path(tempfile.mkdtemp()) / "driver.py"
+    drv.write_text(_SCRATCH_DRIVER)
+    p = subprocess.Popen([sys.executable, str(drv), str(TESTS), mode],
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    lines = []
+    if sig is not None:
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            line = p.stdout.readline()
+            if not line:
+                break
+            lines.append(line)
+            if line.startswith("WAITING"):
+                p.send_signal(sig)
+                break
+    try:
+        out, _ = p.communicate(timeout=60)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        out, _ = p.communicate()
+    out = "".join(lines) + (out or "")
+    seen = {}
+    for line in out.splitlines():
+        k, _, v = line.partition(" ")
+        if k in ("ROOT", "MADE", "CHILD", "WT"):
+            seen[k] = v
+    return p.returncode, seen, out
+
+
+def test_the_run_removes_its_scratch_however_it_ends():
+    import signal as _signal
+    print("\nthe run's temp root is gone afterwards: pass, failure, exception, exit, SIGTERM, Ctrl-C")
+    outer = Path(tempfile.gettempdir()).resolve()
+    cases = [("pass", None, 0), ("fail", None, 1), ("raise", None, 1), ("exit", None, 1),
+             ("wait", _signal.SIGTERM, None), ("wait", _signal.SIGINT, None)]
+    for mode, sig, want_rc in cases:
+        what = mode if sig is None else _signal.Signals(sig).name
+        rc, seen, out = _scratch_run(mode, sig)
+        root = seen.get("ROOT", "")
+        check(f"{what}: the test ran inside a fresh root", bool(root) and Path(root) != outer
+              and Path(root).name.startswith("silkworm-tests-"), out[-600:])
+        if not root:
+            continue
+        check(f"{what}: its folders, and a child process's, were made inside the root",
+              seen.get("MADE", "").startswith(root + "/") and seen.get("CHILD", "").startswith(root + "/"),
+              str(seen))
+        wt = seen.get("WT", "").split()
+        check(f"{what}: task worktrees and DerivedData point inside the root, not the real ones",
+              len(wt) == 2 and all(w.startswith(root + "/") for w in wt), str(seen))
+        check(f"{what}: the root is gone afterwards", not Path(root).exists(), root)
+        if want_rc is not None:
+            check(f"{what}: exits {want_rc}", rc == want_rc, f"rc={rc}\n{out[-600:]}")
+        else:
+            check(f"{what}: a signalled run does not exit green", rc != 0, f"rc={rc}")
+
+
+def test_a_killed_runs_root_is_removed_by_the_next():
+    import signal as _signal
+    import run as R
+    print("\na SIGKILLed run's root goes at the next run; nothing else does")
+    rc, seen, out = _scratch_run("wait", _signal.SIGKILL)
+    root = seen.get("ROOT", "")
+    check("a SIGKILLed run leaves its root (nothing can catch SIGKILL)",
+          bool(root) and Path(root).exists(), out[-400:])
+    tmp = Path(root).parent if root else Path(tempfile.mkdtemp())
+    foreign = tmp / (R.PREFIX + "noowner"); foreign.mkdir(exist_ok=True)
+    (foreign / "keep").write_text("x")
+    live = tmp / (R.PREFIX + "live"); live.mkdir(exist_ok=True)
+    (live / R.OWNER).write_text(str(os.getppid()))   # alive, and not this process
+    other = tmp / "not-ours"; other.mkdir(exist_ok=True)
+    (other / R.OWNER).write_text("999999")
+    gone = R.sweep_dead_roots(tmp)
+    check("the next run removes it", bool(root) and not Path(root).exists(), str(gone))
+    check("a root with no owner file is kept", foreign.exists())
+    check("a live run's root is kept", live.exists())
+    check("a folder not named like a root is kept", other.exists())
