@@ -140,6 +140,9 @@ STAND_INS = {
     # ...and holds turns out of it while switched; a test with none to hold
     # out holds nothing.
     "switched_checkout": lambda: (lambda repo: contextlib.nullcontext()),
+    # The cancel route stops a queued turn waiting out a landing if it has a
+    # handle there; a test that started no turn has none.
+    "RUNNING_TASKS": lambda: {},
 }
 
 

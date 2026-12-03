@@ -10,6 +10,8 @@ Run by tests/run.py with every other tests/test_*.py; see tests/harness.py."""
 
 from harness import *  # noqa: F401,F403
 import contextlib
+import time
+from claude_runner import ClaudeStopped
 
 
 def _mondays_rig():
@@ -209,8 +211,9 @@ def test_checkout_in_use_sees_turns_and_claude_sessions():
     repo = root / "repo"; (repo / "android").mkdir(parents=True)
     other = root / "other"; other.mkdir()
     ns = lift("_checkout_users", "_checkout_users_guard", "_switched_checkouts",
-              "_checkout_switched", "_under", "using_checkout",
-              "checkout_in_use", threading=threading)
+              "_checkout_switched", "_under", "_checkout_wait", "SWITCHED_WAIT_NOTE",
+              "using_checkout", "checkout_in_use", threading=threading,
+              RUNNING={}, RUNNING_TASKS={}, ClaudeStopped=ClaudeStopped)
     use, in_use = ns["using_checkout"], ns["checkout_in_use"]
 
     check("nothing running: free", in_use(repo, cwds={}) is None)
@@ -247,8 +250,9 @@ def test_landing_and_turns_are_wired_to_the_in_use_check():
           "switch=lambda: checkout_in_use(cwd)" in land)
     check("and the hold that keeps turns out while it is switched",
           "hold=lambda: switched_checkout(cwd)" in land)
-    check("both turn paths count themselves in their checkout",
-          src.count("with lock, guard, using_checkout(cwd):") == 2)
+    check("both turn paths count themselves in their checkout, stoppably",
+          "with lock, guard, using_checkout(cwd, progress, key, task_id):" in src
+          and "with lock, guard, using_checkout(cwd, progress, key, tid):" in src)
 
 
 def test_an_ignored_file_the_base_tracks_stops_the_switch():
@@ -391,8 +395,10 @@ def test_turns_wait_while_a_landing_has_their_checkout_switched():
     repo = root / "repo"; (repo / "android").mkdir(parents=True)
     other = root / "repo-old"; other.mkdir()
     ns = lift("_checkout_users", "_checkout_users_guard", "_switched_checkouts",
-              "_checkout_switched", "_under", "using_checkout",
-              "switched_checkout", "checkout_in_use", threading=threading)
+              "_checkout_switched", "_under", "_checkout_wait", "SWITCHED_WAIT_NOTE",
+              "using_checkout", "switched_checkout", "checkout_in_use",
+              threading=threading, RUNNING={}, RUNNING_TASKS={},
+              ClaudeStopped=ClaudeStopped)
     use, switched, in_use = (ns["using_checkout"], ns["switched_checkout"],
                              ns["checkout_in_use"])
     started = threading.Event()
@@ -415,6 +421,109 @@ def test_turns_wait_while_a_landing_has_their_checkout_switched():
     check("it starts once the checkout is back", started.wait(2))
     t.join(2)
     check("and its count is gone when it ends", in_use(repo, cwds={}) is None)
+
+
+def test_a_turn_held_by_a_switched_checkout_says_so_and_can_be_stopped():
+    print("\na turn waiting out a landing shows it, and !stop / cancel end the wait")
+    import threading
+    root = Path(tempfile.mkdtemp())
+    repo = root / "repo"; repo.mkdir()
+    running, running_tasks = {}, {}
+    ns = lift("_checkout_users", "_checkout_users_guard", "_switched_checkouts",
+              "_checkout_switched", "_under", "_checkout_wait", "SWITCHED_WAIT_NOTE",
+              "using_checkout", "switched_checkout", "checkout_in_use",
+              threading=threading, RUNNING=running, RUNNING_TASKS=running_tasks,
+              ClaudeStopped=ClaudeStopped)
+    use, switched, in_use = (ns["using_checkout"], ns["switched_checkout"],
+                             ns["checkout_in_use"])
+
+    class Progress:
+        def __init__(self):
+            self.notes = []
+
+        def update(self, text, force=False):
+            self.notes.append((text, force))
+
+    def turn(progress, key, tid, out):
+        try:
+            with use(repo, progress, key, tid):
+                out.append("ran")
+        except ClaudeStopped:
+            out.append("stopped")
+
+    with switched(repo):
+        # Stopped by thread key, as !stop and /release do.
+        p1, out1 = Progress(), []
+        t1 = threading.Thread(target=turn, args=(p1, "C:1", "tsk_a", out1), daemon=True)
+        t1.start()
+        deadline = time.time() + 2
+        while "C:1" not in running and time.time() < deadline:
+            time.sleep(0.01)
+        check("a waiting turn says why on its progress message",
+              any("landing" in n and "!stop" in n for n, _ in p1.notes), str(p1.notes))
+        check("forced past the throttle, so a note just before cannot swallow it",
+              all(f for _, f in p1.notes), str(p1.notes))
+        check("and stands in RUNNING and RUNNING_TASKS while it waits",
+              "C:1" in running and "tsk_a" in running_tasks)
+        running["C:1"].stop()
+        t1.join(2)
+        check("!stop ends the wait as a stopped turn, without running it",
+              out1 == ["stopped"], str(out1))
+        check("and takes it off the books", not running and not running_tasks)
+        check("a stopped wait never counted as in use", in_use(repo, cwds={}) is None)
+
+        # Stopped by task id, as the dashboard's cancel does.
+        p2, out2 = Progress(), []
+        t2 = threading.Thread(target=turn, args=(p2, "C:2", "tsk_b", out2), daemon=True)
+        t2.start()
+        deadline = time.time() + 2
+        while "tsk_b" not in running_tasks and time.time() < deadline:
+            time.sleep(0.01)
+        running_tasks["tsk_b"].stop()
+        t2.join(2)
+        check("cancelling the task ends it too", out2 == ["stopped"], str(out2))
+
+        # Something else already in RUNNING under the key is left alone.
+        other = object()
+        running["C:3"] = other
+        p3, out3 = Progress(), []
+        t3 = threading.Thread(target=turn, args=(p3, "C:3", "", out3), daemon=True)
+        t3.start()
+        deadline = time.time() + 2
+        while not p3.notes and time.time() < deadline:
+            time.sleep(0.01)
+    t3.join(2)
+    check("a turn that was not stopped runs once the checkout is back",
+          out3 == ["ran"], str(out3))
+    check("and an entry it did not put in RUNNING is not removed",
+          running.get("C:3") is other)
+
+    # A free checkout: no note, nothing registered.
+    p4, out4 = Progress(), []
+    running.clear()
+    turn(p4, "C:4", "tsk_d", out4)
+    check("a free checkout runs at once, silently, off the books",
+          out4 == ["ran"] and not p4.notes and not running and not running_tasks)
+
+
+def test_the_wait_can_be_ended_from_every_stop_path():
+    print("\nthe dashboard cancel and /release reach a turn waiting out a landing")
+    src = (BASE / "bot.py").read_text()
+    cancel = src[src.index("if target == tasks.CANCELLED and current == tasks.RUNNING:"):][:900]
+    check("cancelling a still-queued conversation turn stops its waiter",
+          "current == tasks.QUEUED and tid in RUNNING_TASKS" in cancel
+          and "stop_task(tid)" in cancel.split("tasks.QUEUED", 1)[1][:300])
+    release = src[src.index("def handle_release("):src.index("def handle_release(") + 5000]
+    check("/release takes only the handle it stopped off RUNNING",
+          "RUNNING.get(key) is handle" in release
+          and "\n    RUNNING.pop(key, None)" not in release)
+    use = src[src.index("def using_checkout("):src.index("def switched_checkout(")]
+    note = use.index("progress.update(SWITCHED_WAIT_NOTE")
+    check("the note is posted outside the checkout lock",
+          use.rfind("with _checkout_switched:", 0, note) < use.rfind("if waiter:", 0, note))
+    pm = src[src.index("class ProgressMessage"):src.index("def finalize", src.index("class ProgressMessage"))]
+    check("ProgressMessage.update can be forced past its throttle",
+          "force: bool = False" in pm and "not force and" in pm)
 
 
 def test_something_passing_through_does_not_strand_the_checkout():

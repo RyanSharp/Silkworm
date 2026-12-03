@@ -18,6 +18,7 @@ import signal
 import subprocess
 import sys
 import threading
+import types
 import time
 from datetime import datetime, timezone
 import urllib.request
@@ -410,26 +411,84 @@ def _under(path: str, roots) -> bool:
     return any(p == Path(r) or Path(r) in p.parents for r in roots)
 
 
+def _checkout_wait():
+    """Stands in for a turn's RunHandle while it waits out a switched checkout.
+
+    A landing holds the checkout for as long as its tests take, and the turn
+    has no child yet: without this in RUNNING, `!stop`, the dashboard's cancel
+    and /release all said nothing was running, and the wait could not be ended.
+    Has the one method they call, stop().
+    """
+    waiter = types.SimpleNamespace(stopped=False)
+
+    def stop() -> None:
+        with _checkout_switched:
+            waiter.stopped = True
+            _checkout_switched.notify_all()
+
+    waiter.stop = stop
+    return waiter
+
+
+#: What a turn held out of a switched checkout shows while it waits.
+SWITCHED_WAIT_NOTE = (":hourglass_flowing_sand: _Waiting for a landing to finish "
+                      "testing in this checkout and put it back on its branch… "
+                      "`!stop` to cancel._")
+
+
 @contextlib.contextmanager
-def using_checkout(cwd):
+def using_checkout(cwd, progress=None, key: str = "", task_id: str = ""):
     """Count a turn as working in `cwd` for as long as it runs.
 
     A turn starting in a checkout a landing has switched to its base waits
     until it is back on its own branch. Ordinary turns already wait on
     repo_guard; the operator's takes none, and without this could start on the
     base and have the branch switched back under it mid-turn.
+
+    While it waits it says so on `progress`, and stands in RUNNING under `key`
+    and RUNNING_TASKS under `task_id` (_checkout_wait), so it can be stopped:
+    then ClaudeStopped is raised, as a stopped turn would.
     """
     try:
         path = str(Path(cwd).resolve())
     except Exception:
         yield
         return
+    waiter = None
     with _checkout_switched:
         if _under(path, _switched_checkouts):
             log.info("waiting for a landing to put %s back on its branch", path)
-        while _under(path, _switched_checkouts):
-            _checkout_switched.wait()
-        _checkout_users[path] = _checkout_users.get(path, 0) + 1
+            waiter = _checkout_wait()
+            # Inside the thread lock at both call sites, so nothing else of
+            # this thread's is in RUNNING; setdefault all the same.
+            if key:
+                RUNNING.setdefault(key, waiter)
+            if task_id:
+                RUNNING_TASKS.setdefault(task_id, waiter)
+        else:
+            _checkout_users[path] = _checkout_users.get(path, 0) + 1
+    if waiter:
+        # Posted outside the lock: every turn entering or leaving any checkout
+        # takes it, and Slack can be slow. Forced past the progress throttle,
+        # or a "queued" or "waiting for another thread" note posted a moment
+        # earlier would swallow it.
+        if progress:
+            try:
+                progress.update(SWITCHED_WAIT_NOTE, force=True)
+            except Exception:
+                log.exception("could not post the switched-checkout wait note")
+        with _checkout_switched:
+            while _under(path, _switched_checkouts) and not waiter.stopped:
+                _checkout_switched.wait()
+            # Off the books under the same lock stop() takes, and the flag read
+            # after, so a stop that landed as the wait ended is not lost.
+            if RUNNING.get(key) is waiter:
+                RUNNING.pop(key, None)
+            if RUNNING_TASKS.get(task_id) is waiter:
+                RUNNING_TASKS.pop(task_id, None)
+            if waiter.stopped:
+                raise ClaudeStopped("stopped while waiting for a landing")
+            _checkout_users[path] = _checkout_users.get(path, 0) + 1
     try:
         yield
     finally:
@@ -587,11 +646,13 @@ class ProgressMessage:
         except Exception:
             log.exception("failed to post progress message")
 
-    def update(self, text: str) -> None:
+    def update(self, text: str, force: bool = False) -> None:
+        """Show `text`, at most every 1.5s unless `force` (a note that must
+        not be swallowed by tool activity, or a status, just before it)."""
         if not self.ts:
             return
         now = time.monotonic()
-        if now - self._last_update < 1.5:
+        if not force and now - self._last_update < 1.5:
             return
         self._last_update = now
         try:
@@ -3745,6 +3806,10 @@ def handle_tasks(payload: dict, _decided: dict | None = None) -> dict:
         if target == tasks.CANCELLED and current == tasks.RUNNING:
             note = ("stopped" if stop_task(tid) else
                     "no live child here — it was orphaned by a restart")
+        elif target == tasks.CANCELLED and current == tasks.QUEUED and tid in RUNNING_TASKS:
+            # A conversation's turn waiting out a landing (using_checkout) is
+            # still queued -- it goes running once in -- but has a waiter here.
+            note = "stopped" if stop_task(tid) else ""
         # Dismissing (and approving, in approve_task) is the moment a task stops
         # being anybody's business, and if its isolated checkout still holds uncommitted files
         # it is also the moment that work becomes unreachable -- nothing after
@@ -4194,7 +4259,10 @@ def handle_release(payload: dict) -> dict:
         log.exception("clearing reactions failed for %s", key)
 
     recovery.clear_pending(store, key)
-    RUNNING.pop(key, None)
+    # Only the turn it stopped: in the 4s above, the thread's next message
+    # may have come in and put its own handle here.
+    if handle is not None and RUNNING.get(key) is handle:
+        RUNNING.pop(key, None)
     store.add_event(key, "released", f"stuck turn killed ({len(pids)} process(es))")
     log.warning("released thread %s (killed %d process(es))", key, len(pids))
     return {"ok": True, "killed": len(pids)}
@@ -5379,7 +5447,7 @@ def handle_prompt(event: dict, say, client) -> None:
     guard = (contextlib.nullcontext() if role_name == roles.OPERATOR
              else repo_guard(cwd, progress))
     try:
-        with lock, guard, using_checkout(cwd):
+        with lock, guard, using_checkout(cwd, progress, key, task_id):
             entry = store.get(key) or {}
             session_id = entry.get("session_id")
             log.info("thread=%s session=%s cwd=%s prompt=%r", key, session_id or "NEW", cwd, text[:120])
@@ -5988,7 +6056,7 @@ def execute_task(task: dict) -> None:
     guard = (contextlib.nullcontext() if role_name == roles.OPERATOR
              else repo_guard(cwd, progress))
     try:
-        with lock, guard, using_checkout(cwd):
+        with lock, guard, using_checkout(cwd, progress, key, tid):
             entry = store.get(key) or {}
             # A fresh role starts its own session; resuming the thread's would
             # hand the reviewer the very conversation it is meant to audit. An
