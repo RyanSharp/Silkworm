@@ -6875,10 +6875,13 @@ def release_held(slug: str) -> list[str]:
                 if not reverify_held(t):
                     # Another release has it, and clears the mark when it is
                     # done: clearing it here, mid-run, would leave a restart
-                    # nothing to find it by. One that moved on loses it.
+                    # nothing to find it by. One that moved on loses it --
+                    # unless that other run has just held it afresh, red at a
+                    # later commit: that mark is not the one listed here.
                     with _reverify_guard:
                         busy = tid in _reverifying
-                    if not busy:
+                    now_hb = (task_store.get(tid) or {}).get("held_base") or {}
+                    if not busy and now_hb.get("at") == hb.get("at"):
                         task_store.update(tid, held_base=None)
                     continue
                 # Unless it was held afresh -- red again at a later commit.

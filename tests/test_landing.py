@@ -4606,6 +4606,19 @@ def test_a_release_that_loses_the_claim_keeps_the_hold():
     ns["_reverifying"].clear()
     ns["release_held"]("mondays")
     check("moved on: the mark goes", not ts.get(t).get("held_base"))
+    # The other run finished between the two looks -- and held it again, red
+    # at a later commit. That fresh hold is not the one listed; it stays.
+    h = ts.create("h", project="mondays", role="implementor")["id"]
+    ts.update(h, held_base={"kind": "verify", "sha": "b" * 40, "at": 1.0})
+    ts.transition(h, T.BLOCKED, "held")
+    fresh = {"kind": "verify", "sha": "c" * 40, "at": 2.0}
+    def other_run_rehelds(task):
+        ts.update(task["id"], held_base=fresh)
+        return False
+    ns["reverify_held"] = other_run_rehelds
+    ns["release_held"]("mondays")
+    check("held afresh by the other run: the new mark survives",
+          (ts.get(h).get("held_base") or {}).get("at") == 2.0)
     # A quota wait has the same shape -- blocked, naming nothing -- but no hold.
     q = ts.create("q", project="mondays", role="implementor", thread="C1:1.0")["id"]
     ts.transition(q, T.BLOCKED, "quota")
