@@ -1040,6 +1040,62 @@ them in. Orbit, zoom and pan by mouse or touch, a reset-view button, a colour
 per part with show/hide, and parts that overlap where they were modelled
 (printable parts at the origin) are laid out side by side.
 
+### Printing a model: Bambu Studio
+
+A model's view in the Playground has **Open in Bambu Studio** (on a Mac) and
+**⬇ .3mf** (everywhere); the same file comes from
+
+    silkworm model 3mf <model id or title> [--version N] [--out <file.3mf or folder>]
+
+Either way it is one `.3mf` project of the version's parts (`threemf.py`): a
+plain 3MF (3D/3dmodel.model, one named object per part, each set down at
+z=0), laid out in plate-sized groups that never overlap -- as many as fit on
+plate 1, the rest beside it where Studio's plates 2, 3, ... would be. The CLI
+says each part's size and group, and which is bigger than the bed (the
+Bailey chair's front door, 302 mm, is wider than a 256 mm plate).
+
+The flow, and who does what:
+
+1. **Open in Bambu Studio** hands Studio the link
+   `bambustudioopen://<the .3mf's https URL, encoded>` -- the scheme Bambu
+   Studio registers on macOS (`CFBundleURLSchemes` in its Info.plist), the
+   one MakerWorld's button uses. Studio downloads the file itself. Because
+   the dashboard isn't one of Studio's trusted hosts (MakerWorld's CDNs),
+   it first asks *"This file is not from a trusted site, do you want to
+   open it anyway?"* -- answer **Yes**. Studio's downloader needs its
+   network plugin, which a normal install has (it is what MakerWorld uses);
+   if the button does nothing, use **⬇ .3mf** and double-click the file, or
+   `open -a BambuStudio <file>.3mf`.
+2. Studio opens it as geometry: *"The 3mf is not from Bambu Lab, load
+   geometry data and color data only"* -- expected. The project carries **no
+   printer, process or filament settings and no G-code**, so Studio uses the
+   printer and filament you have selected. A 3MF from another program keeps
+   only plate 1 (Studio ignores plate lists in it), so when a model needs
+   more than one plate, press **Arrange (A)**: Studio makes the plates it
+   needs.
+3. You check it, **Slice**, and press **Print**. Silkworm never does.
+
+The `.3mf` is served at `/models/3mf/<key>/<id>/<v>/<title>.3mf`: Studio
+fetches it with no dashboard cookie, so like a mock's files the path carries
+an HMAC key good for that one version's `.3mf` only, and through Tailscale
+serve the owner check still applies (Studio asks from your laptop, so it is
+your request). It is always a download (`Content-Disposition: attachment`).
+
+The layout uses a 256 × 256 mm bed (every X1, P1 and A1) unless Bambu Studio
+has run on the machine making the file: then the bed of the printer it has
+selected (`~/Library/Application Support/BambuStudio/BambuStudio.conf`,
+`presets.machine`, through that profile's `inherits` to its
+`printable_area`). Only those files are read.
+
+Nothing here talks to a printer: no printer credentials, no MQTT, FTP or
+Bambu cloud calls, no LAN or Developer mode change. The suite holds
+`threemf.py` to having no socket, HTTP or subprocess code at all.
+
+Checked against Bambu Studio 2.9.2 (v02.09.02.62, the 2026-11-24 release):
+its CLI (`BambuStudio --export-3mf`, `--slice 1` with the stock X1C
+profiles) loads the Bailey chair's and the foot-pad coupon's `.3mf` and
+slices them.
+
 ## Watching something over time
 
 Ask for "keep an eye on the deploy and tell me when it's done" and Silkworm

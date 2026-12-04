@@ -18,6 +18,8 @@
                                     share a working mock in the dashboard's Playground
     silkworm model publish <part.scad|part.stl|folder>... --title <t> [--project P] [--fn N]
                                     share a 3D model (each file one part) in the Playground's viewer
+    silkworm model 3mf <model> [--version N] [--out P]
+                                    that model's parts as one .3mf project for Bambu Studio
     silkworm watching               scheduled wake-ups and when they fire
     silkworm status --json          the board, branches, revision, drain and wake-ups, as JSON
     silkworm health [--project P] [--json] [--probe] [--brief]  the latest project health checks (CI, …),
@@ -1342,7 +1344,142 @@ def do_mock(argv) -> int:
 
 
 MODEL_USAGE = ("usage: silkworm model publish <part.scad | part.stl | folder of them> [more ...] "
-               "--title \"<title>\" [--project <slug>] [--fn <detail, default 24>]")
+               "--title \"<title>\" [--project <slug>] [--fn <detail, default 24>]\n"
+               "       silkworm model 3mf <model id or title> [--version N] [--out <file.3mf or folder>]")
+
+
+def mocks_home(repo: Path = REPO, env=None) -> Path:
+    """The folder whose mocks/ is the Playground's store: SILKWORM_HOME (the
+    bot's), else this checkout if it has one, else the main checkout's -- a
+    task's worktree has no store of its own (as venv_python)."""
+    env = os.environ if env is None else env
+    if (env.get("SILKWORM_HOME") or "").strip():
+        return Path(env["SILKWORM_HOME"]).expanduser()
+    if (repo / "mocks" / "index.json").exists():
+        return repo
+    try:
+        r = subprocess.run(["git", "-C", str(repo), "rev-parse", "--path-format=absolute",
+                            "--git-common-dir"], capture_output=True, text=True, timeout=10)
+        main = Path(r.stdout.strip()).parent
+        if r.returncode == 0 and r.stdout.strip() and (main / "mocks" / "index.json").exists():
+            return main
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return repo
+
+
+def do_model_3mf(argv) -> int:
+    """`model 3mf <model> [--version N] [--out P]`: a published model's parts
+    as one .3mf project for Bambu Studio (threemf.py) -- the file the
+    Playground's "Open in Bambu Studio" hands Studio. Reads the store only;
+    never talks to a printer. Exit status."""
+    import mocks
+    import threemf
+    want, version, out = "", None, ""
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in ("--version", "--out", "-o"):
+            if i + 1 >= len(argv):
+                print(f"no .3mf: {a} needs a value\n{MODEL_USAGE}")
+                return 2
+            if a == "--version":
+                try:
+                    version = int(argv[i + 1])
+                except ValueError:
+                    print(f"no .3mf: --version is a whole number\n{MODEL_USAGE}")
+                    return 2
+            else:
+                out = argv[i + 1]
+            i += 2
+        elif a.startswith("-"):
+            print(f"no .3mf: unknown option {a}\n{MODEL_USAGE}")
+            return 2
+        elif want:
+            print(f"no .3mf: one model at a time (got {want!r} and {a!r})\n{MODEL_USAGE}")
+            return 2
+        else:
+            want = a
+            i += 1
+    if not want.strip():
+        print(MODEL_USAGE)
+        return 2
+    store = mocks.MockStore(mocks_home() / "mocks")
+    try:
+        data = store.load(repair=False)
+    except Exception as e:      # jsonstore.CorruptStore, OSError
+        print(f"no .3mf: the Playground's store can't be read ({e})")
+        return 1
+    models = [r for r in data.values() if isinstance(r, dict) and (r.get("kind") or "page") == "model"]
+    norm = " ".join(want.lower().split())
+    found = [r for r in models if r.get("id") == want] or \
+            [r for r in models if " ".join((r.get("title") or "").lower().split()) == norm]
+    if not found:
+        near = [r for r in models if norm in (r.get("title") or "").lower() or norm in r.get("id", "")]
+        print(f"no .3mf: no 3D model {want!r} in the Playground"
+              + ("; did you mean " + ", ".join(f"{r.get('id')} ({r.get('title')!r})" for r in near[:5]) + "?"
+                 if near else ""))
+        return 1
+    if len(found) > 1:
+        print(f"no .3mf: {len(found)} models are titled {want!r} (in different projects); name one by id: "
+              + ", ".join(r["id"] for r in found))
+        return 1
+    rec = found[0]
+    vs = [x.get("v") for x in rec.get("versions") or []]
+    v = version if version is not None else (vs[-1] if vs else None)
+    ver = store.version(rec["id"], v) if v is not None else None
+    if not ver:
+        print(f"no .3mf: {rec.get('title')!r} has no version {v}"
+              + (" (it has " + ", ".join(f"v{x}" for x in vs) + ")" if vs else " (it has none)"))
+        return 1
+    printer = threemf.bambu_printer()
+    try:
+        blob, rep = threemf.from_version(store.version_dir(rec["id"], v), ver.get("parts") or [],
+                                         rec.get("title") or rec["id"], bed=(printer or {}).get("bed"))
+        threemf.read(blob)          # what was written reads back as a 3MF
+    except threemf.Refused as e:
+        print(f"no .3mf: {e}")
+        return 1
+    except OSError as e:
+        print(f"no .3mf: a part could not be read ({e})")
+        return 1
+    dest = Path(out).expanduser() if out else Path.cwd()
+    if dest.is_dir() or (out and out.endswith("/")):
+        dest = dest / threemf.file_name(rec.get("title") or rec["id"])
+    elif not out:
+        dest = dest / threemf.file_name(rec.get("title") or rec["id"])
+    if dest.suffix.lower() != ".3mf":
+        dest = dest.with_name(dest.name + ".3mf")
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_name(f".{dest.name}.tmp")
+        tmp.write_bytes(blob)
+        os.replace(tmp, dest)
+    except OSError as e:
+        print(f"no .3mf: could not write {dest} ({e})")
+        return 1
+    bw, bd = rep["bed"]
+    print(f"{WORM} wrote {dest} — {rec.get('title') or rec['id']!r} v{v}: {len(rep['parts'])} part"
+          f"{'s' if len(rep['parts']) != 1 else ''}, {rep['triangles']:,} triangles, "
+          f"{len(blob) / 1e6:.1f} MB")
+    print(f"  laid out for a {bw:g} × {bd:g} mm bed"
+          + (f" ({printer['printer']}, Bambu Studio's selected printer here)" if printer and printer.get("bed")
+             else " (every X1, P1 and A1; no Bambu Studio profiles on this machine)"))
+    for p in rep["parts"]:
+        w, d, h = p["size"]
+        print(f"  plate {p['plate']}: {p['name']}  {w:g} × {d:g} × {h:g} mm"
+              + ("  ⚠ bigger than the bed" if p["oversize"] else ""))
+    print("  no printer, process or filament settings inside: Studio applies the ones you have selected.")
+    if rep["plates"] > 1:
+        print(f"  {rep['plates']} plates' worth: Studio keeps only plate 1 (a 3MF from another app opens as "
+              "geometry), the rest sit beside it -- press Arrange (A) and Studio makes the plates it needs.")
+    print(f"  open it: open -a BambuStudio {shlex_quote(str(dest))}   (then Slice, check, Print)")
+    return 0
+
+
+def shlex_quote(s: str) -> str:
+    import shlex
+    return shlex.quote(s)
 
 
 def do_model(argv) -> int:
@@ -1353,6 +1490,8 @@ def do_model(argv) -> int:
     output is shown. The bot copies the parts in as a mock of kind "model";
     the same title again adds a version. Exit status."""
     import models
+    if argv and argv[0] == "3mf":
+        return do_model_3mf(argv[1:])
     if not argv or argv[0] != "publish":
         print(MODEL_USAGE)
         return 2

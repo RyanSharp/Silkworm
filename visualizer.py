@@ -41,6 +41,7 @@ import operator_role
 import procs
 import redaction
 import slacklinks
+import threemf
 import unread
 
 #: Where this code is (assets), and where the install is (state, .env). The
@@ -1698,6 +1699,69 @@ def parse_mock_path(path: str):
     return mid, int(v), unquote(rel) or "index.html"
 
 
+# --- a model as a Bambu Studio project (threemf.py) -------------------------
+# "Open in Bambu Studio" hands Studio a link to the model's .3mf:
+# bambustudioopen://<that URL, encoded>. Studio fetches it itself, with no
+# cookie of this dashboard's, so like a mock's files the path carries its own
+# key -- good for one version's .3mf and nothing else -- and serve's
+# owner check (tailnet_refusal) still applies first. Studio sends it from the
+# owner's device, so through serve it is the owner's request.
+
+#: (mid, v, title, bed) -> (bytes, report, title), the newest few: a .3mf is made on demand
+#: from the stored parts, and Studio and a download may each ask once.
+_THREEMF_CACHE: dict = {}
+THREEMF_CACHE_MAX = 4
+_THREEMF_LOCK = threading.Lock()
+
+
+def studio_cap(mid: str, v) -> str:
+    return hmac.new(MOCK_KEY, f"3mf\0{mid}/{v}".encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def studio_url(mid: str, v, title: str = "") -> str:
+    """Where a model version's .3mf is served. Ends in <title>.3mf: Studio
+    names the downloaded file after the URL's last part, and refuses
+    anything not .3mf."""
+    return f"/models/3mf/{studio_cap(mid, v)}/{mid}/{v}/{threemf.file_name(title or mid)}"
+
+
+def parse_studio_path(path: str):
+    """/models/3mf/<cap>/<id>/<v>/<name>.3mf as (id, v) when its cap is good."""
+    parts = path.split("/")
+    if len(parts) != 7 or parts[:3] != ["", "models", "3mf"] or not parts[6].lower().endswith(".3mf"):
+        return None
+    cap, mid, v = parts[3], parts[4], parts[5]
+    if not mocks.ID_RE.match(mid) or not re.fullmatch(r"[0-9]{1,6}", v):
+        return None
+    if not hmac.compare_digest(cap, studio_cap(mid, int(v))):
+        return None
+    return mid, int(v)
+
+
+def model_3mf(mid: str, v: int):
+    """(bytes, report, title) of a model version's .3mf, or None if it isn't
+    a stored model version. Laid out for the bed of the printer Bambu Studio
+    has selected on this machine, if it has run here (threemf.bambu_printer)."""
+    ver = MOCKS.version(mid, v)
+    if not ver or ver.get("kind") != "model":
+        return None
+    rec = MOCKS.get(mid) or {}
+    title = rec.get("title") or mid
+    bed = (threemf.bambu_printer() or {}).get("bed")
+    key = (mid, v, title, bed)       # another printer selected, a respelt title: made again
+    with _THREEMF_LOCK:
+        hit = _THREEMF_CACHE.get(key)
+    if hit:
+        return hit
+    data, rep = threemf.from_version(MOCKS.version_dir(mid, v), ver.get("parts") or [], title, bed=bed)
+    out = (data, rep, title)
+    with _THREEMF_LOCK:
+        _THREEMF_CACHE[key] = out
+        while len(_THREEMF_CACHE) > THREEMF_CACHE_MAX:
+            _THREEMF_CACHE.pop(next(iter(_THREEMF_CACHE)))
+    return out
+
+
 def from_mock(headers, path: str) -> str:
     """Why a request looks like a mock's, on a route that is not a mock's
     file -- or "". A sandboxed frame is an opaque origin: its requests say
@@ -1731,6 +1795,8 @@ def mocks_listing(project: str | None = None) -> dict:
                 # Each part's STL: what the page fetches and hands the frame.
                 v["parts"] = [dict(p, url=mock_url(rec["id"], v["v"], p.get("file") or ""))
                               for p in v.get("parts") or [] if isinstance(p, dict)]
+                # Its parts as one .3mf: "Open in Bambu Studio" (threemf.py).
+                v["studio"] = studio_url(rec["id"], v["v"], rec.get("title") or "")
             vs.append(v)
         out.append({k: rec.get(k) for k in ("id", "title", "project", "created", "updated",
                                             "task", "thread")}
@@ -2188,6 +2254,41 @@ class Handler(BaseHTTPRequestHandler):
             return True
         return False
 
+    def _serve_3mf(self, url) -> None:
+        """A model version's .3mf (threemf.py), for Bambu Studio to open: its
+        path's cap stands in for the token, as a mock file's does -- Studio
+        fetches it with no cookie -- and serve's owner check applies first.
+        Always a download (attachment), never anything a browser runs."""
+        plain = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+                 "Cache-Control": "private, max-age=3600"}
+        refusal = tailnet_refusal(self.headers) or from_mock(self.headers, url.path)
+        if refusal:
+            self._send(403, (refusal + "\n").encode(), "text/plain; charset=utf-8", plain)
+            return
+        got = parse_studio_path(url.path)
+        try:
+            made = model_3mf(*got) if got else None
+        except threemf.Refused as e:
+            self._send(422, f"no .3mf: {e}\n".encode(), "text/plain; charset=utf-8", plain)
+            return
+        except OSError:
+            made = None
+        if made is None:
+            self._send(404, b"no such model", "text/plain; charset=utf-8", plain)
+            return
+        data, _rep, title = made
+        name = threemf.file_name(title)
+        self.send_response(200)
+        self.send_header("Content-Type", "model/3mf")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+        self.send_header("X-Silkworm-Build", BUILD)
+        for k, val in plain.items():
+            self.send_header(k, val)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
     def _serve_mock(self, url) -> None:
         """A file of a published mock, under MOCK_HEADERS -- the only way any
         of a mock's bytes leave this server. Its path's cap stands in for the
@@ -2221,8 +2322,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urlparse(self.path)
-        if url.path.startswith("/mocks/raw/"):      # its own gate: _serve_mock
-            self._serve_mock(url)
+        if url.path.startswith(("/mocks/raw/", "/models/3mf/")):   # keyed paths, their own gates
+            (self._serve_3mf if url.path.startswith("/models/3mf/") else self._serve_mock)(url)
             return
         if not self._authed(url):
             return
@@ -2338,8 +2439,8 @@ class Handler(BaseHTTPRequestHandler):
         # Only a video's inline answer: a player may ask its size and type
         # first. Behind the same gate as GET; anything else is not offered.
         url = urlparse(self.path)
-        if url.path.startswith("/mocks/raw/"):      # its own gate: _serve_mock
-            self._serve_mock(url)
+        if url.path.startswith(("/mocks/raw/", "/models/3mf/")):   # keyed paths, their own gates
+            (self._serve_3mf if url.path.startswith("/models/3mf/") else self._serve_mock)(url)
             return
         if not self._authed(url):
             return
@@ -3347,6 +3448,14 @@ PAGE = r"""<!doctype html>
   .pl-card .pl-kind { color: var(--gold); font-size: var(--fs-xs); }
   /* a 3D model: its viewer fills the stage; widths are a page's */
   #mockview.model #mvwidth { display: none; }
+  #mockview:not(.model) .mv-studio { display: none; }
+  .mv-studio { display: inline-flex; gap: var(--sp-2); align-items: center; }
+  /* links (Studio's URL scheme, a download) drawn as the bar's buttons */
+  .mv-studio a { display: inline-flex; align-items: center; min-height: var(--tap); text-decoration: none;
+                 border-radius: var(--r-md); padding: 0 var(--sp-3); font-size: var(--fs-md); white-space: nowrap; }
+  .mv-studio a.act { background: var(--gold); color: var(--on-accent); font-weight: var(--fw-semi); }
+  .mv-studio a.ghost { color: var(--muted); border: 1px solid var(--line); }
+  .mv-studio a.ghost:hover { color: var(--ink); border-color: var(--gold); }
   #mockview.model .mv-stage { padding: 0; overflow: hidden; align-items: stretch; }
   #mockview.model .mv-stage iframe { border: 0; border-radius: 0; box-shadow: none; background: transparent; }
   /* a mock open: the whole screen, its toolbar over the running frame */
@@ -4669,6 +4778,7 @@ PAGE = r"""<!doctype html>
     <div class="seg" id="mvwidth" role="tablist" aria-label="width"><button id="mvw-phone" role="tab" onclick="setMockWidth('phone')">📱 375</button><button id="mvw-desktop" role="tab" onclick="setMockWidth('desktop')">🖥 1280</button></div>
     <select id="mvver" onchange="setMockVersion(this.value)" aria-label="version"></select>
     <button class="ghost" id="mvcbtn" onclick="toggleMockComments()" title="comment">💬<span class="lbl"> Comment</span><span id="mvccount"></span></button>
+    <span class="mv-studio" id="mvstudio"></span>
     <span class="mv-from" id="mvfrom"></span>
   </div>
   <div class="mv-body">
@@ -8331,6 +8441,7 @@ function drawMock(reload) {
   const stage = document.getElementById("mvstage"), w = MOCK_WIDTHS[mockOpen.w];
   const model = mockKind(m, ver) === "model";
   document.getElementById("mockview").classList.toggle("model", model);
+  setHTML(document.getElementById("mvstudio"), model && ver.studio ? studioButtons(ver) : "");
   const f = document.getElementById("mvframe");
   if (reload || !f || f.dataset.src !== ver.url) {
     // A model's frame is fed its parts once it asks (feedModel): set up
@@ -8341,6 +8452,29 @@ function drawMock(reload) {
     if (nf) nf.dataset.src = ver.url || "";
   }
   fitMock();
+}
+// "Open in Bambu Studio": the model's parts as one .3mf (threemf.py), which
+// Studio fetches itself from the link it is handed --
+// bambustudioopen://<the .3mf's whole URL, encoded> is the scheme Studio
+// registers on a Mac, the one MakerWorld's button uses. Studio asks first
+// ("not from a trusted site") since this isn't MakerWorld; it never prints
+// anything, the owner presses Print. Where Studio isn't (a phone, or no
+// Studio), the .3mf downloads instead, for Studio to open later.
+function studioLink(ver) {
+  const base = typeof location !== "undefined" && location.origin ? location.origin : "";
+  return "bambustudioopen://" + encodeURIComponent(base + ver.studio);
+}
+// Studio registers bambustudioopen:// on a Mac only; an iPad says "Macintosh"
+// too, but has a touch screen and no Studio.
+function studioHere() {
+  const n = typeof navigator !== "undefined" ? navigator : {};
+  return /Macintosh/.test(n.userAgent || "") && !((n.maxTouchPoints || 0) > 1);
+}
+function studioButtons(ver) {
+  if (!studioHere())
+    return `<a class="ghost" id="mvstudio-dl" href="${esc(ver.studio)}" download title="the parts as one .3mf project, for Bambu Studio on your computer">⬇ .3mf for Bambu Studio</a>`;
+  return `<a class="act" id="mvstudio-open" href="${esc(studioLink(ver))}" title="opens the .3mf in Bambu Studio on this computer; you press Print">🖨 Open in Bambu Studio</a>`
+    + `<a class="ghost" id="mvstudio-dl" href="${esc(ver.studio)}" download title="the parts as one .3mf project">⬇ .3mf</a>`;
 }
 // A model's viewer can fetch nothing (MOCK_CSP: connect-src 'none'; an
 // opaque origin, no cookies). It asks this page, and this page -- only for

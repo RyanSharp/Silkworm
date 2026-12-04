@@ -118,7 +118,8 @@ MOCK_NOTE = (
     "To show a 3D model, run `{bin} model publish <part.scad | part.stl | folder "
     "of them> --title \"<title>\" [--project <slug>]`: each file is one part, "
     ".scad rendered by OpenSCAD (any error is printed and nothing is published), "
-    "shown in the Playground's 3D viewer."
+    "shown in the Playground's 3D viewer, which offers it as a Bambu Studio "
+    "project (`{bin} model 3mf <model>` writes the same .3mf; the owner presses Print, never you)."
 )
 
 IMPLEMENTOR_SYSTEM = (
