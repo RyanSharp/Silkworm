@@ -93,7 +93,8 @@ SHARED_HELPERS = ("send_back", "review_addendum", "task_base", "unmerged_survey"
                   "release_drain_refusal", "unreviewed_role", "filer_role", "health_rows",
                   "user_grant", "record_user_decision", "outage_summary",
                   "dashboard_owner", "grant_starter", "plan_guard_refused", "release_lift",
-                  "recommend_task", "_switched_note")
+                  "recommend_task", "_switched_note", "stale_review",
+                  "reverify_on_land")
 
 
 #: What a lifted function gets for a bot.py global that is not a module and
@@ -101,6 +102,11 @@ SHARED_HELPERS = ("send_back", "review_addendum", "task_base", "unmerged_survey"
 #: Everything else it reads must be supplied, lifted, or one of bot.py's own
 #: imports (supplied as the real module), or the lift fails naming it.
 STAND_INS = {
+    # reverify_held's once-per-task claim: nothing is being re-verified yet.
+    "_reverify_guard": lambda: __import__("threading").Lock(),
+    "_reverifying": lambda: set(),
+    # bot.py's default: work sent back for its tests twice, then parked.
+    "MAX_VERIFY_ATTEMPTS": lambda: 2,
     "log": lambda: logging.getLogger("test"),
     # The phone's notifier: a test that is not about push sends nothing.
     "PUSH": lambda: types.SimpleNamespace(event=lambda *a, **k: None, reply=lambda *a, **k: None,

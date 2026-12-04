@@ -2538,6 +2538,9 @@ def test_proposals_are_deduplicated():
     impl = store2.create("the implementor's job", title="Impl", project="proj",
                          role="implementor")
     rev = store2.create("review it", role="reviewer", parent=impl["id"])
+    # Waiting on it, as a reviewed task is (a queued parent was sent back).
+    store2.update(impl["id"], blocked_on=[rev["id"]])
+    store2.transition(impl["id"], T.BLOCKED, "awaiting review")
     app = MagicMock()
     resolve = _bot_func("resolve_review", task_store=store2, tasks=T,
                         roles=__import__("roles"), app=app,

@@ -1614,6 +1614,10 @@ def test_review_followups():
     impl = store.create("the backlogged implementor's job", title="Impl",
                         project="backlogged", role="implementor")
     rev = store.create("review it", role="reviewer", parent=impl["id"])
+    # Waiting on it, as a reviewed task is: a parent still queued has been
+    # sent back, and a review of the earlier pass is not applied to it.
+    store.update(impl["id"], blocked_on=[rev["id"]])
+    store.transition(impl["id"], T.BLOCKED, "awaiting review")
     app = MagicMock()
     resolve = _bot_func("resolve_review", task_store=store, tasks=T,
                         roles=__import__("roles"), app=app, time=__import__("time"),
@@ -1645,6 +1649,8 @@ def test_review_followups():
     impl2 = store.create("another backlogged job", title="Impl2",
                          project="backlogged", role="implementor")
     rev2 = store.create("review it", role="reviewer", parent=impl2["id"])
+    store.update(impl2["id"], blocked_on=[rev2["id"]])
+    store.transition(impl2["id"], T.BLOCKED, "awaiting review")
     app.reset_mock()
     split = ["the filed one: a bounded retry for the landing push step",
              "the held one: rename the sweeper's keep set for clarity"]
@@ -1675,6 +1681,8 @@ def test_review_followups():
     impl3 = store.create("a third backlogged job", title="Impl3",
                          project="backlogged", role="implementor")
     rev3 = store.create("review it", role="reviewer", parent=impl3["id"])
+    store.update(impl3["id"], blocked_on=[rev3["id"]])
+    store.transition(impl3["id"], T.BLOCKED, "awaiting review")
     app.reset_mock()
     lost = ["a finding filed just before the filing step raised"]
     boom(dict(rev3), "reviewer",
@@ -4317,3 +4325,294 @@ def test_ci_gate_remembers_its_remote_branch():
                 _landing_now={done})["live_worktree_tasks"]()
     check("a landing under way keeps its checkout from the sweeper, task done or not",
           done in keep)
+
+
+def test_rerun_after_failed_reverify_is_verified_reviewed_and_lands():
+    print("\na rerun after a failed re-verify is verified and reviewed again, and lands")
+    import threading
+    import merge as M
+    import roles
+    import tasks as T
+    # Mondays' tsk_b0abaa88af, 2026-11-30: its base went green, two releases
+    # re-verified it at once in one scratch checkout, one passed and started
+    # a review, the other failed and sent it back. The review then could not
+    # park a queued task ("could not move to awaiting_approval"), and the
+    # rerun -- still blocked_on that review, still verified=False -- skipped
+    # both gates, closed `done`, and every Land after refused "unverified".
+    ps, ts = _red_stores(slug="mondays", test_cmd="make test")
+    work = ts.create("move the trial backend onto main", project="mondays",
+                     role="implementor", driver="queue", thread="C1:1.0",
+                     isolate=True, scope={"cwd": "/repo"})
+    tid = work["id"]
+    ts.transition(tid, T.RUNNING, "claimed")
+    ts.update(tid, result={"text": "did it"}, branch="silkworm/" + tid,
+              held_base={"kind": "verify", "sha": "b" * 40, "at": 1.0})
+    ts.transition(tid, T.BLOCKED, "held: mondays's base fails the same tests")
+
+    calls = {"verify": [], "landed": [], "refused": [], "posts": []}
+    entered, go = threading.Event(), threading.Event()
+    result = {"ok": True}
+
+    def verify_work(task, cwd):
+        calls["verify"].append(task["id"])
+        entered.set()
+        go.wait(5)
+        ok = result["ok"]
+        return {"ran": True, "ok": ok, "code": 0 if ok else 2,
+                "output": "" if ok else "No such file or directory", "failed": []}
+
+    def state(t, to, why=""):
+        try:
+            ts.transition(t, to, why)
+        except T.InvalidTransition:
+            calls["refused"].append((t, to))
+
+    def land_and_record(t, c="", th="", approved=False):
+        calls["landed"].append(t)
+        return {"eligible": True, "landed": True, "stage": "done", "head": "abc1234"}
+
+    ns = lift(
+        "reverify_held", "send_back_for_tests", "resolve_review", "rerun_clears",
+        "MAX_VERIFY_ATTEMPTS",
+        task_store=ts, project_store=ps, tasks=T, roles=roles, merge=M,
+        verify=__import__("verify"), task_state=state, verify_work=verify_work,
+        base_repo=lambda task: "/repo", CLAUDE_CWD="/repo",
+        task_base=lambda task: "main",
+        hold_for_base=lambda *a: False,
+        worktrees=types.SimpleNamespace(
+            is_repo=lambda p: True, drop_scratch=lambda *a: True,
+            attach=lambda *a, **k: Path(tempfile.mkdtemp()),
+            path_for=lambda here, t, label: f"/wt/{t}-{label}",
+            fork_point=lambda here, branch, base: "f" * 40),
+        branches=types.SimpleNamespace(name_for=lambda t: "silkworm/" + t["id"]),
+        app=types.SimpleNamespace(client=types.SimpleNamespace(
+            chat_postMessage=lambda **kw: calls["posts"].append(kw.get("text", "")))),
+        tell_thread=lambda key, text: None, start_landing=lambda *a, **k: True,
+        land_and_record=land_and_record, file_followups=lambda *a, **k: [],
+        rework_flagged_review=lambda *a: False, rework_conflict=lambda *a: False)
+
+    # --- two releases at once verify it once ---------------------------------
+    first = threading.Thread(target=ns["reverify_held"], args=(ts.get(tid),))
+    first.start()
+    entered.wait(5)
+    ns["reverify_held"](ts.get(tid))
+    check("a second re-verify while one runs does not run the suite again",
+          calls["verify"] == [tid], str(calls["verify"]))
+    go.set()
+    first.join(5)
+    rec = ts.get(tid)
+    old_review = (rec.get("blocked_on") or [""])[0]
+    check("the one re-verify that ran passed it on to review",
+          rec["state"] == T.BLOCKED and old_review
+          and (ts.get(old_review) or {}).get("role") == "reviewer", str(rec.get("blocked_on")))
+    ns["reverify_held"](ts.get(tid))
+    check("and a release arriving after it finds nothing held to verify",
+          calls["verify"] == [tid])
+
+    # --- the failing half of the race, as it happened -------------------------
+    ts.transition(old_review, T.RUNNING, "claimed")
+    ts.update(tid, verified=False)
+    ns["send_back_for_tests"](ts.get(tid), {"ran": True, "ok": False, "code": 2,
+                                            "output": "No such file or directory"},
+                              "C1", "1.0")
+    rec = ts.get(tid)
+    check("sent back for failing tests, the stale review and verdict go with the move",
+          rec["state"] == T.QUEUED and rec.get("blocked_on") == []
+          and rec.get("verified") is None,
+          str({k: rec.get(k) for k in ("state", "blocked_on", "verified")}))
+
+    # The review started for the earlier pass now finishes.
+    ns["resolve_review"](ts.get(old_review), "reviewer",
+                         '```json\n{"ok": true, "summary": "fine", "findings": []}\n```',
+                         "C1", "1.0")
+    rec = ts.get(tid)
+    check("a review of a pass that was sent back is not applied to the rerun",
+          rec["state"] == T.QUEUED and not calls["landed"]
+          and "review" not in (rec.get("result") or {}), str(rec["state"]))
+    check("and nothing tries an illegal move (the executor-bug warning)",
+          not calls["refused"], str(calls["refused"]))
+
+    # --- the rerun: even the old record shape is verified and reviewed --------
+    ts.update(tid, blocked_on=[old_review], verified=False)    # as 11-30 left it
+    ts.transition(tid, T.RUNNING, "claimed by the runner")
+    task = ts.get(tid)
+    stale = ns["rerun_clears"](task)
+    check("a run after a failed verification sheds the stale review and verdict",
+          stale == {"verified": None, "blocked_on": []}, str(stale))
+    ts.update(tid, **stale)
+    task = ts.get(tid)
+    gate_open = roles.needs_review(task["role"]) and not task.get("blocked_on")
+    check("so the verification gate is open for it", gate_open)
+    result["ok"] = True
+    checked = verify_work(task, "/wt")
+    ts.update(tid, verified=bool(checked["ok"]))
+    ns["resolve_review"](ts.get(tid), "implementor", "did it again", "C1", "1.0")
+    rec = ts.get(tid)
+    new_review = (rec.get("blocked_on") or [""])[0]
+    check("and it goes to a fresh review", rec["state"] == T.BLOCKED
+          and new_review and new_review != old_review, str(rec.get("blocked_on")))
+    ts.transition(new_review, T.RUNNING, "claimed")
+    ns["resolve_review"](ts.get(new_review), "reviewer",
+                         '```json\n{"ok": true, "summary": "fine", "findings": []}\n```',
+                         "C1", "1.0")
+    rec = ts.get(tid)
+    check("the review passes it and it lands",
+          calls["landed"] == [tid] and rec["state"] == T.DONE and rec.get("verified") is True,
+          str({"landed": calls["landed"], "state": rec["state"]}))
+    check("still without an illegal move", not calls["refused"], str(calls["refused"]))
+
+    src = (BASE / "bot.py").read_text()
+    body = src[src.index("def execute_task("):src.index("def verify_work(")]
+    check("execute_task sheds a stale verdict before its verification gate",
+          0 < body.index("rerun_clears(task)") < body.index("checked = verify_work(task, cwd)"))
+
+
+def test_done_but_unverified_work_lands_when_asked():
+    print("\na rerun that closed done unverified can be landed: the landing re-verifies it")
+    import logging
+    import branches as B
+    import merge as M
+    import tasks as T
+
+    class Projects:
+        def scope_for(self, slug):
+            return {}
+
+        def get(self, slug):
+            return {"auto_merge": False, "test_cmd": "make test"}
+
+    attached = []
+
+    class Worktrees:
+        def base_ref(self, *a, **k):
+            return "main"
+
+        def attach(self, cwd, tid, branch):
+            attached.append(branch)
+            return None
+
+        def free_branch(self, *a):
+            return False, "held"
+
+    ns = {"project_store": Projects(), "worktrees": Worktrees(), "merge": M,
+          "branches": types.SimpleNamespace(
+              name_for=lambda t: "silkworm/" + t["id"],
+              nothing_to_land=lambda *a: "", restore_from_remote=lambda *a: ""),
+          "log": logging.getLogger("test"), "tasks": T, "MAX_VERIFY_ATTEMPTS": 2,
+          "task_base": lambda t: "main"}
+    lift({"land_if_ready", "landing_enabled", "reverify_on_land"}, ns=ns,
+         absent=LANDING_ROUTES)
+    land = ns["land_if_ready"]
+    # tsk_b0abaa88af as the 11-30 bug left it.
+    legacy = {"id": "tsk_b0abaa88af", "project": "mondays", "role": "implementor",
+              "scope": {"cwd": "/repo"}, "state": T.DONE, "verified": False,
+              "verify_attempts": 1}
+    r = land(legacy, approved=True)
+    check("Land on it goes on to the landing, which runs the suite before merging",
+          attached == ["silkworm/tsk_b0abaa88af"] and r.get("stage") != "unverified",
+          f"{r!r}")
+    attached.clear()
+    r = land(legacy)
+    check("unasked it still never lands", r.get("stage") in ("unverified", "not-enabled")
+          and not attached, f"{r!r}")
+    gave_up = {**legacy, "verify_attempts": 3}
+    r = land(gave_up, approved=True)
+    check("work that gave up on its tests is still never landed, even approved",
+          r.get("stage") == "unverified" and not attached, f"{r!r}")
+    r = land({**legacy, "state": T.AWAITING_APPROVAL}, approved=True)
+    check("nor anything not finished", r.get("stage") == "unverified" and not attached)
+
+    # A landing that succeeds proves the work: the record says verified.
+    st = T.TaskStore(Path(tempfile.mkdtemp()) / "t.json")
+    tid = st.create("x", project="mondays", role="implementor")["id"]
+    st.update(tid, verified=False)
+    lns = lift("land_and_record", task_store=st, record_landing=lambda t, o: None,
+               land_if_ready=lambda t, approved=False: {
+                   "eligible": True, "landed": True, "stage": "done"},
+               branches=types.SimpleNamespace(name_for=lambda t: "silkworm/" + t["id"]),
+               push=__import__("push"), merge=M,
+               absent=("REVISION", "_is_own_checkout", "app"))
+    lns["land_and_record"](tid, approved=True)
+    check("and once it lands it reads as verified", st.get(tid).get("verified") is True)
+
+
+def test_a_review_of_an_earlier_pass_is_not_applied():
+    print("\na review that finishes after its task was sent back and rerun is not applied")
+    import tasks as T
+    import roles
+    ps, ts = _red_stores(slug="mondays", test_cmd="make test")
+    landed, refused = [], []
+
+    def state(t, to, why=""):
+        try:
+            ts.transition(t, to, why)
+        except T.InvalidTransition:
+            refused.append((t, to))
+
+    ns = lift("resolve_review", task_store=ts, project_store=ps, tasks=T, roles=roles,
+              merge=__import__("merge"), task_state=state,
+              app=types.SimpleNamespace(client=types.SimpleNamespace(
+                  chat_postMessage=lambda **kw: None)),
+              land_and_record=lambda t, *a, **k: landed.append(t) or {
+                  "eligible": True, "landed": True, "stage": "done"},
+              file_followups=lambda *a, **k: [], tell_thread=lambda *a: None,
+              start_landing=lambda *a, **k: True,
+              rework_flagged_review=lambda *a: False, rework_conflict=lambda *a: False,
+              absent=("CLAUDE_CWD",))
+    ok = '```json\n{"ok": true, "summary": "fine", "findings": []}\n```'
+    for how in ("newer review", "base hold"):
+        p = ts.create("work", project="mondays", role="implementor")["id"]
+        r1 = ts.create("review 1", role="reviewer", parent=p)["id"]
+        ts.update(p, blocked_on=[r1])
+        ts.transition(p, T.BLOCKED, "awaiting review")
+        ts.transition(r1, T.RUNNING, "claimed")
+        ts.transition(p, T.QUEUED, "sent back by hand")
+        ts.update(p, blocked_on=[])
+        ts.transition(p, T.RUNNING, "rerun")
+        if how == "newer review":
+            r2 = ts.create("review 2", role="reviewer", parent=p)["id"]
+            ts.update(p, blocked_on=[r2])
+        else:
+            ts.update(p, held_base={"kind": "verify", "sha": "b" * 40, "at": 1.0})
+        ts.transition(p, T.BLOCKED, how)
+        ns["resolve_review"](ts.get(r1), "reviewer", ok, "C1", "1.0")
+        rec = ts.get(p)
+        check(f"blocked on its {how}, the old review neither lands nor moves it",
+              rec["state"] == T.BLOCKED and p not in landed and not refused
+              and "review" not in (rec.get("result") or {}), str(rec["state"]))
+    q = ts.create("plain", project="mondays", role="implementor")["id"]
+    rq = ts.create("review", role="reviewer", parent=q)["id"]
+    ts.update(q, blocked_on=[rq])
+    ts.transition(q, T.BLOCKED, "awaiting review")
+    ns["resolve_review"](ts.get(rq), "reviewer", ok, "C1", "1.0")
+    check("its own review still lands it", q in landed and ts.get(q)["state"] == T.DONE)
+
+
+def test_a_release_that_loses_the_claim_keeps_the_hold():
+    print("\na second release of a task being re-verified leaves its hold mark alone")
+    import tasks as T
+    ps, ts = _red_stores(slug="mondays")
+    t = ts.create("w", project="mondays", role="implementor")["id"]
+    ts.update(t, held_base={"kind": "verify", "sha": "b" * 40, "at": 1.0})
+    ts.transition(t, T.BLOCKED, "held")
+    ns = lift("release_held", task_store=ts, project_store=ps, tasks=T,
+              basered=__import__("basered"), merge=__import__("merge"),
+              reverify_held=lambda task: False, _reverifying={t},
+              start_landing=lambda *a, **k: True, record_landing=lambda *a: None,
+              branches=types.SimpleNamespace(name_for=lambda x: "silkworm/" + x["id"]))
+    ns["release_held"]("mondays")
+    check("busy elsewhere: the mark stays, so a restart can still find it",
+          (ts.get(t).get("held_base") or {}).get("kind") == "verify")
+    ns["_reverifying"].clear()
+    ns["release_held"]("mondays")
+    check("moved on: the mark goes", not ts.get(t).get("held_base"))
+    # A quota wait has the same shape -- blocked, naming nothing -- but no hold.
+    q = ts.create("q", project="mondays", role="implementor", thread="C1:1.0")["id"]
+    ts.transition(q, T.BLOCKED, "quota")
+    ran = []
+    rns = lift("reverify_held", task_store=ts, tasks=T, verify_work=lambda *a: ran.append(1),
+               base_repo=lambda task: "", task_state=lambda *a: ran.append("moved"),
+               absent=("hold_for_base", "resolve_review", "send_back_for_tests",
+                       "tell_thread"))
+    check("a blocked task with no verification hold is not re-verified",
+          rns["reverify_held"](ts.get(q)) is False and not ran)

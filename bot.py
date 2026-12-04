@@ -5869,6 +5869,22 @@ def release_turn(key: str, tid: str, handle, turn: str) -> None:
     recovery.clear_pending(store, key, turn=turn)
 
 
+def rerun_clears(task: dict) -> dict:
+    """The stale verdict a starting run must shed, as fields to write; {} if none.
+
+    `verified` False is the last verification failing. The run starting now
+    replaces that work, so the verdict is not about it -- and both gates below
+    (verification, then review) skip a task whose `blocked_on` is set, so a
+    review id left from the failed pass made tsk_b0abaa88af's rerun close
+    `done` unverified and unreviewed, which no Land would ever accept.
+    """
+    if not roles.needs_review(task.get("role") or "assistant"):
+        return {}
+    if task.get("verified") is False:
+        return {"verified": None, "blocked_on": []}
+    return {}
+
+
 def execute_task(task: dict) -> None:
     """Run one claimed task. Already in `running` — the claim did that."""
     tid = task["id"]
@@ -5934,6 +5950,13 @@ def execute_task(task: dict) -> None:
         # Likewise for a landing held for its checkout: this run's branch is
         # not the one that was held, and must not be landed half-done.
         task_store.update(tid, held_checkout=None)
+    stale = rerun_clears(task)
+    if stale:
+        # A run following a failed verification is new work, verified and
+        # reviewed afresh. send_back_for_tests clears these as it requeues;
+        # this catches a record requeued some other way, or before it did.
+        task_store.update(tid, **stale)
+        task = {**task, **stale}
 
     progress = ProgressMessage(app.client, channel, thread_ts)
 
@@ -6358,7 +6381,14 @@ def send_back_for_tests(task: dict, result: dict, channel: str, thread_ts: str) 
         text=f":arrows_counterclockwise: *Tests fail — sending it back* "
              f"(attempt {tried} of {MAX_VERIFY_ATTEMPTS}).")
     task_store.update(tid, goal=(task.get("goal", "") + "\n\n"
-                                 + verify.rework_note(result)), checkpoint=None)
+                                 + verify.rework_note(result)), checkpoint=None,
+                      # The rerun is new work: it is verified and reviewed
+                      # afresh. Both gates in execute_task are guarded by
+                      # `not blocked_on`, so a review id left here -- one
+                      # started for an earlier pass -- made the rerun skip
+                      # both and close `done` with this run's failing verdict
+                      # still on it, which no Land would then accept.
+                      blocked_on=[], verified=None)
     task_state(tid, tasks.QUEUED, f"tests failed; sent back (attempt {tried})")
     return True
 
@@ -6842,7 +6872,15 @@ def release_held(slug: str) -> list[str]:
                 else:
                     task_store.update(tid, held_base=None)
             elif t.get("state") == tasks.BLOCKED and not t.get("blocked_on"):
-                reverify_held(t)
+                if not reverify_held(t):
+                    # Another release has it, and clears the mark when it is
+                    # done: clearing it here, mid-run, would leave a restart
+                    # nothing to find it by. One that moved on loses it.
+                    with _reverify_guard:
+                        busy = tid in _reverifying
+                    if not busy:
+                        task_store.update(tid, held_base=None)
+                    continue
                 # Unless it was held afresh -- red again at a later commit.
                 now_hb = (task_store.get(tid) or {}).get("held_base") or {}
                 if now_hb.get("at") == hb.get("at"):
@@ -6855,8 +6893,13 @@ def release_held(slug: str) -> list[str]:
     return released
 
 
-def reverify_held(task: dict) -> None:
+_reverify_guard = threading.Lock()
+_reverifying: set[str] = set()
+
+
+def reverify_held(task: dict) -> bool:
     """Verify a held task again, and carry on from wherever that leaves it.
+    False if it did nothing: another release has it, or it is no longer held.
 
     Its work is already committed on its branch, so this is the suite on a
     detached checkout of that branch -- not another session. Passing goes on
@@ -6865,37 +6908,64 @@ def reverify_held(task: dict) -> None:
     back to the queue and its next run is verified the ordinary way.
     """
     tid = task["id"]
-    channel, _, thread_ts = (task.get("thread") or "").partition(":")
-    repo = base_repo(task)
-    branch = branches.name_for(task)
-    here = (worktrees.attach(repo, tid, branch, label="reverify", detach=True)
-            if repo and worktrees.is_repo(repo) else None)
-    checked = None
-    if here:
-        try:
-            checked = verify_work(task, here)
-        finally:
-            worktrees.drop_scratch(repo, here)
-    if not checked or not checked.get("ran"):
-        task_store.update(tid, goal=task.get("goal", "") + (
-            "\n\nThis task's tests failed only on tests its base was failing on "
-            "its own, so it was held. The base passes now. Your work is on its "
-            "branch: check it still passes and finish."), checkpoint=None)
-        task_state(tid, tasks.QUEUED, "the base passes again; re-running it")
-        return
-    task_store.update(tid, verified=bool(checked["ok"]))
-    if checked["ok"]:
-        if channel:
-            tell_thread(task.get("thread", ""),
-                        ":test_tube: _The base passes again, and so does this. "
-                        "On to review._")
-        resolve_review(task_store.get(tid) or task, task.get("role") or "implementor",
-                       ((task.get("result") or {}).get("text") or ""),
-                       channel, thread_ts)
-        return
-    if hold_for_base(task, checked, channel, thread_ts):
-        return
-    send_back_for_tests(task, checked, channel, thread_ts)
+    # Once at a time per task. A green base releases its held tasks from two
+    # places -- the moment it goes green, and the scheduler's stranded sweep
+    # -- and both used to re-verify the same task at once, in the same
+    # scratch checkout. One passed and started its review; the other lost its
+    # files to the first one's cleanup, "failed", and sent the task back while
+    # that review was running. The rerun then skipped verification and review
+    # (its blocked_on named the orphaned review) and closed unproven: Mondays'
+    # tsk_b0abaa88af, refused on every Land after.
+    with _reverify_guard:
+        if tid in _reverifying:
+            log.info("%s is already being re-verified", tid)
+            return False
+        _reverifying.add(tid)
+    try:
+        channel, _, thread_ts = (task.get("thread") or "").partition(":")
+        # The record now, not the one the caller listed: a second release that
+        # lost the race above must not act on a task the first has moved on.
+        # Blocked with nothing named is also a quota retry's shape, or a wait
+        # for an interrupted session: only a verification hold is re-verified.
+        now = task_store.get(tid) or {}
+        if (now.get("state") != tasks.BLOCKED or now.get("blocked_on")
+                or (now.get("held_base") or {}).get("kind") != "verify"):
+            log.info("%s is no longer held (%s); not re-verifying it", tid, now.get("state"))
+            return False
+        task = now
+        repo = base_repo(task)
+        branch = branches.name_for(task)
+        here = (worktrees.attach(repo, tid, branch, label="reverify", detach=True)
+                if repo and worktrees.is_repo(repo) else None)
+        checked = None
+        if here:
+            try:
+                checked = verify_work(task, here)
+            finally:
+                worktrees.drop_scratch(repo, here)
+        if not checked or not checked.get("ran"):
+            task_store.update(tid, goal=task.get("goal", "") + (
+                "\n\nThis task's tests failed only on tests its base was failing on "
+                "its own, so it was held. The base passes now. Your work is on its "
+                "branch: check it still passes and finish."), checkpoint=None)
+            task_state(tid, tasks.QUEUED, "the base passes again; re-running it")
+            return True
+        task_store.update(tid, verified=bool(checked["ok"]))
+        if checked["ok"]:
+            if channel:
+                tell_thread(task.get("thread", ""),
+                            ":test_tube: _The base passes again, and so does this. "
+                            "On to review._")
+            resolve_review(task_store.get(tid) or task, task.get("role") or "implementor",
+                           ((task.get("result") or {}).get("text") or ""),
+                           channel, thread_ts)
+            return True
+        if not hold_for_base(task, checked, channel, thread_ts):
+            send_back_for_tests(task, checked, channel, thread_ts)
+        return True
+    finally:
+        with _reverify_guard:
+            _reverifying.discard(tid)
 
 
 #: Once is enough: a second run that still leaves its work loose is not going
@@ -7286,6 +7356,39 @@ def rework_finished(task_id: str, outcome: dict, channel: str = "",
     return sid
 
 
+def stale_review(review: dict, parent: dict | None) -> str:
+    """Why a finished review's verdict no longer applies to its parent, or "".
+
+    Only a parent that has moved on to another pass: sent back to the queue,
+    running again, or blocked again on that pass's own review or base hold.
+    Every other state a review legitimately resolves from is
+    left alone -- blocked on it, parked for approval, or ended while it ran
+    (that case was always resolve_review's to cope with). From queued or
+    running the moves it would make are refused anyway, and logged as an
+    executor bug: the warning tsk_b0abaa88af's orphaned review left.
+    """
+    if not parent:
+        return ""
+    state = parent.get("state")
+    pid = parent.get("id")
+    if state in (tasks.QUEUED, tasks.RUNNING):
+        return f"{pid} is {state} again"
+    if state == tasks.BLOCKED and review.get("id") not in (parent.get("blocked_on") or ()):
+        # Sent back and rerun while this review was in the lane: the rerun is
+        # blocked on its own, newer review, or held for its base. Applying
+        # this verdict would land (or park) the new pass before anyone read
+        # it. Only a review that really exists: a waiter whose blocked_on
+        # names something else entirely is not this check's to judge.
+        if parent.get("held_base"):
+            return f"{pid} is held for its base"
+        newer = [b for b in (parent.get("blocked_on") or ())
+                 if (task_store.get(b) or {}).get("role") == "reviewer"
+                 and (task_store.get(b) or {}).get("parent") == pid]
+        if newer:
+            return f"{pid} is waiting on a newer review ({newer[0]})"
+    return ""
+
+
 def resolve_review(task: dict, role_name: str, text: str,
                    channel: str, thread_ts: str) -> bool:
     """Apply the review gate. Returns True if the task's fate is already settled.
@@ -7352,6 +7455,24 @@ def resolve_review(task: dict, role_name: str, text: str,
         return False
     verdict = roles.parse_verdict(text)
     parent = task_store.get(parent_id)
+    moved = stale_review(task, parent)
+    if moved:
+        # Its parent was sent back (or is waiting on a newer review) while
+        # this one ran: the verdict is about work that is being redone. Acting
+        # on it would land or park a task that is queued or running -- the
+        # move is refused, logged as an executor bug, and the review's word
+        # is lost anyway -- or worse, mark the rerun reviewed before it has
+        # been. The rerun gets its own review.
+        log.info("review %s of %s is stale (%s); its verdict is not applied",
+                 task["id"], parent_id, moved)
+        try:
+            app.client.chat_postMessage(
+                channel=channel, thread_ts=thread_ts,
+                text=f":information_source: _Review of an earlier pass — {moved}; "
+                     f"the rerun is reviewed on its own._")
+        except Exception:
+            log.exception("posting the stale review note failed")
+        return False
 
     # A passing verdict completes the task silently. What it must not do is
     # swallow whatever the reviewer found that it did not consider blocking:
@@ -7510,6 +7631,17 @@ def unreviewed_role(task: dict) -> str:
             "it is reviewed first")
 
 
+def reverify_on_land(task: dict) -> bool:
+    """Whether a Land may re-verify work whose verdict reads `False`.
+
+    Only finished work that never gave up: a task parked after failing its
+    tests MAX_VERIFY_ATTEMPTS times is past that count, and approving it means
+    "stop trying", not "merge it".
+    """
+    return (task.get("state") == tasks.DONE
+            and int(task.get("verify_attempts") or 0) <= MAX_VERIFY_ATTEMPTS)
+
+
 def land_if_ready(task: dict, approved: bool = False) -> dict:
     """Land a task's branch if the project allows it and the work earned it.
 
@@ -7565,7 +7697,18 @@ def land_if_ready(task: dict, approved: bool = False) -> dict:
     # work means "stop trying", not "merge it". Never tested, because the
     # project had no suite then: a person may ask, since landing runs the
     # suite itself, twice, before and after the merge.
-    if task.get("verified") is False or (not approved and not task.get("verified")):
+    #
+    # One exception to "never": a rerun that closed `done` without being
+    # verified at all, carrying the verdict of the pass it replaced (the
+    # stale-blocked_on bug rerun_clears now prevents). Nothing proved that
+    # work failed -- its own run was never tested -- and a person asking to
+    # land it is answered the way untested work is: the landing re-verifies
+    # it, since merge.land runs the suite on the branch before it merges and
+    # refuses if it fails. Told apart from work that gave up on its tests by
+    # the attempt count: giving up is always past MAX_VERIFY_ATTEMPTS.
+    if task.get("verified") is False and not (approved and reverify_on_land(task)):
+        return never("unverified", "the change was never verified")
+    if not approved and not task.get("verified"):
         return never("unverified", "the change was never verified")
     if not cwd:
         return never("no-checkout", "it has no checkout to land from")
@@ -7773,6 +7916,13 @@ def land_and_record(task_id: str, channel: str = "", thread_ts: str = "",
         outcome = {"eligible": True, "landed": False, "stage": "errored",
                    "branch": branch, "detail": "the landing itself errored; "
                                                "see the bot log"}
+    if outcome.get("landed") and task.get("verified") is not True:
+        # Landed means the suite passed on the branch before the merge and
+        # on the base after it: verified, whatever the record said before.
+        try:
+            task_store.update(task_id, verified=True)
+        except Exception:
+            log.exception("could not mark %s verified after landing it", task_id)
     try:
         record_landing(task, outcome)
     except Exception:
