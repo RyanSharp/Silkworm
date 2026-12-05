@@ -4,6 +4,8 @@ Run by tests/run.py with every other tests/test_*.py; see tests/harness.py."""
 
 from harness import *  # noqa: F401,F403
 
+import uuid
+
 
 # --- a transient error must never discard a thread's history ------------------
 # A mid-turn API hiccup ("Connection closed mid-response") once wiped four
@@ -1224,7 +1226,7 @@ def test_transient_retry():
 
     bot = (BASE / "bot.py").read_text()
     check("failure paths try parking before escalating",
-          bot.count("if not fail_or_retry(") >= 3)
+          bot.count("if not fail_or_retry(") + bot.count("parked = fail_or_retry(") >= 3)
     check("the runner promotes due retries", "due_retries(time.time())" in bot)
 
 
@@ -3355,3 +3357,425 @@ def test_costs_say_they_are_list_price():
     check("the dashboard's total and task costs say so",
           "total spend (API list price)" in viz
           and "(API list-price equivalent, not billed)" in viz)
+
+
+# --- an owner's message reaches the session once ------------------------------
+# 2026-12-04: "it's an A1 something i think" died on a usage limit three
+# seconds in -- after the CLI had written it into the operator's session. The
+# 23:30 wake-up's request carried it (the API takes consecutive user messages
+# as one) and answered it; at 02:17 the quota retry sent it again as a turn of
+# its own. These drive the real handle_prompt, execute_task, fail_or_retry,
+# note_delivery and carry_pending against a fake CLI that writes a transcript
+# the way the real one does and sends the API every unanswered prompt.
+
+class _FakeCLI:
+    """claude -p, as far as delivery goes: the prompt is written to the
+    session first; a quota wall then leaves a synthetic reply and fails; a
+    request that goes through carries every prompt since the last real reply."""
+
+    def __init__(self, root):
+        self.root = Path(root)
+        self.quota = False
+        self.requests = []                 # the prompts each API request carried
+        self.systems = []                  # each turn's appended system prompt
+        self.fail = None                   # an exception the next turn raises after writing
+
+    def path(self, sid):
+        return self.root / f"{sid}.jsonl"
+
+    def find(self, sid):
+        return self.path(sid) if sid and self.path(sid).exists() else None
+
+    def _write(self, sid, entry):
+        from datetime import datetime, timezone
+        entry.setdefault("uuid", uuid.uuid4().hex)
+        entry["timestamp"] = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        with self.path(sid).open("a") as f:
+            f.write(json.dumps(entry) + "\n")
+
+    def entries(self, sid):
+        return [json.loads(l) for l in self.path(sid).read_text().splitlines()]
+
+    def run_turn(self, prompt, session_id=None, **kw):
+        sid = session_id or kw.get("new_session_id") or "S-new"
+        if kw.get("on_init"):
+            kw["on_init"](sid)
+        self.systems.append(kw.get("append_system_prompt") or "")
+        self._write(sid, {"type": "user", "message": {"role": "user", "content": prompt}})
+        if self.fail:
+            e, self.fail = self.fail, None
+            raise e
+        if self.quota:
+            self._write(sid, {"type": "assistant", "message": {
+                "model": "<synthetic>", "role": "assistant",
+                "content": [{"type": "text", "text": "You've hit your limit"}]}})
+            raise ClaudeError("You've hit your 5-hour limit · resets 11:30pm "
+                              "(America/Los_Angeles)")
+        carried = []
+        for e in self.entries(sid):
+            if e["type"] == "assistant" and e["message"].get("model") != "<synthetic>":
+                carried = []
+            elif e["type"] == "user":
+                carried.append(e["message"]["content"])
+        self.requests.append(carried)
+        self._write(sid, {"type": "assistant", "message": {
+            "model": "claude-opus-5-5", "role": "assistant",
+            "content": [{"type": "text", "text": "the reply"}]}})
+        return types.SimpleNamespace(session_id=sid, cost_usd=0.0, duration_ms=1,
+                                     text="the reply")
+
+    def times_sent(self, text):
+        return sum(r.count(text) for r in self.requests)
+
+
+def _delivery_bot(root, cli):
+    """handle_prompt and execute_task as shipped, on stores read from `root`
+    -- built again after a 'restart', so nothing survives but what is on disk."""
+    import threading, shutil, roles
+    import tasks as T
+    from unittest.mock import MagicMock
+    st = SessionStore(root / "s.json")
+    ts = T.TaskStore(root / "t.json")
+    harv = types.SimpleNamespace(find_transcript=cli.find)
+    locks: dict = {}
+    hold = types.SimpleNamespace(open=lambda: None, close=lambda *a: None)
+
+    class Progress:                        # posts nothing; has no message ts
+        ts = None
+        def __init__(self, *a): pass
+        update = finalize = lambda self, *a: None
+        delete = lambda self: None
+
+    class Reactions:
+        msg = None
+        def __init__(self, *a): pass
+        working = done = failed = cleared = lambda self: None
+    ns = lift("note_delivery", "carry_pending", "fail_or_retry", "DELIVERY_SOURCES", "CARRY_NOTE",
+              task_store=ts, harvester=harv, RUNNER_HOLD=hold)
+    helpers = {k: ns[k] for k in ("note_delivery", "carry_pending", "fail_or_retry",
+                                  "CARRY_NOTE")}
+    common = dict(store=st, task_store=ts, tasks=T, roles=roles, harvester=harv,
+                  run_turn=cli.run_turn, Path=Path, time=time, uuid=uuid,
+                  shutil=shutil, threading=threading, contextlib=contextlib,
+                  _thread_lock=lambda key: locks.setdefault(key, threading.Lock()),
+                  repo_guard=lambda *a, **k: contextlib.nullcontext(),
+                  using_checkout=lambda *a, **k: contextlib.nullcontext(),
+                  recovery=recovery, task_state=_task_state_for(ts),
+                  RUNNER_HOLD=hold, RUNNING={}, RUNNING_TASKS={},
+                  OUTBOX_ROOT=root / "outbox", SILKWORM_BIN="silkworm",
+                  render_block=lambda _: "", chunk=lambda t: [t], to_mrkdwn=lambda t: t,
+                  upload_outbox=lambda *a, **k: 0, permission_args=lambda: [],
+                  claude_env=lambda *a, **k: {}, begin_turn=lambda key: None,
+                  release_turn=lambda *a: None, refresh_summary=lambda *a: None,
+                  refresh_brief=lambda *a: None, log=logging.getLogger("test"),
+                  ClaudeStopped=ClaudeStopped, ClaudeTimeout=ClaudeTimeout,
+                  ClaudeError=ClaudeError, defer=__import__("defer"), **helpers)
+    prompt = _bot_func(
+        "handle_prompt", **common,
+        _dedup=lambda c, t: False, _already_handled=lambda k, t: False, ALLOWED_USERS=set(),
+        MENTION_RE=_re.compile(r"<@\w+>"), resolve_cwd=lambda client, ch: root,
+        file_by_directory=lambda key, cwd: "", repos=types.SimpleNamespace(identity=lambda c: ""),
+        ProgressMessage=Progress, ThreadReactions=Reactions, ACTIVE_SESSIONS={},
+        name_thread=lambda *a: None, CLAUDE_MODEL="", OPERATOR=types.SimpleNamespace(
+            thread=lambda: ""), scoping=__import__("scoping"),
+        PUSH=MagicMock(), fmt_duration=lambda ms: "1ms", COST_NOTE="",
+        webthread=__import__("webthread"))
+    execute = _bot_func(
+        "execute_task", **common,
+        review_branch=lambda task: None, worktrees=MagicMock(is_repo=lambda c: False),
+        procs=types.SimpleNamespace(session_alive=lambda sid: False),
+        task_thread=lambda t: tuple(t["thread"].split(":")),
+        resolve_review=lambda *a, **k: False, ProgressMessage=Progress,
+        app=MagicMock(), PUSH=MagicMock())
+    return types.SimpleNamespace(store=st, tasks=ts, prompt=prompt, execute=execute)
+
+
+def _delivery_world():
+    root = Path(tempfile.mkdtemp())
+    (root / "cli").mkdir()
+    cli = _FakeCLI(root / "cli")
+    bot = _delivery_bot(root, cli)
+    key = "D1:1.0"
+    # A thread that already has a session, as the operator's had.
+    bot.store.update(key, session_id="S1", cwd=str(root))
+    cli.run_turn("earlier conversation", session_id="S1")
+    cli.requests.clear()
+    return root, cli, bot, key
+
+
+A1 = "it’s an A1 something i think"
+
+
+def _owner_says(bot, cli, text, ts="2.0"):
+    """The owner's message, hitting the usage limit three seconds in."""
+    cli.quota = True
+    bot.prompt({"channel": "D1", "ts": ts, "thread_ts": "1.0", "user": "U1", "text": text},
+               lambda **k: None, None)
+    cli.quota = False
+    return next(t for t in bot.tasks.all().values() if t.get("goal") == text)
+
+
+def _wake_up(bot, key, goal="Scheduled check: is the deploy done?"):
+    import tasks as T
+    tid = bot.tasks.create(goal, source="defer", driver="queue", thread=key,
+                           scope={"cwd": str(Path(bot.store.get(key)["cwd"]))})["id"]
+    bot.tasks.transition(tid, T.RUNNING, "claimed")
+    bot.execute(bot.tasks.get(tid))
+    return tid
+
+
+def _retry(bot, tid):
+    """The retry time arrives and the runner claims the parked turn."""
+    import tasks as T
+    bot.tasks.transition(tid, T.QUEUED, "retry time reached")
+    bot.tasks.transition(tid, T.RUNNING, "claimed by the runner")
+    bot.execute(bot.tasks.get(tid))
+
+
+def test_delivery_reads_a_transcript():
+    import delivery
+    print("\ndelivery.py: finding a turn's prompt in its session, and what came after")
+    root, cli, bot, key = _delivery_world()
+    start = time.time()
+    cli.quota = True
+    try:
+        cli.run_turn(A1, session_id="S1")
+    except ClaudeError:
+        pass
+    cli.quota = False
+    path = cli.path("S1")
+    hit = delivery.find(path, A1, start)
+    check("a prompt the CLI wrote before dying is found", bool(hit and hit["uuid"]), str(hit))
+    check("not one written before the turn began",
+          delivery.find(path, "earlier conversation", start + 60) is None)
+    check("nor one never written", delivery.find(path, "something else", start) is None)
+    check("nothing has carried it yet: the synthetic error is not a reply",
+          delivery.carried(path, hit["uuid"]) is False)
+    cli.run_turn("a wake-up", session_id="S1")
+    check("a later request carries it", delivery.carried(path, hit["uuid"]) is True)
+    check("an entry not in the transcript is unknown, not a guess",
+          delivery.carried(path, "no-such-uuid") is None)
+    cli.quota = True
+    try:
+        cli.run_turn("another", session_id="S1")
+    except ClaudeError:
+        pass
+    cli.quota = False
+    later = delivery.find(path, "another", start)
+    cli.quota = True
+    try:
+        cli.run_turn("a third, also cut off", session_id="S1")
+    except ClaudeError:
+        pass
+    cli.quota = False
+    check("a later prompt that was itself cut off has not answered it",
+          delivery.carried(path, later["uuid"]) is False)
+    check("tool results are not prompts",
+          delivery._text({"type": "user", "message": {"content": [
+              {"type": "tool_result", "content": "x"}]}}) is None)
+    check("the nudge reads as a resume note on the dashboard, not as you",
+          delivery.NUDGE.startswith("Your previous turn on this task was interrupted"))
+
+
+def test_a_message_a_wake_up_carried_is_not_sent_again():
+    import tasks as T
+    print("\nan owner's message stranded by a usage limit reaches the session once")
+    root, cli, bot, key = _delivery_world()
+    owner = _owner_says(bot, cli, A1)
+    rec = bot.tasks.get(owner["id"])
+    check("the message's turn is parked for a retry", rec["state"] == T.BLOCKED
+          and rec.get("retry_at"), str(rec.get("state")))
+    check("with the session already holding its prompt on the record",
+          (rec.get("delivered") or {}).get("session_id") == "S1", str(rec.get("delivered")))
+
+    wake = _wake_up(bot, key)
+    check("the wake-up's request carried the message with its own prompt",
+          cli.requests and A1 in cli.requests[-1]
+          and cli.requests[-1][-1].startswith("Scheduled check"), str(cli.requests))
+    rec = bot.tasks.get(owner["id"])
+    check("the message's turn is closed against the wake-up that answered it",
+          rec["state"] == T.DONE and rec.get("carried_into") == wake,
+          str({k: rec.get(k) for k in ("state", "carried_into")}))
+    check("and the runner will never retry it", bot.tasks.claim() is None)
+    check("the message went to the session exactly once", cli.times_sent(A1) == 1,
+          str(cli.requests))
+    written = [e for e in cli.entries("S1")
+               if e["type"] == "user" and e["message"]["content"] == A1]
+    check("and is in the transcript exactly once", len(written) == 1, str(len(written)))
+
+    # The runner got there first: claimed the retry just before the wake-up
+    # ran (carry_pending leaves a claimed turn alone), and reaches the thread
+    # after it. It finds the wake-up in the transcript and sends nothing.
+    root, cli, bot, key = _delivery_world()
+    owner = _owner_says(bot, cli, A1)
+    bot.tasks.transition(owner["id"], T.QUEUED, "retry time reached")
+    bot.tasks.transition(owner["id"], T.RUNNING, "claimed by the runner")
+    _wake_up(bot, key)
+    check("(a claimed retry is not closed under the runner)",
+          bot.tasks.get(owner["id"])["state"] == T.RUNNING)
+    sent = len(cli.requests)
+    bot.execute(bot.tasks.get(owner["id"]))
+    rec = bot.tasks.get(owner["id"])
+    check("a retry the transcript shows was carried sends nothing",
+          len(cli.requests) == sent and cli.times_sent(A1) == 1, str(cli.requests))
+    check("and closes as answered in a later turn",
+          rec["state"] == T.DONE and rec.get("carried_into") == "a later turn",
+          str({k: rec.get(k) for k in ("state", "carried_into")}))
+
+
+def test_a_stranded_message_is_nudged_not_resent():
+    import delivery, tasks as T
+    print("\na retry with nothing after it nudges the session rather than resending")
+    root, cli, bot, key = _delivery_world()
+    owner = _owner_says(bot, cli, A1)
+    _retry(bot, owner["id"])
+    check("the retry's request is the stranded message plus a nudge",
+          cli.requests == [[A1, delivery.NUDGE]], str(cli.requests))
+    check("the message itself went once", cli.times_sent(A1) == 1)
+    check("and the turn is done", bot.tasks.get(owner["id"])["state"] == T.DONE)
+
+    # The nudge's own turn hits the limit too: the next retry nudges again
+    # (the nudge, not a later turn, is what sits unanswered), never resends.
+    root, cli, bot, key = _delivery_world()
+    owner = _owner_says(bot, cli, A1)
+    cli.quota = True
+    _retry(bot, owner["id"])
+    cli.quota = False
+    check("(the nudge's turn was parked again)",
+          bot.tasks.get(owner["id"])["state"] == T.BLOCKED)
+    _retry(bot, owner["id"])
+    check("a second retry still never resends the message",
+          cli.times_sent(A1) == 1 and bot.tasks.get(owner["id"])["state"] == T.DONE,
+          str(cli.requests))
+
+    # A turn that died before the CLI wrote anything left nothing in the
+    # session: its retry sends the message, which is then its only delivery.
+    root, cli, bot, key = _delivery_world()
+    real = cli.run_turn
+    def dies_first(prompt, **kw):
+        raise ClaudeError("You've hit your 5-hour limit · resets 11:30pm "
+                          "(America/Los_Angeles)")
+    bot.prompt.__globals__["run_turn"] = dies_first
+    bot.prompt({"channel": "D1", "ts": "2.0", "thread_ts": "1.0", "user": "U1", "text": A1},
+               lambda **k: None, None)
+    bot.prompt.__globals__["run_turn"] = real
+    owner = next(t for t in bot.tasks.all().values() if t.get("goal") == A1)
+    check("(nothing reached the session, so nothing is on the record)",
+          not bot.tasks.get(owner["id"]).get("delivered"))
+    _retry(bot, owner["id"])
+    check("a message the session never got is sent on retry, once",
+          cli.requests == [[A1]], str(cli.requests))
+
+    # Retried on another session than the one that holds it: that session
+    # never saw it, so it is sent there.
+    root, cli, bot, key = _delivery_world()
+    owner = _owner_says(bot, cli, A1)
+    bot.store.update(key, session_id="S2")
+    bot.tasks.update(owner["id"], session_id="S2")
+    _retry(bot, owner["id"])
+    check("a retry on a different session sends the message to it",
+          cli.requests and cli.requests[-1][-1] == A1, str(cli.requests))
+
+
+def test_a_stranded_message_is_delivered_once_across_a_restart():
+    import delivery, tasks as T
+    print("\nthe same, with the bot restarted while the message waits")
+    root, cli, bot, key = _delivery_world()
+    owner = _owner_says(bot, cli, A1)
+    bot = _delivery_bot(root, cli)             # the restart: only disk survives
+    check("the parked turn and what it delivered survive the restart",
+          bot.tasks.get(owner["id"])["state"] == T.BLOCKED
+          and (bot.tasks.get(owner["id"]).get("delivered") or {}).get("uuid"))
+    wake = _wake_up(bot, key)
+    rec = bot.tasks.get(owner["id"])
+    check("the wake-up after the restart carries it and closes it",
+          rec["state"] == T.DONE and rec.get("carried_into") == wake, str(rec.get("state")))
+    check("delivered once", cli.times_sent(A1) == 1, str(cli.requests))
+
+    root, cli, bot, key = _delivery_world()
+    owner = _owner_says(bot, cli, A1)
+    bot = _delivery_bot(root, cli)
+    _retry(bot, owner["id"])
+    check("a retry after the restart nudges, and the message still went once",
+          cli.requests == [[A1, delivery.NUDGE]], str(cli.requests))
+
+
+def test_a_carrying_turn_that_answers_nothing_closes_nothing():
+    import delivery, tasks as T
+    print("\na parked message stays parked until a turn actually replies to it")
+    # The wake-up that would carry it is cut off by the same limit: nothing
+    # has answered the message, so it is still retried -- with a nudge.
+    root, cli, bot, key = _delivery_world()
+    owner = _owner_says(bot, cli, A1)
+    cli.quota = True
+    _wake_up(bot, key)
+    cli.quota = False
+    check("a wake-up cut off itself closes nothing",
+          bot.tasks.get(owner["id"])["state"] == T.BLOCKED,
+          bot.tasks.get(owner["id"])["state"])
+    _retry(bot, owner["id"])
+    check("the retry nudges, and the message still reached the session once",
+          cli.times_sent(A1) == 1 and cli.requests and cli.requests[-1][-1] == delivery.NUDGE
+          and bot.tasks.get(owner["id"])["state"] == T.DONE, str(cli.requests))
+
+    # Stopped: no reply, so nothing it carried is closed.
+    root, cli, bot, key = _delivery_world()
+    owner = _owner_says(bot, cli, A1)
+    cli.fail = ClaudeStopped("stopped")
+    _wake_up(bot, key)
+    check("a stopped wake-up closes nothing",
+          bot.tasks.get(owner["id"])["state"] == T.BLOCKED,
+          bot.tasks.get(owner["id"])["state"])
+
+    # A check-in that will carry one is told to answer it, not to stay quiet.
+    root, cli, bot, key = _delivery_world()
+    owner = _owner_says(bot, cli, A1)
+    _wake_up(bot, key)
+    note = bot.execute.__globals__["CARRY_NOTE"]
+    check("a wake-up carrying a stranded message is told to answer it",
+          note in cli.systems[-1], cli.systems[-1][-300:])
+    _wake_up(bot, key, goal="Scheduled check: anything else?")
+    check("and one carrying nothing is not", note not in cli.systems[-1])
+
+
+def test_a_failed_turn_keeps_no_delivery_record():
+    import tasks as T
+    print("\na turn that failed outright is run again by a Retry, not closed")
+    root, cli, bot, key = _delivery_world()
+    owner = _owner_says(bot, cli, A1)
+    bot.tasks.transition(owner["id"], T.QUEUED, "retry time reached")
+    bot.tasks.transition(owner["id"], T.RUNNING, "claimed by the runner")
+    cli.fail = ClaudeTimeout("Claude timed out after 1800s.")
+    bot.execute(bot.tasks.get(owner["id"]))
+    rec = bot.tasks.get(owner["id"])
+    check("a timed-out retry fails and forgets the delivery",
+          rec["state"] == T.FAILED and not rec.get("delivered"),
+          str({k: rec.get(k) for k in ("state", "delivered")}))
+    cli.run_turn("the conversation moves on", session_id="S1")
+    bot.tasks.transition(owner["id"], T.QUEUED, "retried by you")
+    bot.tasks.transition(owner["id"], T.RUNNING, "claimed")
+    sent = len(cli.requests)
+    bot.execute(bot.tasks.get(owner["id"]))
+    check("so your Retry runs it rather than calling it answered",
+          len(cli.requests) == sent + 1 and cli.requests[-1][-1] == A1, str(cli.requests[-1:]))
+
+
+def test_a_new_threads_first_message_is_not_split_across_sessions():
+    import tasks as T
+    print("\na new thread's first message, stranded, is carried by the next one")
+    root = Path(tempfile.mkdtemp())
+    (root / "cli").mkdir()
+    cli = _FakeCLI(root / "cli")
+    bot = _delivery_bot(root, cli)
+    key = "D1:1.0"
+    bot.store.update(key, cwd=str(root))
+    owner = _owner_says(bot, cli, A1, ts="1.0")
+    sid = (bot.tasks.get(owner["id"]).get("delivered") or {}).get("session_id")
+    check("the thread is pointed at the session holding it",
+          sid and bot.store.get(key).get("session_id") == sid, str(bot.store.get(key)))
+    bot.prompt({"channel": "D1", "ts": "3.0", "thread_ts": "1.0", "user": "U1",
+                "text": "the A1, not the mini"}, lambda **k: None, None)
+    rec = bot.tasks.get(owner["id"])
+    check("the next message carries it, and closes it",
+          cli.requests == [[A1, "the A1, not the mini"]] and rec["state"] == T.DONE,
+          str(cli.requests))

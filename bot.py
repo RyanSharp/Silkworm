@@ -41,6 +41,7 @@ import credentials
 import daemons
 import dedup
 import defer
+import delivery
 import digest
 import drain
 import email_ingest
@@ -812,6 +813,83 @@ def name_thread(key: str, prompt: str, reply: str) -> None:
             log.info("named thread %s: %r", key, title)
     except Exception:
         log.exception("naming failed for %s", key)
+
+
+#: Where a turn's prompt counts as the conversation's own, so a retry of it
+#: must never send it into the session a second time (delivery.py): a message
+#: from you, from Slack or the dashboard, or a scheduled wake-up's check-in.
+DELIVERY_SOURCES = ("slack", "ui", "defer")
+
+
+def note_delivery(task_id: str | None, sent: dict, parked: bool) -> str:
+    """After a turn died, record whether its prompt is already in the session.
+
+    `sent` is {sid, prompt, since}: the session the turn ran on, the exact
+    prompt it handed the CLI, and when. The CLI writes the prompt before its
+    first request, so a turn that died of a usage limit three seconds in has
+    usually delivered it anyway -- and the next turn on the session carries it.
+    Found, the task's retry closes or nudges instead of resending (see
+    execute_task, carry_pending). Not found, nothing changes: an earlier
+    delivery on record still stands, and a prompt never written is resent.
+
+    Only for a turn `parked` for an automatic retry. One that failed outright
+    (a timeout -- which usually did part of the work -- or a retry budget
+    spent) loses the record instead: a person's Retry of it is a request to
+    run it, not to be told a later turn already did. Returns the session the
+    prompt was found in, "" if none.
+    """
+    if not task_id:
+        return ""
+    try:
+        if not parked:
+            if (task_store.get(task_id) or {}).get("delivered"):
+                task_store.update(task_id, delivered=None)
+            return ""
+        if not sent.get("sid"):
+            return ""
+        rec = task_store.get(task_id) or {}
+        if rec.get("source") not in DELIVERY_SOURCES or tasks.isolated(rec):
+            return ""
+        sid = rec.get("session_id") or sent["sid"]
+        path = harvester.find_transcript(sid)
+        hit = delivery.find(path, sent.get("prompt") or "", sent.get("since") or 0)
+        if hit:
+            task_store.update(task_id, delivered={"session_id": sid, **hit})
+            log.info("task %s: its prompt is already in session %s; a retry "
+                     "will not send it again", task_id, sid[:8])
+            return sid
+    except Exception:
+        log.exception("could not record whether %s's prompt was delivered", task_id)
+    return ""
+
+
+def carry_pending(key: str, session_id: str | None, task_id: str) -> None:
+    """Close the parked turns this one has just answered.
+
+    Called once a turn on `session_id` has replied: every prompt a dead turn
+    left in that session unanswered went to the API with this turn's own, so
+    those turns are recorded against this one and never retried into a
+    second delivery. Only after the reply, never as the turn starts: a turn
+    that is stopped or fails has answered nothing, and the parked ones must
+    still be retried. Never raises: it must not cost the turn.
+    """
+    if not session_id:
+        return
+    try:
+        carried = task_store.carry_delivered(key, session_id, task_id)
+        if carried:
+            log.info("turn %s answered the prompt(s) of %s, left in session %s",
+                     task_id, ", ".join(carried), session_id[:8])
+    except Exception:
+        log.exception("could not record what turn %s answered", task_id)
+
+
+#: Added to a scheduled check-in that will carry a message of yours a dead
+#: turn left unanswered: the check-in's quiet reply posts nothing, and would
+#: leave that message answered in the session and never in the thread.
+CARRY_NOTE = ("A message from the owner, left unanswered when an earlier turn "
+              "was cut off, is in this session ahead of your check-in. Answer "
+              "it in your reply; do not reply with only the quiet marker.")
 
 
 def fail_or_retry(task_id: str | None, error: str, started: bool = True) -> bool:
@@ -5604,6 +5682,7 @@ def handle_prompt(event: dict, say, client) -> None:
     worked = [False]                  # reached a tool call; see execute_task
     mine = [None]                     # this turn's RunHandle; see release_turn
     turn_id = uuid.uuid4().hex        # names this turn's recovery marker
+    sent: dict = {}                   # what reached the CLI; see note_delivery
     lock = _thread_lock(key)
     if lock.locked():
         progress.update(":hourglass_flowing_sand: _Queued behind an earlier message in this thread…_")
@@ -5680,6 +5759,7 @@ def handle_prompt(event: dict, say, client) -> None:
                 kwargs["env"][operator_role.GRANT_VAR] = grant
             try:
                 try:
+                    sent.update(sid=running_sid, prompt=prompt, since=time.time())
                     result = run_turn(prompt, session_id=session_id, **kwargs)
                 except (ClaudeStopped, ClaudeTimeout):
                     # A stop or a timeout says nothing about whether the session
@@ -5709,10 +5789,12 @@ def handle_prompt(event: dict, say, client) -> None:
                     # with, and the marker follows it.
                     kwargs["new_session_id"] = str(uuid.uuid4())
                     recovery.note_session(store, key, kwargs["new_session_id"], turn=turn_id)
+                    sent.update(sid=kwargs["new_session_id"], since=time.time())
                     result = run_turn(prompt, session_id=None, **kwargs)
 
                 RUNNER_HOLD.open()
                 store.update(key, session_id=result.session_id, model=entry.get("model"), cwd=str(cwd))
+                carry_pending(key, result.session_id, task_id)
                 # The result reports the session's running total; what this
                 # turn cost is the increase since its last one (turncost.py).
                 turn_cost = store.add_cost(key, result.cost_usd, result.session_id,
@@ -5769,7 +5851,14 @@ def handle_prompt(event: dict, say, client) -> None:
         progress.finalize(f":warning: {e}")
         reactions.failed()
         store.add_event(key, "error", str(e)[:160])
-        if not fail_or_retry(task_id, str(e), started=worked[0]):
+        parked = fail_or_retry(task_id, str(e), started=worked[0])
+        held = note_delivery(task_id, sent, parked)
+        if held and not (store.get(key) or {}).get("session_id"):
+            # A thread's first message, stranded in the session it began: the
+            # thread is pointed at it, so the next message carries it rather
+            # than starting a second session and the retry answering it again.
+            store.update(key, session_id=held, cwd=str(cwd))
+        if not parked:
             task_state(task_id, tasks.FAILED, str(e)[:160])
     except Exception:
         log.exception("unhandled error in thread %s", key)
@@ -6240,6 +6329,7 @@ def execute_task(task: dict) -> None:
     ended = [False]
     mine = [None]                     # this turn's RunHandle, once it has one
     turn_id = uuid.uuid4().hex        # names this turn's recovery marker
+    sent: dict = {}                   # what reached the CLI; see note_delivery
     lock = _thread_lock(key)
     # As in handle_prompt: the operator writes nothing here, and holding the
     # checkout would make its own drop or tidy of a Silkworm task wait on it.
@@ -6259,6 +6349,20 @@ def execute_task(task: dict) -> None:
                 if session_id and session_id == lost_sid:
                     session_id = None        # gone from disk; --resume would fail
                 prompt = task.get("goal", "")
+                # A retry whose prompt the session already holds (note_delivery)
+                # is never sent it again. Carried by a later request -- a
+                # wake-up that ran meanwhile, typically -- it was answered
+                # there; still waiting at the end of the session, it is
+                # nudged. Read under the thread's lock, so no turn can carry
+                # it between the look and the run.
+                got = (task_store.get(tid) or {}).get("delivered") or {}
+                if got and session_id and got.get("session_id") == session_id:
+                    was = delivery.carried(harvester.find_transcript(session_id),
+                                           got.get("uuid") or "")
+                    if was:
+                        raise delivery.Carried()
+                    if was is False:
+                        prompt = delivery.NUDGE
             # Named before the run, fresh or resumed, so the thread's marker
             # says which session this run is -- for a review on its
             # implementor's thread too. Without it the dashboard has nothing
@@ -6268,6 +6372,9 @@ def execute_task(task: dict) -> None:
                                                 session_id=session_id, prompt=prompt,
                                                 turn=turn_id)
             begin_turn(key)
+            if (not fresh and task.get("source") == tasks.WAKE_SOURCE
+                    and task_store.waiting_delivered(key, session_id)):
+                system_note += "\n\n" + CARRY_NOTE
             outbox.mkdir(parents=True, exist_ok=True)
 
             def on_start(handle) -> None:
@@ -6291,6 +6398,7 @@ def execute_task(task: dict) -> None:
                                               "cwd": str(cwd)})
 
             try:
+                sent.update(sid=running_sid, prompt=prompt, since=time.time())
                 result = run_turn(
                     prompt, session_id=session_id,
                     binary=CLAUDE_BIN, cwd=cwd,
@@ -6312,6 +6420,7 @@ def execute_task(task: dict) -> None:
                 if not fresh:
                     store.update(key, session_id=result.session_id,
                                  cwd=str(home_cwd))
+                    carry_pending(key, result.session_id, tid)
                 # A quiet check-in posts nothing (below), so it is not the
                 # thread's last reply either: the list keeps the one before.
                 quiet = task.get("source") == "defer" and result.text.strip() == defer.QUIET
@@ -6464,12 +6573,24 @@ def execute_task(task: dict) -> None:
         refresh_brief(task.get("project", ""),
                       f"Task: {task.get('goal', '')[:500]}\n\n"
                       f"Outcome: {result.text[:1500]}")
+    except delivery.Carried:
+        # Nothing to say and nothing to run: the turn that carried it replied.
+        progress.delete()
+        try:
+            task_store.transition(tid, tasks.DONE, "answered in a later turn",
+                                  fields={"carried_into": "a later turn"})
+        except Exception:
+            log.exception("could not close %s as carried", tid)
+        log.info("task %s: its prompt was carried by a later turn; not sent again", tid)
     except ClaudeStopped:
         progress.finalize(":octagonal_sign: Stopped.")
         task_state(tid, tasks.CANCELLED, "stopped by the user")
     except ClaudeError as e:
         progress.finalize(f":warning: {e}")
-        if not fail_or_retry(tid, str(e), started=worked[0]):
+        parked = fail_or_retry(tid, str(e), started=worked[0])
+        # A timeout usually did part of the work: not a prompt left unanswered.
+        note_delivery(tid, sent, parked and not isinstance(e, ClaudeTimeout))
+        if not parked:
             task_state(tid, tasks.FAILED, str(e)[:160])
     except Exception as e:
         log.exception("task %s failed", tid)

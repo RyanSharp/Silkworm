@@ -353,6 +353,13 @@ FIELDS: dict[str, tuple] = {
     # when the turn ends, so one still here after a restart is a turn that was
     # killed part-way -- and names the session to resume rather than redo.
     "checkpoint":  (None,  "{session_id, at} of the turn in flight, if any"),
+    # Set when a turn died after the CLI had already written its prompt into
+    # the session (delivery.py): the prompt is there, unanswered, and the next
+    # request on that session carries it. A retry must not send it again.
+    "delivered":   (None,  "{session_id, uuid, at}: the session already holds this prompt"),
+    # The turn whose request carried this one's delivered prompt -- the one
+    # that answered it -- or "a later turn" when only the transcript says so.
+    "carried_into": ("",   "task id of the turn that answered this one's prompt, or \"a later turn\""),
     "parent":      (None,  "task that spawned this one"),
     "root":        (None,  "top-level task this belongs to"),
     "blocked_on":  (list,  "task ids that must finish first"),
@@ -1422,6 +1429,47 @@ class TaskStore:
                             if sid else "requeued after a restart")
             moved += 1
         return moved
+
+    def carry_delivered(self, thread: str, session_id: str, into: str) -> list[str]:
+        """Close the parked turns whose prompt the turn `into` has answered.
+
+        Called once `into` has replied on `session_id`: every prompt a dead
+        turn left in that session unanswered went to the API with its own
+        (delivery.py), so those turns are recorded against it rather than
+        retried into a second delivery. Only turns parked for a retry
+        (blocked, on no review): `expect` refuses one the runner claimed in
+        between, and that one finds the reply in the transcript itself. A
+        queued one cannot move straight to done; it is closed the same way,
+        when it runs.
+        """
+        if not (thread and session_id and into):
+            return []
+        with self._lock:
+            waiting = [tid for tid, rec in self._data.items()
+                       if tid != into and rec.get("thread") == thread
+                       and (rec.get("delivered") or {}).get("session_id") == session_id
+                       and rec.get("state") == BLOCKED and not rec.get("blocked_on")]
+        carried = []
+        for tid in waiting:
+            try:
+                self.transition(tid, DONE, f"answered in the turn of {into}",
+                                expect=BLOCKED, fields={"carried_into": into})
+                carried.append(tid)
+            except (InvalidTransition, KeyError):
+                continue
+        return carried
+
+    def waiting_delivered(self, thread: str, session_id: str) -> list[str]:
+        """The parked turns whose prompt sits unanswered in `session_id` --
+        what a turn starting on it is about to carry (see carry_delivered)."""
+        if not (thread and session_id):
+            return []
+        with self._lock:
+            return [tid for tid, rec in self._data.items()
+                    if rec.get("thread") == thread
+                    and (rec.get("delivered") or {}).get("session_id") == session_id
+                    and rec.get("state") in (BLOCKED, QUEUED)
+                    and not rec.get("blocked_on")]
 
     def supersede_failed(self, thread: str, before: float) -> list[str]:
         """Cancel failed conversational turns on `thread` older than `before`.

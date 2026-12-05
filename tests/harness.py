@@ -508,7 +508,7 @@ def _bot_func(name, **namespace):
     from unittest.mock import MagicMock
     # Pure arithmetic over records, with nothing to stub: a mock here would
     # only turn a cost into an object the store cannot serialise.
-    real = {r: __import__(r) for r in ("costs", "dedup")}
+    real = {r: __import__(r) for r in ("costs", "dedup", "delivery")}
     mod = types.ModuleType(f"bot_{name}")
     mod.__dict__.update(namespace)
     # The shared helpers lifted alongside it read globals of their own
