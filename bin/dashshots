@@ -60,6 +60,14 @@ and closed after a send -- with how many times it is drawn written over the
 page: DIR/send-<scene>-<width>.png. /api/send is answered by the probe, so
 nothing is sent. With --before, main's page beside this one.
 
+--shell-probe photographs the app shell held still: bin/shellprobe.js, injected
+into the copy, takes the scroller of the thread list, Needs you, Tasks, the
+Trader and a thread to its top, then its bottom, pushes the page itself past
+it and writes over the page how far the document could and did move and each
+one's overscroll-behavior: DIR/shell-<view>-<top|bottom>-<width>.png. The
+simulator can't fling (no touch automation), so iOS's rubber-band itself is
+not made here; what stops it is in the label.
+
 --perf measures instead of photographing: bin/perfprobe.js, injected into
 the copy, reads the browser's paint timing and counts frames while the list,
 the task panel, a board and the longest thread are scrolled along a fixed
@@ -540,6 +548,10 @@ SEND_JS = REPO / "bin" / "sendprobe.js"
 #: --send-probe's thread: where a message was drawn twice (2026-12-04).
 SEND_THREAD = "C0BHXCFM9FA:1788047977.035029"
 FILE_JS = REPO / "bin" / "fileprobe.js"
+SHELL_JS = REPO / "bin" / "shellprobe.js"
+#: --shell-probe: the views whose scroller is flung past, and each scroller.
+SHELL_VIEWS = [("sessions", "/?view=threads"), ("inbox", "/"), ("tasks", "/?view=tasks"),
+               ("trader", "/?view=trader")]
 
 
 def inject_probe(viz: Path, bot_port: int, probe_js: Path = PROBE_JS) -> None:
@@ -722,9 +734,11 @@ SEEDED_FILES: dict = {}
 def seed_files(tmp: Path, ts: float) -> list:
     """Files the page can't show, on Claude's message in the events thread: a
     .zip, a .json and one of a type nothing knows -- what the file sheet
-    (visualizer openFileSheet) is for. In the copy's own folder."""
+    (visualizer openFileSheet) is for. In the first copy's folder: with
+    --before both copies' threads name the same files, since a view's address
+    (SEEDED_FILES) is one for both."""
     import zipfile
-    d = tmp / "seeded-files"
+    d = Path(next(iter(SEEDED_FILES.values()))).parent if SEEDED_FILES else tmp / "seeded-files"
     d.mkdir(exist_ok=True)
     z = d / "1700000001-release-build.zip"
     with zipfile.ZipFile(z, "w") as zf:
@@ -1377,6 +1391,9 @@ def main():
     ap.add_argument("--video-probe", action="store_true",
                     help="play and seek the videos of the thread with the most (bin/videoprobe.js): "
                          "Mobile Safari on the phone widths, WebKit on a desktop width")
+    ap.add_argument("--shell-probe", action="store_true",
+                    help="pin the list, Needs you, Tasks, the Trader and a thread at each end and "
+                         "push the page past it (bin/shellprobe.js): DIR/shell-<view>-<end>-<width>.png")
     ap.add_argument("--send-probe", action="store_true",
                     help="send one message per bin/sendprobe.js scene and photograph how often it is drawn")
     ap.add_argument("--send-thread", default=SEND_THREAD, help="with --send-probe: the thread to send in")
@@ -1413,7 +1430,7 @@ def main():
         proc = start_dashboard(Path(a.source).resolve(), home, tmp, bot_port, port, a.trader_live,
                                PERF_JS if a.perf else VIDEO_JS if a.video_probe
                                else SEND_JS if a.send_probe else FILE_JS if a.file_probe
-                               else a.scroll_probe)
+                               else SHELL_JS if a.shell_probe else a.scroll_probe)
         base = f"http://127.0.0.1:{port}"
         procs, targets = [proc], [("", base)]
         try:
@@ -1423,7 +1440,8 @@ def main():
                 bport = free_port()
                 procs.append(start_dashboard(Path(a.before).resolve(), home, btmp, bot_port, bport,
                                              a.trader_live, PERF_JS if a.perf
-                                             else SEND_JS if a.send_probe else a.scroll_probe))
+                                             else SEND_JS if a.send_probe
+                                             else SHELL_JS if a.shell_probe else a.scroll_probe))
                 targets = [("-before", f"http://127.0.0.1:{bport}"), ("-after", base)]
             if a.perf:
                 print(f"perf probe: dashboard copy at {base} (stand-in bot :{bot_port}) -> {out}")
@@ -1448,6 +1466,18 @@ def main():
                         shoot_desktop(targets, shots, out, wait, tmp, w)
                 return
             ex = pick_examples(base, a.project)
+            if a.shell_probe:
+                base_views = SHELL_VIEWS + [("thread", f"/?thread={quote(ex['thread'])}")]
+                shots = [(f"shell-{v}-{e}", p + ("&" if "?" in p else "?") + f"shprobe={e}")
+                         for v, p in base_views for e in ("top", "bottom")]
+                print(f"shell probe at {base} (stand-in bot :{bot_port}) -> {out}")
+                for w in [int(x) for x in a.widths.split(",") if x]:
+                    if w in DEVICES:
+                        shoot_phone(w, targets, shots, out, max(a.wait, 9.0))
+                    else:
+                        print(f"  desktop {w}px (WKWebView)")
+                        shoot_desktop(targets, shots, out, max(a.wait, 9.0), tmp, w)
+                return
             if a.file_probe:
                 path = f"/?thread={quote(EVENTS_THREAD)}"
                 print(f"file probe: {path} at {base} (stand-in bot :{bot_port}) -> {out}")

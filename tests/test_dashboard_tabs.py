@@ -419,3 +419,30 @@ def test_deploy_timeout_stops_the_whole_check():
             break
         time.sleep(0.1)
     check("the child it started is stopped too", pid and not alive, str(pid))
+
+
+def test_app_shell_never_scrolls():
+    import visualizer as V
+    print("\nthe app shell is fixed: the page never scrolls or bounces, each scroller stops at its own ends")
+    css = re.search(r"<style>(.*?)</style>", V.PAGE, re.S).group(1)
+    at = css.index("@media (max-width: 1023px)")
+    shell = re.search(r"(?m)^  html, body \{([^}]*)\}", css)
+    check("html and body: the screen's height, nothing to scroll, no rubber-band (every width)",
+          shell is not None and shell.start() < at
+          and all(d in shell.group(1) for d in ("height: 100%;", "overflow: hidden;", "overscroll-behavior: none;")),
+          shell.group(0) if shell else "no html, body rule")
+    rule = re.search(r"(?m)^  (nav, main,[^{]*)\{ overscroll-behavior: contain; \}", css[:at])
+    sel = rule.group(1) if rule else ""
+    for want in ("nav", "main", "#bdetail", "#filesheet .fsbox", ".mv-stage", ".mv-side",
+                 "#taskmodal", "#boardmodal", "#learnmodal", "#tradermodal", "#playmodal"):
+        check(f"{want} keeps its overscroll to itself", want in sel, sel)
+    phone = css[at:]
+    check("Needs you, the sheets and the attachments drawer contain theirs on a phone",
+          re.search(r"#inboxphone \{[^}]*overscroll-behavior: contain;", phone) is not None
+          and "-webkit-overflow-scrolling: touch; overscroll-behavior: contain;" in phone
+          and re.search(r"#drawerbody \{[^}]*overscroll-behavior: contain;", css) is not None)
+    check("the laptop's alert list, which the page used to scroll to, scrolls inside itself",
+          re.search(r"\.alist \{[^}]*max-height: 50dvh; overflow-y: auto; overscroll-behavior: contain;", css)
+          is not None)
+    check("no other rule lets the page scroll again",
+          not re.search(r"(?m)^\s*(html|body|html, body) \{[^}]*overflow(-y)?: (auto|scroll|visible)", css))

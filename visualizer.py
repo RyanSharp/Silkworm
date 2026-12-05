@@ -2739,6 +2739,12 @@ PAGE = r"""<!doctype html>
     }
   }
   * { box-sizing: border-box; }
+  /* The app shell is fixed: the document itself never scrolls or bounces --
+     only the list, the thread and the panels do, each inside itself. On an
+     iPhone a fling past an inner scroller's end, or over one too short to
+     scroll, otherwise moves (rubber-bands) the whole page and shows blank
+     space above or below the app. */
+  html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
   body { margin: 0; background: var(--bg); color: var(--ink);
          font: var(--fs-base)/1.5 var(--sans); height: 100vh;
          display: flex; flex-direction: column; }
@@ -2879,7 +2885,9 @@ PAGE = r"""<!doctype html>
   .abar .achev { flex: none; color: var(--muted); transition: transform var(--dur-2) var(--ease-std); }
   .abar[aria-expanded="true"] .achev { transform: rotate(90deg); }
   .alist { margin-top: var(--sp-1); border: 1px solid var(--line); border-radius: var(--r-md);
-           background: var(--panel); overflow: hidden; animation: fade-in var(--dur-2) var(--ease-std); }
+           background: var(--panel); overflow: hidden; animation: fade-in var(--dur-2) var(--ease-std);
+           /* the page can't scroll to rows past the window: they scroll in here */
+           max-height: 50dvh; overflow-y: auto; overscroll-behavior: contain; }
   .alist[hidden] { display: none; }
   .arow { display: grid; grid-template-columns: var(--sp-5) minmax(0, 1fr) auto; gap: var(--sp-05) var(--sp-25);
           align-items: center; padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line-soft);
@@ -4176,6 +4184,10 @@ PAGE = r"""<!doctype html>
      notch / home indicator in the standalone app (viewport-fit=cover plus
      the black-translucent status bar put the page under both). */
   body { height: 100dvh; }
+  /* What scrolls, scrolls to its own ends and stops there: a fling never
+     carries on into the (fixed) page behind it. */
+  nav, main, #bdetail, #filesheet .fsbox, .mv-stage, .mv-side,
+    :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal) .box { overscroll-behavior: contain; }
   #backbtn { display: none; }
   .xclose { float: right; margin-left: var(--sp-2); }
   header { padding-top: max(var(--sp-25), env(safe-area-inset-top));
