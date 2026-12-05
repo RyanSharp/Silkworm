@@ -2180,3 +2180,262 @@ def test_video_duration_from_the_movie_header():
     webm.write_bytes(front.read_bytes())
     check("only .mp4/.m4v/.mov are read", V.video_duration(webm) is None
           and V.video_duration(d / "missing.mp4") is None)
+
+
+# A message drawn twice: the page's "on its way" bubble beside the transcript's
+# own copy of the same words. The bot logged each prompt once (the media
+# viewer thread, 2026-12-04 20:33-20:36), so it was the drawing: the bubble
+# gave way only to a transcript line read *after* /api/send had answered with
+# its ref. A slow send -- or one never confirmed -- let the line be read first,
+# and the bubble stayed, for the whole turn or (unconfirmed) for good.
+SEND_ONCE_SCENES = r"""
+let fastTimers = false;
+const realSetTimeout = globalThis.setTimeout;
+globalThis.setTimeout = (f, ms) => { if (fastTimers) setImmediate(f); return 0; };
+const now = () => new Date().toISOString();
+const shown = text => {
+  const all = byId("tlive").innerHTML + byId("tmsgs").innerHTML;
+  return all.split(text).length - 1;
+};
+(async () => {
+  const C = globalThis.__c, out = {};
+  await C.loadList();
+  C.setActive("A:1");
+  await C.loadTranscript(true);
+
+  // 1. A slow send: the turn starts and the transcript has the words before
+  // /api/send answers with the ref.
+  let release; gate = new Promise(r => { release = r; });
+  sendAnswer = {ok: true, ref: "r7", replies: []};
+  byId("reply").value = "Tell me about the second accounts loophole?";
+  const sending = C.sendReply();
+  await tick();
+  live = {ok: true, running: true, queued: [], turns: [{ref: "r7", state: "running"}]};
+  deliver = [Object.assign(user("Tell me about the second accounts loophole?"), {ts: now()})];
+  await C.loadTranscript(false);
+  out.slowBefore = shown("second accounts loophole");
+  release(); gate = null;
+  await sending; await tick();
+  await C.loadTranscript(false);
+  out.slowAfter = shown("second accounts loophole");
+  out.slowLive = byId("tlive").innerHTML;
+  live = {ok: true, running: false, queued: [], turns: [{ref: "r7", state: "done"}]};
+  deliver = [said("It is a way around the rule.")];
+  await C.loadTranscript(false);
+  out.slowDone = shown("second accounts loophole");
+
+  // 2. Never confirmed: every try times out, yet it went through -- the
+  // transcript has it. Shown once, and not left as "not confirmed".
+  fastTimers = true;
+  const tries0 = sends.length;
+  globalThis.__unknown = true;
+  byId("reply").value = "can the server changes go live now?";
+  const s2 = C.sendReply();
+  await tick(40);
+  await s2; fastTimers = false;
+  out.unknownTries = sends.length - tries0;
+  out.unknownLive = byId("tlive").innerHTML;
+  live = {ok: true, running: true, queued: [], turns: [{ref: "r8", state: "running"}]};
+  deliver = [Object.assign(user("can the server changes go live now?"), {ts: now()})];
+  await C.loadTranscript(false);
+  out.unknownSeen = shown("server changes go live");
+  live = {ok: true, running: false, queued: [], turns: [{ref: "r8", state: "done"}]};
+  await C.loadTranscript(false);
+  out.unknownDone = shown("server changes go live");
+  globalThis.__unknown = false;
+
+  // 3. The same words again: the earlier copy already in the transcript is
+  // not taken for the new one, which shows until its own line arrives.
+  release = null; gate = new Promise(r => { release = r; });
+  sendAnswer = {ok: true, ref: "r9", replies: []};
+  byId("reply").value = "go for it";
+  const s3 = C.sendReply(); await tick();
+  release(); gate = null; await s3; await tick();
+  live = {ok: true, running: true, queued: [], turns: [{ref: "r9", state: "running"}]};
+  deliver = [Object.assign(user("go for it"), {ts: now()})];
+  await C.loadTranscript(false);
+  live = {ok: true, running: false, queued: [], turns: [{ref: "r9", state: "done"}]};
+  deliver = [said("Going.")];
+  await C.loadTranscript(false);
+  out.firstGo = shown("go for it");
+  gate = new Promise(r => { release = r; });
+  sendAnswer = {ok: true, ref: "r10", replies: []};
+  byId("reply").value = "go for it";
+  const s4 = C.sendReply(); await tick();
+  await C.loadTranscript(false);
+  out.secondPending = shown("go for it");
+  release(); gate = null; await s4; await tick();
+  live = {ok: true, running: true, queued: [], turns: [{ref: "r9", state: "done"}, {ref: "r10", state: "running"}]};
+  await C.loadTranscript(false);
+  out.secondRunning = shown("go for it");
+  deliver = [Object.assign(user("go for it"), {ts: now()})];
+  await C.loadTranscript(false);
+  out.secondArrived = shown("go for it");
+
+  // 3b. The same words said in Slack a moment ago (never this page's): the
+  // dashboard's own "yes", sent after, is not taken for that line.
+  live = {ok: true, running: false, queued: [], turns: [{ref: "r10", state: "done"}]};
+  deliver = [Object.assign(user("yes"), {ts: now()}), said("Noted.")];
+  await C.loadTranscript(false);
+  gate = new Promise(r => { release = r; });
+  sendAnswer = {ok: true, ref: "r11", replies: []};
+  byId("reply").value = "yes";
+  const s5 = C.sendReply(); await tick();
+  await C.loadTranscript(false);
+  out.slackYes = byId("tlive").innerHTML.includes("<p>yes</p>");
+  release(); gate = null; await s5; await tick();
+  live = {ok: true, running: true, queued: [], turns: [{ref: "r11", state: "running"}]};
+  deliver = [Object.assign(user("yes"), {ts: now()})];
+  await C.loadTranscript(false);
+  out.ownYes = byId("tlive").innerHTML.includes("<p>yes</p>");
+
+  // 5. A short reply on its way is not taken for a Slack line that merely
+  // contains it.
+  live = {ok: true, running: false, queued: [], turns: [{ref: "r11", state: "done"}]};
+  await C.loadTranscript(false);
+  gate = new Promise(r => { release = r; });
+  sendAnswer = {ok: true, ref: "r12", replies: []};
+  byId("reply").value = "next";
+  const s6 = C.sendReply(); await tick();
+  deliver = [Object.assign(user("Context — earlier messages in this Slack thread:\nme: hi\n---\nThe user now says: what's next on the list?"), {ts: now()})];
+  await C.loadTranscript(false);
+  out.nextPending = byId("tlive").innerHTML.includes("<p>next</p>");
+  release(); gate = null; await s6; await tick();
+  // Its own line, with an attachment note after it: that one is it.
+  live = {ok: true, running: true, queued: [], turns: [{ref: "r12", state: "running"}]};
+  deliver = [Object.assign(user("next\n\n[The user attached 1 file(s), saved locally:]"), {ts: now()})];
+  await C.loadTranscript(false);
+  out.nextOwn = byId("tlive").innerHTML.includes("<p>next</p>");
+
+  // 6. Seen, then its turn held for a retry: the note stays, the words once.
+  live = {ok: true, running: false, queued: [], turns: [{ref: "r12", state: "done"}]};
+  await C.loadTranscript(false);
+  sendAnswer = {ok: true, ref: "r13", replies: []};
+  byId("reply").value = "deploy the fix";
+  await C.sendReply(); await tick();
+  live = {ok: true, running: true, queued: [], turns: [{ref: "r13", state: "running"}]};
+  deliver = [Object.assign(user("deploy the fix"), {ts: now()})];
+  await C.loadTranscript(false);
+  live = {ok: true, running: false, queued: [], turns: [{ref: "r13", state: "blocked", why: "usage limit; retried at 9pm"}]};
+  await C.loadTranscript(false);
+  out.held = {copies: shown("deploy the fix"), note: byId("tlive").innerHTML.includes("held — it will be retried: usage limit")};
+
+  // 7. The same words twice before either line arrives: the first line is one
+  // message's, the second still on its way.
+  live = {ok: true, running: false, queued: [], turns: [{ref: "r13", state: "done"}]};
+  await C.loadTranscript(false);
+  sendAnswer = {ok: true, ref: "r14", replies: []};
+  byId("reply").value = "ok"; await C.sendReply(); await tick();
+  sendAnswer = {ok: true, ref: "r15", replies: []};
+  byId("reply").value = "ok"; await C.sendReply(); await tick();
+  live = {ok: true, running: true, queued: [{ref: "r15", state: "queued"}],
+          turns: [{ref: "r14", state: "running"}, {ref: "r15", state: "queued"}]};
+  deliver = [Object.assign(user("ok"), {ts: now()})];
+  await C.loadTranscript(false);
+  out.twoOk = shown("<p>ok</p>");
+  out.twoOkQueued = byId("tlive").innerHTML.includes("queued — runs");
+  live = {ok: true, running: true, queued: [], turns: [{ref: "r14", state: "done"}, {ref: "r15", state: "running"}]};
+  await C.loadTranscript(false);
+  out.twoOkRunning = byId("tlive").innerHTML.split("<p>ok</p>").length - 1;
+  deliver = [said("ok."), Object.assign(user("ok"), {ts: now()})];
+  await C.loadTranscript(false);
+  out.twoOkArrived = byId("tlive").innerHTML.split("<p>ok</p>").length - 1;
+
+  // 7b. Queued behind a turn from Slack that said the same: that turn's
+  // line is not this message, which is still waiting.
+  live = {ok: true, running: false, queued: [], turns: [{ref: "r15", state: "done"}]};
+  await C.loadTranscript(false);
+  sendAnswer = {ok: true, ref: "r17", replies: []};
+  byId("reply").value = "ship it"; await C.sendReply(); await tick();
+  live = {ok: true, running: true, queued: [{ref: "r17", state: "queued"}],
+          turns: [{ref: "s9", state: "running", source: "slack"}, {ref: "r17", state: "queued"}]};
+  deliver = [Object.assign(user("ship it"), {ts: now()})];
+  await C.loadTranscript(false);
+  out.queuedShip = byId("tlive").innerHTML.includes("<p>ship it</p>") && byId("tlive").innerHTML.includes("queued — runs");
+  live = {ok: true, running: true, queued: [], turns: [{ref: "s9", state: "done"}, {ref: "r17", state: "running"}]};
+  deliver = [said("Shipping."), Object.assign(user("ship it"), {ts: now()})];
+  await C.loadTranscript(false);
+  out.ownShip = byId("tlive").innerHTML.includes("<p>ship it</p>");
+
+  // 4. Read again from the top (opening the thread again, as after the media
+  // viewer): still once each.
+  await C.loadTranscript(true);
+  deliver = [];
+  out.reread = {loophole: shown("second accounts loophole"), server: shown("server changes go live"),
+                go: shown("go for it")};
+  // 8. Sent before the thread's first read has landed: a "yes" said in
+  // Slack a minute before is not this one.
+  live = {ok: true, running: false, queued: [], turns: []};
+  globalThis.__hist = (globalThis.__hist || []).concat([Object.assign(user("sure"), {ts: new Date(Date.now() - 60000).toISOString()})]);
+  const reading = C.loadTranscript(true);       // the read is in flight...
+  sendAnswer = {ok: true, ref: "r16", replies: []};
+  const s8 = C.sendText("sure"); await reading; await s8; await tick();
+  live = {ok: true, running: false, queued: [{ref: "r16", state: "queued"}], turns: [{ref: "r16", state: "queued"}]};
+  await C.loadTranscript(false);
+  out.earlySure = byId("tlive").innerHTML.includes("<p>sure</p>");
+  out.sendCount = sends.length;
+  out.texts = sends.map(s => s.text);
+  out.ids = sends.map(s => s.client_id);
+  process.stdout.write(JSON.stringify(out));
+})();
+"""
+
+
+def test_dashboard_message_is_drawn_and_sent_once():
+    import re
+    sys.argv = ["x"]
+    import visualizer as V
+    print("\na message sent from the dashboard shows once and is sent once, however slow the send")
+    node = shutil.which("node")
+    if not node:
+        print("  … node not installed — cannot run the page's own javascript")
+        return
+    js = re.search(r"<script>(.*?)</script>", V.PAGE, re.S).group(1)
+    # The composer driver's stub page and fetch, with these scenes instead.
+    stub = COMPOSER_DRIVER.split("(async () => {")[0]
+    # A send whose outcome is unknown (the bot took it, the answer was lost).
+    stub = stub.replace("const a = sendAnswer; sendAnswer = null;",
+                        "const a = globalThis.__unknown ? {ok: false, unknown: true, error: 'no answer'}"
+                        " : sendAnswer; if (!globalThis.__unknown) sendAnswer = null;")
+    # A read from the top is the whole transcript so far, as the server's is.
+    stub = stub.replace("const msgs = deliver; deliver = [];",
+                        "globalThis.__hist = (globalThis.__hist || []).concat(deliver);"
+                        " const msgs = url.includes('&from=0') ? globalThis.__hist : deliver; deliver = [];")
+    d = Path(tempfile.mkdtemp())
+    (d / "dash.js").write_text(js)
+    (d / "drive.js").write_text(stub + SEND_ONCE_SCENES)
+    p = subprocess.run([node, str(d / "drive.js"), str(d / "dash.js")],
+                       capture_output=True, text=True, timeout=60)
+    if p.returncode != 0:
+        check("the send-once scenes run", False, (p.stderr or p.stdout).strip()[-800:])
+        return
+    o = json.loads(p.stdout)
+    check("a slow send: the transcript's copy is drawn, the bubble gives way to it",
+          o["slowBefore"] == 1 and o["slowAfter"] == 1 and o["slowDone"] == 1,
+          f"{o['slowBefore']} {o['slowAfter']} {o['slowDone']} {o['slowLive'][:300]}")
+    check("a send never confirmed is retried under one id, and shown as unconfirmed meanwhile",
+          o["unknownTries"] == 5 and len(set(o["ids"][1:6])) == 1 and "not confirmed" in o["unknownLive"],
+          f"{o['unknownTries']} {o['ids']}")
+    check("once the transcript has it, it is shown once: not also as unconfirmed",
+          o["unknownSeen"] == 1 and o["unknownDone"] == 1, f"{o['unknownSeen']} {o['unknownDone']}")
+    check("the same words sent again are not taken for the earlier message",
+          o["firstGo"] == 1 and o["secondPending"] == 2 and o["secondRunning"] == 2,
+          f"{o['firstGo']} {o['secondPending']} {o['secondRunning']}")
+    check("and give way to their own line when it arrives", o["secondArrived"] == 2, str(o["secondArrived"]))
+    check("the same words said a moment ago in Slack are not taken for the dashboard's",
+          o["slackYes"] is True and o["ownYes"] is False, f"{o['slackYes']} {o['ownYes']}")
+    check("a short reply is not taken for a Slack line that merely contains it",
+          o["nextPending"] is True and o["nextOwn"] is False, f"{o['nextPending']} {o['nextOwn']}")
+    check("seen, then held: the words once (the transcript's), the held note kept",
+          o["held"] == {"copies": 1, "note": True}, str(o["held"]))
+    check("the same words twice, before either arrives: one line takes one message",
+          o["twoOk"] == 2 and o["twoOkQueued"] and o["twoOkRunning"] == 1 and o["twoOkArrived"] == 0,
+          f"{o['twoOk']} {o['twoOkQueued']} {o['twoOkRunning']} {o['twoOkArrived']}")
+    check("queued behind a turn that said the same words, it still waits; then its own line takes it",
+          o["queuedShip"] is True and o["ownShip"] is False, f"{o['queuedShip']} {o['ownShip']}")
+    check("sent before the thread's first read lands, an older line with its words is not it",
+          o["earlySure"] is True, str(o["earlySure"]))
+    check("read again from the top, each message is there once",
+          o["reread"] == {"loophole": 1, "server": 1, "go": 2}, str(o["reread"]))
+    check("each message was sent as one id: retries repeat it, nothing else does",
+          len(set(o["ids"])) == 11 and o["texts"].count("go for it") == 2, f"{o['texts']} {o['ids']}")

@@ -7017,7 +7017,7 @@ async function loadTranscript(scroll) {
       want.wasRunning = running;
       want.cursor = data.cursor || 0;
       want.live = data.live || null;
-      arrived(s.key, data.messages, (want.live && want.live.turns) || []);
+      arrived(s.key, want.msgs, (want.live && want.live.turns) || [], data.session_id || "");
     }
     if (data.session_id !== undefined) want.sid = data.session_id || "";
     want.live = data.live || null;
@@ -7046,7 +7046,31 @@ function sentFor(key) {
 // A message the transcript now holds is no longer drawn as on its way. The
 // turn's prompt is the message, sometimes with Slack context before it or a
 // note about attachments after, so it is found by what was typed.
-function arrived(key, messages, turns) {
+//
+// Looked for in the whole transcript drawn so far (`messages`, tview.msgs),
+// not only in what the latest read added: the line can be read before
+// /api/send answers -- a slow send, or one never confirmed -- and a message
+// sent and then shown by its transcript must still give way to it, or it is
+// drawn twice. Only lines written after it was sent can be it: past the
+// transcript's length when it was sent (`it.base`, same session), and not
+// more than two minutes (the phone's clock) older than it -- half a minute,
+// when where the transcript stood is not known (sent before the thread's
+// first read landed, or the thread has since moved to another session). Each
+// line is one message's: `claimed` keeps which, so the same words sent twice
+// take two. A message whose turn waits in the queue is not written yet.
+//
+// And it is the turn's prompt that must be the message, not merely hold its
+// words: handle_prompt's prompt is [Slack context + "The user now says: "] +
+// the text + [an attachment note]. A short reply ("next") is not found in a
+// Slack line that happens to contain it.
+const claimed = new Map();
+function promptIs(said, it) {
+  const k = said.lastIndexOf("The user now says: ");
+  const body = k >= 0 ? said.slice(k + "The user now says: ".length) : said;
+  const t = (it.text || "").trim() || "(see the attached files)";
+  return body === t || body.startsWith(t + "\n");
+}
+function arrived(key, messages, turns, sid) {
   const items = sentFor(key);
   // Only a message whose turn has not ended can be arriving now: the same
   // words sent again after a failed turn are the new one.
@@ -7054,31 +7078,41 @@ function arrived(key, messages, turns) {
                                      .map(t => t.ref));
   const live = new Set((turns || []).filter(t => ["queued", "running"].includes(t.state))
                                     .map(t => t.ref));
-  if (!items.length || !messages || !messages.length) return;
-  for (const m of messages) {
-    if (m.role !== "user") continue;
+  const queued = new Set((turns || []).filter(t => t.state === "queued").map(t => t.ref));
+  const open = items.filter(i => i.kind === "prompt" && !i.seen &&
+                                 !(i.ref && (ended.has(i.ref) || queued.has(i.ref))));
+  if (!open.length || !messages || !messages.length) return;
+  if (!claimed.has(key)) claimed.set(key, new Set());
+  const took = claimed.get(key);
+  const known = i => i.sid === (sid || "");
+  const baseOf = i => (known(i) ? i.base || 0 : 0);
+  const from = Math.min(...open.map(baseOf));
+  for (let j = Math.max(0, from); j < messages.length; j++) {
+    const m = messages[j];
+    if (!m || m.role !== "user" || took.has(`${sid || ""}#${j}`)) continue;
     const said = m.blocks.filter(b => b.type === "text").map(b => b.text).join("\n");
     if (!said) continue;
-    // Written after it was sent (two minutes' grace for the phone's clock),
-    // so a reread from the top cannot match an older message saying the same.
     const at = m.ts ? Date.parse(m.ts) : NaN;
-    const fits = items.filter(i => i.kind === "prompt" && !i.seen && i.ref && !ended.has(i.ref) &&
-      !(at < i.at - 120000) &&
-      (i.text ? said.includes(i.text.slice(0, 80)) : said.includes("attached")));
-    const it = fits.find(i => live.has(i.ref)) || fits[0];
-    if (it) it.seen = true;
+    const fits = open.filter(i => !i.seen && j >= baseOf(i) &&
+      !(at < i.at - (known(i) ? 120000 : 30000)) && promptIs(said, i));
+    // A message whose turn the bot says is under way first; then the oldest.
+    const it = fits.find(i => i.ref && live.has(i.ref)) || fits[0];
+    if (it) { it.seen = true; it.unconfirmed = false; took.add(`${sid || ""}#${j}`); }
   }
 }
 // Drop what is done with: a prompt whose turn finished, or which the
-// transcript now shows. Whatever was sent before it goes too -- a command's
+// transcript now shows while its turn runs (or whose turn the page cannot
+// see: one never confirmed went, all the same). Seen, and its turn then held
+// or failed, it stays -- drawn as its note alone (liveHtml), the words being
+// the transcript's. Whatever was sent before it goes too -- a command's
 // replies, a turn that failed -- so the thread reads in the order it
 // happened; only what is still on its way stays.
 function prune(items, turns) {
   const state = new Map(turns.map(t => [t.ref, t.state]));
-  const over = it => it.kind === "prompt" && !!it.ref && (state.get(it.ref) === "done" ||
+  const over = it => it.kind === "prompt" && ((!!it.ref && state.get(it.ref) === "done") ||
     (it.seen && (state.get(it.ref) === "running" || !state.has(it.ref))));
-  const waiting = it => it.unconfirmed || (it.kind === "prompt" && !over(it) &&
-    (!it.ref || ["queued", "running"].includes(state.get(it.ref))));
+  const waiting = it => !over(it) && (it.unconfirmed || (it.kind === "prompt" &&
+    (!it.ref || ["queued", "running"].includes(state.get(it.ref)))));
   let cut = -1;
   items.forEach((it, i) => { if (over(it)) cut = i; });
   return items.filter((it, i) => i > cut || waiting(it));
@@ -7119,7 +7153,11 @@ function liveHtml(s, live, items) {
     }
     if (it.kind === "command")
       h += outBubble(it, it.finished === false ? "still running — the rest of what it says is in Slack" : "");
-    else h += outBubble(it, ...promptNote(it, byRef.get(it.ref)));
+    else if (it.seen) {
+      // The transcript draws its words: only how its turn went, here.
+      const [note, bad] = promptNote(it, byRef.get(it.ref));
+      if (note) h += `<div class="state${bad ? " bad" : ""}">${esc(note)}</div>`;
+    } else h += outBubble(it, ...promptNote(it, byRef.get(it.ref)));
     for (const r of it.replies || []) h += noteBubble(r);
   });
   // Messages waiting their turn that this page did not send: from Slack, or
@@ -7139,9 +7177,10 @@ function liveHtml(s, live, items) {
       <button class="ghost tstop" onclick="cmdSend('!stop')">■ Stop</button></div>`;
   const ended = turns.filter(t => t.state !== "queued" && t.state !== "running");
   const last = ended[ended.length - 1];
-  if (last && !live.running && ["failed", "cancelled"].includes(last.state)
+  if (last && !live.running && ["failed", "cancelled", "blocked"].includes(last.state)
       && !items.some(i => i.ref === last.ref))
-    h += `<div class="state bad">⚠ The last turn ${last.state === "failed" ? "failed" : "was stopped"}${
+    h += `<div class="state bad">⚠ The last turn ${last.state === "failed" ? "failed"
+      : last.state === "blocked" ? "is held — it will be retried" : "was stopped"}${
       last.why ? ": " + esc(last.why) : ""}</div>`;
   if (live.checked_out)
     h += `<div class="state bad">This thread is checked out to the terminal, so messages are held.
@@ -7260,8 +7299,13 @@ async function sendText(text, files) {
   text = (text || "").trim(); files = files || [];
   if (!text && !files.length) return false;
   const key = active.key;
+  // Where the transcript stood when it was sent: its own line comes after.
+  const here = tview && tview.key === key;
   const it = {ref: "", text, files: files.map(f => f.name),
-              kind: text.startsWith("!") ? "command" : "prompt", at: Date.now()};
+              kind: text.startsWith("!") ? "command" : "prompt", at: Date.now(),
+              // Before the thread's first read has landed its sid is "": then
+              // no session's lines are known to be older (see `arrived`).
+              base: here ? (tview.msgs || []).length : 0, sid: here ? tview.sid || "" : ""};
   sentFor(key).push(it);
   drawLive(true);                // what was just sent is in view
   let r;

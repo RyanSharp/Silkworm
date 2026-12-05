@@ -53,6 +53,13 @@ through the dashboard's own Range route. DIR/videoprobe-<width>.png (and one
 frame per video, -<n>-<kind>.png) and .json; exits 1 unless every one did.
 Widths 375, 430 and 1032.
 
+--send-probe photographs one message sent from the open thread (--send-thread,
+default the one where a message was drawn twice) in each of bin/sendprobe.js's
+scenes -- a slow /api/send, one never confirmed, and the media viewer opened
+and closed after a send -- with how many times it is drawn written over the
+page: DIR/send-<scene>-<width>.png. /api/send is answered by the probe, so
+nothing is sent. With --before, main's page beside this one.
+
 --perf measures instead of photographing: bin/perfprobe.js, injected into
 the copy, reads the browser's paint timing and counts frames while the list,
 the task panel, a board and the longest thread are scrolled along a fixed
@@ -529,6 +536,9 @@ def trader_projects(home: Path, tmp: Path, live: bool) -> None:
 PROBE_JS = REPO / "bin" / "scrollprobe.js"
 PERF_JS = REPO / "bin" / "perfprobe.js"
 VIDEO_JS = REPO / "bin" / "videoprobe.js"
+SEND_JS = REPO / "bin" / "sendprobe.js"
+#: --send-probe's thread: where a message was drawn twice (2026-12-04).
+SEND_THREAD = "C0BHXCFM9FA:1788047977.035029"
 
 
 def inject_probe(viz: Path, bot_port: int, probe_js: Path = PROBE_JS) -> None:
@@ -1282,6 +1292,9 @@ def main():
     ap.add_argument("--video-probe", action="store_true",
                     help="play and seek the videos of the thread with the most (bin/videoprobe.js): "
                          "Mobile Safari on the phone widths, WebKit on a desktop width")
+    ap.add_argument("--send-probe", action="store_true",
+                    help="send one message per bin/sendprobe.js scene and photograph how often it is drawn")
+    ap.add_argument("--send-thread", default=SEND_THREAD, help="with --send-probe: the thread to send in")
     ap.add_argument("--trader-live", action="store_true",
                     help="draw the trader view from the real trader checkout, not the fixture")
     a = ap.parse_args()
@@ -1313,7 +1326,8 @@ def main():
             return
         port = free_port()
         proc = start_dashboard(Path(a.source).resolve(), home, tmp, bot_port, port, a.trader_live,
-                               PERF_JS if a.perf else VIDEO_JS if a.video_probe else a.scroll_probe)
+                               PERF_JS if a.perf else VIDEO_JS if a.video_probe
+                               else SEND_JS if a.send_probe else a.scroll_probe)
         base = f"http://127.0.0.1:{port}"
         procs, targets = [proc], [("", base)]
         try:
@@ -1322,7 +1336,8 @@ def main():
                 btmp.mkdir()
                 bport = free_port()
                 procs.append(start_dashboard(Path(a.before).resolve(), home, btmp, bot_port, bport,
-                                             a.trader_live, PERF_JS if a.perf else a.scroll_probe))
+                                             a.trader_live, PERF_JS if a.perf
+                                             else SEND_JS if a.send_probe else a.scroll_probe))
                 targets = [("-before", f"http://127.0.0.1:{bport}"), ("-after", base)]
             if a.perf:
                 print(f"perf probe: dashboard copy at {base} (stand-in bot :{bot_port}) -> {out}")
@@ -1333,6 +1348,18 @@ def main():
                 print(f"scroll probe: dashboard copy at {base} (stand-in bot :{bot_port}) -> {out}")
                 for w in [int(x) for x in a.widths.split(",") if x and int(x) in DEVICES]:
                     probe_phone(w, targets, out, a.runs)
+                return
+            if a.send_probe:
+                shots = [(f"send-{scene}", f"/?thread={quote(a.send_thread)}&sprobe={scene}")
+                         for scene in ("slow", "unknown", "viewer")]
+                wait = max(a.wait, 16.0)      # the probe's own run: ~15s
+                print(f"send probe: {a.send_thread} at {base} (stand-in bot :{bot_port}) -> {out}")
+                for w in [int(x) for x in a.widths.split(",") if x]:
+                    if w in DEVICES:
+                        shoot_phone(w, targets, shots, out, wait)
+                    else:
+                        print(f"  desktop {w}px (WKWebView)")
+                        shoot_desktop(targets, shots, out, wait, tmp, w)
                 return
             ex = pick_examples(base, a.project)
             if a.video_probe:
