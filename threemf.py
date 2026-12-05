@@ -304,7 +304,8 @@ def build(parts: list[tuple[str, bytes]], title: str = "", bed=None) -> tuple[by
     w(' <resources>\n')
     report_parts = []
     for i, (name, verts, tris, lo, hi) in enumerate(meshes):
-        w(f'  <object id="{i + 1}" type="model" name={quoteattr(_XML_BAD.sub('', name))}>\n   <mesh>\n    <vertices>\n')
+        safe_name = quoteattr(_XML_BAD.sub("", name))
+        w(f'  <object id="{i + 1}" type="model" name={safe_name}>\n   <mesh>\n    <vertices>\n')
         # Each part's own corner at its origin: the build item puts it on its plate.
         ox, oy, oz = lo
         w("".join(f'     <vertex x="{_fmt(x - ox)}" y="{_fmt(y - oy)}" z="{_fmt(z - oz)}"/>\n'
