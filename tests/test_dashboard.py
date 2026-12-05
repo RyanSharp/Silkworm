@@ -3814,6 +3814,27 @@ def test_chat_system_lines():
           E(wake, {wake}) == {"kind": "wake", "status": "wake", "label": "Scheduled check-in",
                               "summary": "check whether the deploy finished"}, str(E(wake, {wake})))
     check("the resume prompt is a line too", (E(T.RESUME_PROMPT) or {}).get("kind") == "resume")
+    import delivery
+    check("a restart's resume note says so",
+          (E(T.RESUME_PROMPT) or {}).get("label") == "Resumed after a restart")
+    check("a retry's nudge is a resume line, labelled by its real cause",
+          E(delivery.nudge("quota")) == {"kind": "resume", "status": "resume",
+                                         "label": "Resumed after a usage limit",
+                                         "summary": ""}, str(E(delivery.nudge("quota"))))
+    check("an overload's nudge says an overload",
+          (E(delivery.nudge("overloaded")) or {}).get("label")
+          == "Resumed after an API overload")
+    check("a nudge with no cause on record never claims a restart",
+          (E(delivery.nudge("")) or {}).get("label")
+          == "Resumed after a usage limit or an outage")
+    old_nudge = ("Your previous turn on this task was interrupted (a usage limit, an "
+                 "outage or a restart) before you replied. The message it was answering "
+                 "is already above and is not being sent again: answer it now.")
+    check("nor does the nudge older transcripts hold",
+          (E(old_nudge) or {}).get("label") == "Resumed after an interruption")
+    check("every cause's nudge reads back as that cause",
+          all(delivery.nudge_cause(delivery.nudge(k)) == v
+              for k, v in delivery.CAUSES.items()))
     check("words after a notification keep it a message of the owner's",
           E(note_ok + "\nand also look at the logs") is None)
     for said in ("ok — and show me the release notes when done",

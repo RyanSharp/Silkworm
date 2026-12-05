@@ -34,6 +34,7 @@ import secrets
 import shutil
 
 import dashowner
+import delivery
 import envfile
 import jsonstore
 import mocks
@@ -865,8 +866,13 @@ def harness_event(text: str, wakes=()) -> dict | None:
         return {"kind": "notify", "status": st, "label": label,
                 "summary": " ".join(what.split())[:300]}
     if text.startswith(RESUME_LEAD):
-        return {"kind": "resume", "status": "resume", "label": "Resumed after a restart",
-                "summary": ""}
+        # A nudge (delivery.nudge) says what cut its turn off -- a usage limit,
+        # typically; only tasks.RESUME_PROMPT is a restart.
+        cause = delivery.nudge_cause(text)
+        label = ("Resumed after " + cause if cause
+                 else "Resumed after a restart" if "Silkworm restart" in text[:200]
+                 else "Resumed after an interruption")
+        return {"kind": "resume", "status": "resume", "label": label, "summary": ""}
     if text in wakes:
         first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
         return {"kind": "wake", "status": "wake", "label": "Scheduled check-in",

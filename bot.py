@@ -854,7 +854,10 @@ def note_delivery(task_id: str | None, sent: dict, parked: bool) -> str:
         path = harvester.find_transcript(sid)
         hit = delivery.find(path, sent.get("prompt") or "", sent.get("since") or 0)
         if hit:
-            task_store.update(task_id, delivered={"session_id": sid, **hit})
+            # What cut it off rides along: a retry's nudge names it, and so
+            # does the dashboard's line for that nudge (delivery.nudge).
+            task_store.update(task_id, delivered={"session_id": sid, **hit,
+                                                   "cause": sent.get("cause") or ""})
             log.info("task %s: its prompt is already in session %s; a retry "
                      "will not send it again", task_id, sid[:8])
             return sid
@@ -880,8 +883,71 @@ def carry_pending(key: str, session_id: str | None, task_id: str) -> None:
         if carried:
             log.info("turn %s answered the prompt(s) of %s, left in session %s",
                      task_id, ", ".join(carried), session_id[:8])
+        for tid in carried:
+            settle_marks(tid)
     except Exception:
         log.exception("could not record what turn %s answered", task_id)
+
+
+#: What a parked turn's ":warning: <usage limit>" line in Slack becomes once a
+#: later turn has answered its message: the warning was true when posted, and
+#: left standing it says the message was never answered.
+CARRIED_LINE = ("_:leftwards_arrow_with_hook: Cut off by {cause}; the message "
+                "was answered in a later reply._")
+
+
+def mark_parked(task_id: str | None, channel: str, msg_ts: str | None,
+                progress_ts: str | None) -> None:
+    """Remember where a turn parked for a retry left its failure in Slack:
+    the owner's message (its :bangbang:) and the progress line now showing the
+    error. If a later turn carries the message (carry_pending), settle_marks
+    puts both right. A retry that is cut off again adds its own line; the
+    owner's message stays the first turn's. Never raises."""
+    if not task_id or not channel:
+        return
+    try:
+        old = (task_store.get(task_id) or {}).get("slack_marks") or {}
+        lines = [ts for ts in (old.get("progress") or []) if ts]
+        if progress_ts and progress_ts not in lines:
+            lines.append(progress_ts)
+        task_store.update(task_id, slack_marks={
+            "channel": old.get("channel") or channel,
+            "msg": old.get("msg") or msg_ts or "",
+            "progress": lines[-5:]})
+    except Exception:
+        log.exception("could not record where %s's failure shows in Slack", task_id)
+
+
+def settle_marks(task_id: str) -> None:
+    """A parked turn answered after all -- carried by a later turn, or by
+    its own retry: its message was answered,
+    so the owner's message loses its :bangbang: for a :white_check_mark:, and
+    each line the turn left saying it hit a usage limit says it was answered
+    later instead. Never raises: it must not cost the turn that carried it."""
+    try:
+        rec = task_store.get(task_id) or {}
+        marks = rec.get("slack_marks") or {}
+        channel = marks.get("channel")
+        if not channel:
+            return
+        cause = delivery.CAUSES.get((rec.get("delivered") or {}).get("cause") or "",
+                                    delivery.SOME_CAUSE)
+        if marks.get("msg"):
+            for fn, name in ((app.client.reactions_remove, FAILED),
+                             (app.client.reactions_add, DONE)):
+                try:
+                    fn(channel=channel, timestamp=marks["msg"], name=name)
+                except Exception as e:      # already so, or the message is gone
+                    log.debug("reaction %s on %s: %s", name, marks["msg"], e)
+        for ts in marks.get("progress") or []:
+            try:
+                app.client.chat_update(channel=channel, ts=ts,
+                                       text=CARRIED_LINE.format(cause=cause))
+            except Exception as e:
+                log.debug("could not rewrite %s's line %s: %s", task_id, ts, e)
+        task_store.update(task_id, slack_marks=None)
+    except Exception:
+        log.exception("could not settle %s's marks in Slack", task_id)
 
 
 #: Added to a scheduled check-in that will carry a message of yours a dead
@@ -5852,7 +5918,11 @@ def handle_prompt(event: dict, say, client) -> None:
         reactions.failed()
         store.add_event(key, "error", str(e)[:160])
         parked = fail_or_retry(task_id, str(e), started=worked[0])
+        sent["cause"] = retry.classify(str(e)) or ""
         held = note_delivery(task_id, sent, parked)
+        if parked:
+            mark_parked(task_id, channel,
+                        None if event.get("_web") else msg_ts, progress.ts)
         if held and not (store.get(key) or {}).get("session_id"):
             # A thread's first message, stranded in the session it began: the
             # thread is pointed at it, so the next message carries it rather
@@ -6362,7 +6432,7 @@ def execute_task(task: dict) -> None:
                     if was:
                         raise delivery.Carried()
                     if was is False:
-                        prompt = delivery.NUDGE
+                        prompt = delivery.nudge(got.get("cause") or "")
             # Named before the run, fresh or resumed, so the thread's marker
             # says which session this run is -- for a review on its
             # implementor's thread too. Without it the dashboard has nothing
@@ -6421,6 +6491,9 @@ def execute_task(task: dict) -> None:
                     store.update(key, session_id=result.session_id,
                                  cwd=str(home_cwd))
                     carry_pending(key, result.session_id, tid)
+                    # A parked turn's own retry has answered it -- nudged or
+                    # resent -- so its earlier warning is put right too.
+                    settle_marks(tid)
                 # A quiet check-in posts nothing (below), so it is not the
                 # thread's last reply either: the list keeps the one before.
                 quiet = task.get("source") == "defer" and result.text.strip() == defer.QUIET
@@ -6579,6 +6652,7 @@ def execute_task(task: dict) -> None:
         try:
             task_store.transition(tid, tasks.DONE, "answered in a later turn",
                                   fields={"carried_into": "a later turn"})
+            settle_marks(tid)
         except Exception:
             log.exception("could not close %s as carried", tid)
         log.info("task %s: its prompt was carried by a later turn; not sent again", tid)
@@ -6588,8 +6662,11 @@ def execute_task(task: dict) -> None:
     except ClaudeError as e:
         progress.finalize(f":warning: {e}")
         parked = fail_or_retry(tid, str(e), started=worked[0])
+        sent["cause"] = retry.classify(str(e)) or ""
         # A timeout usually did part of the work: not a prompt left unanswered.
         note_delivery(tid, sent, parked and not isinstance(e, ClaudeTimeout))
+        if parked and not isinstance(e, ClaudeTimeout):
+            mark_parked(tid, channel, None, progress.ts)
         if not parked:
             task_state(tid, tasks.FAILED, str(e)[:160])
     except Exception as e:

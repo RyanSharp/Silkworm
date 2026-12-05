@@ -23,13 +23,41 @@ import json
 from datetime import datetime
 from pathlib import Path
 
-#: Sent instead of the prompt when a parked turn is retried and nothing has
-#: carried its prompt yet: the session holds it, unanswered. Starts with
-#: tasks.RESUME_PROMPT's lead, so the dashboard draws it as a resume note and
-#: not as something the owner said.
-NUDGE = ("Your previous turn on this task was interrupted (a usage limit, an "
-         "outage or a restart) before you replied. The message it was answering "
-         "is already above and is not being sent again: answer it now.")
+#: What cut a turn off, by retry.py's kind, as a nudge and the dashboard say
+#: it. A parked turn is only ever parked for one of these -- a restart resumes
+#: a turn with tasks.RESUME_PROMPT instead, and is never a nudge.
+CAUSES = {"quota": "a usage limit", "overloaded": "an API overload",
+          "network": "a network error"}
+#: For a cause not on record (a turn parked before causes were recorded).
+SOME_CAUSE = "a usage limit or an outage"
+_LEAD = "Your previous turn on this task was interrupted by "
+_REST = (" before you replied. The message it was answering is already above "
+         "and is not being sent again: answer it now.")
+
+
+def nudge(cause: str = "") -> str:
+    """Sent instead of the prompt when a parked turn is retried and nothing
+    has carried its prompt yet: the session holds it, unanswered. Names what
+    cut the turn off (`cause`, a retry.py kind), so the dashboard labels it by
+    that and not as a restart. Starts with tasks.RESUME_PROMPT's lead, so the
+    dashboard draws it as a resume note and not as something the owner said."""
+    return _LEAD + CAUSES.get(cause or "", SOME_CAUSE) + _REST
+
+
+def nudge_cause(text: str) -> str:
+    """What a nudge says cut its turn off ("a usage limit", ...); "" if the
+    text is not one of nudge()'s."""
+    if not isinstance(text, str) or not text.startswith(_LEAD):
+        return ""
+    rest = text[len(_LEAD):]
+    for said in (*CAUSES.values(), SOME_CAUSE):
+        if rest.startswith(said + " before you replied"):
+            return said
+    return ""
+
+
+#: The nudge for a turn whose cause is not on record.
+NUDGE = nudge()
 
 class Carried(Exception):
     """Raised by a retried turn whose prompt a later request already carried:

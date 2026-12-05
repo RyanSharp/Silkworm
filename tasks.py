@@ -357,6 +357,10 @@ FIELDS: dict[str, tuple] = {
     # the session (delivery.py): the prompt is there, unanswered, and the next
     # request on that session carries it. A retry must not send it again.
     "delivered":   (None,  "{session_id, uuid, at}: the session already holds this prompt"),
+    # Where a parked turn's failure shows in Slack -- the owner's message and
+    # the progress line with the error -- so both can be put right once a later
+    # turn answers it (bot.settle_marks).
+    "slack_marks": (None,  "{channel, msg, progress: [ts]}: a parked turn's failure in Slack"),
     # The turn whose request carried this one's delivered prompt -- the one
     # that answered it -- or "a later turn" when only the transcript says so.
     "carried_into": ("",   "task id of the turn that answered this one's prompt, or \"a later turn\""),

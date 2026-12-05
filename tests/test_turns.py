@@ -3428,6 +3428,31 @@ class _FakeCLI:
         return sum(r.count(text) for r in self.requests)
 
 
+class _SlackFake:
+    """The Slack client, as far as a turn's marks go: progress lines by ts,
+    and the reactions on each message."""
+
+    def __init__(self):
+        self.lines = {}
+        self.reactions = {}
+        self._n = 0
+
+    def post(self):
+        self._n += 1
+        ts = f"9.{self._n}"
+        self.lines[ts] = ""
+        return ts
+
+    def reactions_add(self, channel, timestamp, name):
+        self.reactions.setdefault(timestamp, set()).add(name)
+
+    def reactions_remove(self, channel, timestamp, name):
+        self.reactions.setdefault(timestamp, set()).discard(name)
+
+    def chat_update(self, channel, ts, text):
+        self.lines[ts] = text
+
+
 def _delivery_bot(root, cli):
     """handle_prompt and execute_task as shipped, on stores read from `root`
     -- built again after a 'restart', so nothing survives but what is on disk."""
@@ -3440,20 +3465,29 @@ def _delivery_bot(root, cli):
     locks: dict = {}
     hold = types.SimpleNamespace(open=lambda: None, close=lambda *a: None)
 
-    class Progress:                        # posts nothing; has no message ts
-        ts = None
-        def __init__(self, *a): pass
-        update = finalize = lambda self, *a: None
-        delete = lambda self: None
+    slack = _SlackFake()
+
+    class Progress:                        # a line in the fake Slack
+        def __init__(self, *a):
+            self.ts = slack.post()
+        def update(self, text, force=False):
+            slack.lines[self.ts] = text
+        finalize = update
+        def delete(self):
+            slack.lines.pop(self.ts, None)
 
     class Reactions:
         msg = None
         def __init__(self, *a): pass
         working = done = failed = cleared = lambda self: None
+    app = MagicMock()
+    app.client = slack
     ns = lift("note_delivery", "carry_pending", "fail_or_retry", "DELIVERY_SOURCES", "CARRY_NOTE",
-              task_store=ts, harvester=harv, RUNNER_HOLD=hold)
+              "settle_marks", "mark_parked", "CARRIED_LINE",
+              task_store=ts, harvester=harv, RUNNER_HOLD=hold, app=app,
+              WORKING="hourglass", DONE="white_check_mark", FAILED="bangbang")
     helpers = {k: ns[k] for k in ("note_delivery", "carry_pending", "fail_or_retry",
-                                  "CARRY_NOTE")}
+                                  "CARRY_NOTE", "settle_marks", "mark_parked")}
     common = dict(store=st, task_store=ts, tasks=T, roles=roles, harvester=harv,
                   run_turn=cli.run_turn, Path=Path, time=time, uuid=uuid,
                   shutil=shutil, threading=threading, contextlib=contextlib,
@@ -3469,7 +3503,8 @@ def _delivery_bot(root, cli):
                   release_turn=lambda *a: None, refresh_summary=lambda *a: None,
                   refresh_brief=lambda *a: None, log=logging.getLogger("test"),
                   ClaudeStopped=ClaudeStopped, ClaudeTimeout=ClaudeTimeout,
-                  ClaudeError=ClaudeError, defer=__import__("defer"), **helpers)
+                  ClaudeError=ClaudeError, defer=__import__("defer"),
+                  retry=__import__("retry"), **helpers)
     prompt = _bot_func(
         "handle_prompt", **common,
         _dedup=lambda c, t: False, _already_handled=lambda k, t: False, ALLOWED_USERS=set(),
@@ -3486,8 +3521,9 @@ def _delivery_bot(root, cli):
         procs=types.SimpleNamespace(session_alive=lambda sid: False),
         task_thread=lambda t: tuple(t["thread"].split(":")),
         resolve_review=lambda *a, **k: False, ProgressMessage=Progress,
-        app=MagicMock(), PUSH=MagicMock())
-    return types.SimpleNamespace(store=st, tasks=ts, prompt=prompt, execute=execute)
+        app=app, PUSH=MagicMock())
+    return types.SimpleNamespace(store=st, tasks=ts, prompt=prompt, execute=execute,
+                                 slack=slack)
 
 
 def _delivery_world():
@@ -3504,6 +3540,8 @@ def _delivery_world():
 
 
 A1 = "it’s an A1 something i think"
+#: What a retry sends in its place when the first turn hit the usage limit.
+QUOTA_NUDGE = __import__("delivery").nudge("quota")
 
 
 def _owner_says(bot, cli, text, ts="2.0"):
@@ -3623,6 +3661,84 @@ def test_a_message_a_wake_up_carried_is_not_sent_again():
           str({k: rec.get(k) for k in ("state", "carried_into")}))
 
 
+def test_a_carried_message_loses_its_usage_limit_marks_in_slack():
+    import tasks as T
+    print("\na message answered in a later turn no longer reads as failed in Slack")
+    root, cli, bot, key = _delivery_world()
+    owner = _owner_says(bot, cli, A1, ts="2.0")
+    marks = bot.tasks.get(owner["id"]).get("slack_marks") or {}
+    line = (marks.get("progress") or [None])[0]
+    check("the parked turn records its message and its warning line",
+          marks.get("msg") == "2.0" and line and "limit" in bot.slack.lines.get(line, ""),
+          str(marks))
+    check("(the cause it was cut off by is on the delivery record)",
+          bot.tasks.get(owner["id"])["delivered"].get("cause") == "quota")
+    bot.slack.reactions["2.0"] = {"bangbang"}
+    wake = _wake_up(bot, key)
+    rec = bot.tasks.get(owner["id"])
+    check("(carried by the wake-up)", rec["state"] == T.DONE and rec.get("carried_into") == wake)
+    check("the owner's message loses :bangbang: for a check mark",
+          bot.slack.reactions["2.0"] == {"white_check_mark"}, str(bot.slack.reactions))
+    text = bot.slack.lines.get(line, "")
+    check("the usage-limit line now says it was answered later, by its cause",
+          "answered in a later reply" in text and "a usage limit" in text
+          and "hit your" not in text, text)
+    check("and the marks are spent", not rec.get("slack_marks"))
+
+    # Carried, found by the retry itself (the runner claimed it first).
+    root, cli, bot, key = _delivery_world()
+    owner = _owner_says(bot, cli, A1, ts="2.0")
+    line = bot.tasks.get(owner["id"])["slack_marks"]["progress"][0]
+    bot.slack.reactions["2.0"] = {"bangbang"}
+    bot.tasks.transition(owner["id"], T.QUEUED, "retry time reached")
+    bot.tasks.transition(owner["id"], T.RUNNING, "claimed by the runner")
+    _wake_up(bot, key)
+    bot.execute(bot.tasks.get(owner["id"]))
+    check("a retry that finds itself carried settles the same marks",
+          bot.slack.reactions["2.0"] == {"white_check_mark"}
+          and "answered in a later reply" in bot.slack.lines.get(line, ""),
+          str((bot.slack.reactions, bot.slack.lines.get(line))))
+
+    # Answered by its own retry (the nudge): put right just the same.
+    root, cli, bot, key = _delivery_world()
+    owner = _owner_says(bot, cli, A1, ts="2.0")
+    line = bot.tasks.get(owner["id"])["slack_marks"]["progress"][0]
+    bot.slack.reactions["2.0"] = {"bangbang"}
+    _retry(bot, owner["id"])
+    check("a retry that answers it by a nudge settles the marks too",
+          bot.slack.reactions["2.0"] == {"white_check_mark"}
+          and "answered in a later reply" in bot.slack.lines.get(line, "")
+          and not bot.tasks.get(owner["id"]).get("slack_marks"),
+          str((bot.slack.reactions, bot.slack.lines.get(line))))
+
+    # Not carried: the wake-up was cut off too. Nothing is put right.
+    root, cli, bot, key = _delivery_world()
+    owner = _owner_says(bot, cli, A1, ts="2.0")
+    bot.slack.reactions["2.0"] = {"bangbang"}
+    cli.quota = True
+    _wake_up(bot, key)
+    cli.quota = False
+    check("a message nothing answered keeps its :bangbang:",
+          bot.slack.reactions["2.0"] == {"bangbang"}
+          and bot.tasks.get(owner["id"]).get("slack_marks"))
+
+    # A dashboard message has no Slack message to react to; its line is
+    # still put right.
+    root, cli, bot, key = _delivery_world()
+    cli.quota = True
+    bot.prompt({"channel": "D1", "ts": "3.0", "thread_ts": "1.0", "user": "U1",
+                "text": A1, "_web": True}, lambda **k: None, None)
+    cli.quota = False
+    owner = next(t for t in bot.tasks.all().values() if t.get("goal") == A1)
+    marks = bot.tasks.get(owner["id"]).get("slack_marks") or {}
+    check("a web message records no message to react to", marks.get("msg") == ""
+          and marks.get("progress"), str(marks))
+    _wake_up(bot, key)
+    check("and its line is rewritten when it is carried",
+          "answered in a later reply" in bot.slack.lines.get(marks["progress"][0], "")
+          and "3.0" not in bot.slack.reactions, str(bot.slack.reactions))
+
+
 def test_a_stranded_message_is_nudged_not_resent():
     import delivery, tasks as T
     print("\na retry with nothing after it nudges the session rather than resending")
@@ -3630,7 +3746,7 @@ def test_a_stranded_message_is_nudged_not_resent():
     owner = _owner_says(bot, cli, A1)
     _retry(bot, owner["id"])
     check("the retry's request is the stranded message plus a nudge",
-          cli.requests == [[A1, delivery.NUDGE]], str(cli.requests))
+          cli.requests == [[A1, QUOTA_NUDGE]], str(cli.requests))
     check("the message itself went once", cli.times_sent(A1) == 1)
     check("and the turn is done", bot.tasks.get(owner["id"])["state"] == T.DONE)
 
@@ -3697,7 +3813,7 @@ def test_a_stranded_message_is_delivered_once_across_a_restart():
     bot = _delivery_bot(root, cli)
     _retry(bot, owner["id"])
     check("a retry after the restart nudges, and the message still went once",
-          cli.requests == [[A1, delivery.NUDGE]], str(cli.requests))
+          cli.requests == [[A1, QUOTA_NUDGE]], str(cli.requests))
 
 
 def test_a_carrying_turn_that_answers_nothing_closes_nothing():
@@ -3715,7 +3831,7 @@ def test_a_carrying_turn_that_answers_nothing_closes_nothing():
           bot.tasks.get(owner["id"])["state"])
     _retry(bot, owner["id"])
     check("the retry nudges, and the message still reached the session once",
-          cli.times_sent(A1) == 1 and cli.requests and cli.requests[-1][-1] == delivery.NUDGE
+          cli.times_sent(A1) == 1 and cli.requests and cli.requests[-1][-1] == QUOTA_NUDGE
           and bot.tasks.get(owner["id"])["state"] == T.DONE, str(cli.requests))
 
     # Stopped: no reply, so nothing it carried is closed.
