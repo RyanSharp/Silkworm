@@ -3307,6 +3307,58 @@ PAGE = r"""<!doctype html>
   .icard .acts { margin-top: var(--sp-2); display: flex; gap: var(--sp-15); flex-wrap: wrap; }
   .icard .acts button { font-size: var(--fs-sm); }
   .icard .acts button.rec { box-shadow: 0 0 0 2px var(--accent-line); }
+  /* Needs you in three sections (inbox.SECTIONS): Decide, Do, FYI. A card
+     says what the item is, why it matters and what happens if ignored, in
+     plain words (plain.py); its raw title is under Details. The operator's
+     suggestion is the card's one primary button. */
+  .inbox .itools { display: flex; gap: var(--sp-15); flex-wrap: wrap; margin: 0 0 var(--sp-25); }
+  .inbox .itools button { font-size: var(--fs-sm); }
+  .inbox .itools button[disabled] { opacity: .5; cursor: default; }
+  .inbox .isecnav { display: flex; gap: var(--sp-15); margin: 0 0 var(--sp-3); flex-wrap: wrap; }
+  .inbox .ichip { border-radius: var(--r-pill); font-size: var(--fs-sm); min-height: var(--tap); }
+  .inbox .ichip b { color: var(--ink); margin-left: var(--sp-1); }
+  .inbox .isec { margin-bottom: var(--sp-4); }
+  .inbox .isec > h4 { margin: 0; font-size: var(--fs-sm); font-weight: var(--fw-semi);
+                      color: var(--gold); text-transform: uppercase; letter-spacing: .06em; }
+  .inbox .isec > h4 .n { color: var(--muted); margin-left: var(--sp-1); }
+  .inbox .isays { font-size: var(--fs-xs); color: var(--muted); margin: 0 0 var(--sp-2); }
+  .icard.s-decide { border-left: 3px solid var(--gold); }
+  .icard.s-do { border-left: 3px solid var(--info); }
+  .icard.s-fyi { border-left: 3px solid var(--line); }
+  .icard.s-decide.k-failed { border-left-color: var(--bad); }
+  .icard .iproj { font-family: var(--mono); }
+  .icard .iwhat { font-weight: var(--fw-semi); margin-top: var(--sp-1); overflow-wrap: anywhere; }
+  .icard .iwhat.pending { font-weight: var(--fw-medium); }
+  .icard .ipl { font-size: var(--fs-sm); margin-top: var(--sp-05); overflow-wrap: anywhere; }
+  .icard .ipl b { color: var(--muted); font-weight: var(--fw-medium); }
+  .icard .isteps { margin: var(--sp-15) 0 0; padding-left: var(--sp-5); font-size: var(--fs-sm); }
+  .icard .isteps li { margin-bottom: var(--sp-05); overflow-wrap: anywhere; }
+  .icard .irow { margin-top: var(--sp-2); display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+  .icard .irow .irec { margin: 0; flex: 1 1 12em; background: none; border: 0; padding: 0; color: var(--muted); }
+  .icard .ilater { margin-left: auto; position: relative; }
+  .icard .ilater > summary { list-style: none; cursor: pointer; color: var(--muted); font-size: var(--fs-sm);
+                             border: 1px solid var(--line); border-radius: var(--r-sm); padding: var(--sp-1) var(--sp-25);
+                             min-height: var(--tap); display: flex; align-items: center; }
+  .icard .ilater > summary::-webkit-details-marker { display: none; }
+  .icard .ilater .ilpop { position: absolute; right: 0; bottom: calc(100% + var(--sp-1)); z-index: 5;
+                          background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-sm);
+                          box-shadow: var(--el-2); display: flex; flex-direction: column; min-width: 13em; }
+  .icard .ilater .ilpop button { border: 0; border-radius: 0; text-align: left; min-height: var(--tap); }
+  .icard .iraw { margin-top: var(--sp-15); font-size: var(--fs-xs); color: var(--muted); }
+  .icard .iraw > summary { cursor: pointer; color: var(--muted); font-family: var(--sans); font-size: var(--fs-xs); }
+  .icard .iraw .tt { font-size: var(--fs-sm); color: var(--ink); }
+  .icard .iraw .iid { font-family: var(--mono); margin-top: var(--sp-05); }
+  .inbox .isnzline { font-size: var(--fs-sm); color: var(--muted); margin: var(--sp-2) 0; }
+  .inbox .isnzline .linkish { border: 0; padding: 0; min-height: 0; text-decoration: underline; color: var(--muted); }
+  .inbox .isnz { display: flex; gap: var(--sp-2); align-items: center; font-size: var(--fs-sm); padding: var(--sp-1) 0;
+                 border-top: 1px solid var(--line); }
+  .inbox .isnz .isnzw { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .inbox .isnz .isnzu { color: var(--muted); font-size: var(--fs-xs); }
+  #fbox .bulklist { padding-left: var(--sp-5); font-size: var(--fs-sm); }
+  #fbox .bulklist li { margin-bottom: var(--sp-15); overflow-wrap: anywhere; }
+  #fbox .bulklist .bproj { color: var(--muted); }
+  #fbox .bulklist .bwhy { color: var(--muted); font-size: var(--fs-xs); }
+  #fbox .bnote { font-size: var(--fs-sm); color: var(--muted); }
   .opcard .pents { list-style: none; margin: var(--sp-2) 0 0; padding: 0; }
   .opcard .pent { display: flex; gap: var(--sp-2); align-items: flex-start; padding: var(--sp-15) 0;
                  border-top: 1px solid var(--line); }
@@ -5593,7 +5645,7 @@ const planClearing = new Map();
 let needInbox = null, needInboxAt = 0, needTasks = 0, needServer = null, needServerAt = 0;
 function undoneHere() {
   if (!inboxData || (!pendingGone.size && !planClearing.size)) return 0;
-  return inboxItems(inboxData).filter(it => {
+  return inboxItems(inboxData).filter(inboxCounted).filter(it => {
     const q = pendingGone.get(it.id);
     if (q && !q.sent) return true;
     const at = it.kind === "plan" ? planClearing.get(it.id) : undefined;
@@ -11094,72 +11146,249 @@ const INBOX_BUTTON = {
   discuss: {label: "Discuss", cls: "ghost"},
 };
 const INBOX_UNDONE = {accept: "Accepted", dismiss: "Dismissed", retry: "Retried"};
+// Every item, in the sections inbox.py drew them in (Decide, Do, FYI); from a
+// bot older than sections, its project groups.
 function inboxItems(d) {
+  if (d && d.sections) return d.sections.flatMap(s => s.items || []);
   return ((d && d.groups) || []).flatMap(g => g.items || []);
 }
+// The ones the badge counts: Decide and Do (inbox.COUNTED). FYI is shown with
+// its own count but is waiting on something else, not on you.
+function inboxCounted(it) { return it.counted !== false; }
 // An item's buttons and the operator's suggestion, as its card draws them --
-// and a task's own page, which offers exactly what Needs you would.
+// and a task's own page, which offers exactly what Needs you would. With a
+// suggestion, its button is the card's one primary button, first, and the
+// rest are plain.
 function inboxButtons(it) {
-  const rec = it.recommendation && INBOX_BUTTON[it.recommendation.action] ? it.recommendation : null;
+  const rec = it.recommendation && INBOX_BUTTON[it.recommendation.action]
+    && (it.actions || []).includes(it.recommendation.action) ? it.recommendation : null;
   // A question's Send back is its answer: it resumes with what you say.
   const label = a => a === "rework" && it.state === "needs_input" ? "Answer…" : INBOX_BUTTON[a].label;
-  const btns = (it.actions || []).filter(a => INBOX_BUTTON[a]).map(a => {
-    const b = INBOX_BUTTON[a], on = rec && rec.action === a;
-    return `<button class="${on ? "act rec" : b.cls}" data-act="${a}" data-id="${esc(it.id)}" data-round="${
+  const one = (a, cls) => `<button class="${cls}" data-act="${a}" data-id="${esc(it.id)}" data-round="${
       esc(it.round || "")}" data-state="${esc(it.state || "")}" data-thread="${esc(it.thread || "")}" data-title="${
       esc(it.title || "")}" onclick="inboxAct(this)">${esc(label(a))}</button>`;
-  }).join("");
+  const acts = (it.actions || []).filter(a => INBOX_BUTTON[a]);
+  const primary = rec ? one(rec.action, "act rec") : "";
+  // Gold is the suggestion only: with none, no button is singled out.
+  const rest = acts.filter(a => !rec || a !== rec.action).map(a => one(a, "ghost")).join("");
   // Said as whose it is: the operator's, or whoever else set it (your CLI).
   const who = rec && rec.by && rec.by !== "operator" ? `Suggested by ${rec.by}:` : "Operator suggests";
-  const chip = rec ? `<div class="irec" title="a suggestion; it decides nothing">💡 ${esc(who)} <b>${
-    esc(label(rec.action).replace("…", ""))}</b>${rec.why ? ` — ${esc(rec.why)}` : ""}</div>` : "";
-  return {btns, chip};
+  const chip = rec ? `<span class="irec" title="a suggestion; it decides nothing">💡 ${esc(who)} <b>${
+    esc(label(rec.action).replace("…", ""))}</b>${rec.why ? ` — ${esc(rec.why)}` : ""}</span>` : "";
+  return {btns: primary + rest, primary, rest, chip};
+}
+// Later: away for a day, a week, or until the item changes -- kept on the
+// mini (snoozes.py), so every device and the badge agree.
+const SNOOZE_LABEL = {day: "For a day", week: "For a week", change: "Until something changes"};
+function laterMenu(it) {
+  return `<details class="ilater"><summary>Later</summary><div class="ilpop">${
+    Object.keys(SNOOZE_LABEL).map(k => `<button class="ghost" data-snz="${k}" data-id="${esc(it.id)}" onclick="snoozeItem(this)">${
+      SNOOZE_LABEL[k]}</button>`).join("")}</div></details>`;
 }
 function inboxCard(it) {
   if (it.kind === "plan") return planCardHtml(planForItem(it), "inbox");
   const isTask = it.kind !== "plan" && it.kind !== "decision";
-  const {btns, chip} = inboxButtons(it);
+  const {primary, rest, chip} = inboxButtons(it);
+  const pl = it.plain || {what: it.title, why: it.line, ignored: "", steps: []};
   const swipe = it.kind === "proposal" ? swipeAttr({state: it.state, role: it.role}) : "";
-  return `<div class="icard k-${esc(it.kind)}" data-id="${esc(it.id)}"${swipe}>
-    <div class="ihead"><span class="ikind k-${esc(it.kind)}">${esc(it.label || it.kind)}</span>${
-      isTask ? `<span>${esc(it.id)}</span>` : ""}<span class="iage">${it.at ? age(it.at) : ""}</span></div>
-    <div class="tt${isTask ? " open" : ""}"${isTask ? ` onclick="openCard('${esc(it.id)}')"` : ""}>${esc(it.title)}</div>
-    ${it.line ? `<div class="iline">${esc(it.line)}</div>` : ""}${chip}
-    ${btns ? `<div class="acts">${btns}</div>` : ""}</div>`;
+  const steps = (pl.steps || []).length ? `<ol class="isteps">${pl.steps.map(x => `<li>${esc(x)}</li>`).join("")}</ol>` : "";
+  const proj = it.project && it.project !== UNFILED && it.project !== "__operator__"
+    ? projLink(it.project, it.project_title || it.project, "iproj") : `<span class="iproj">${esc(it.project_title || "")}</span>`;
+  return `<div class="icard k-${esc(it.kind)} s-${esc(it.section || "decide")}" data-id="${esc(it.id)}"${swipe}>
+    <div class="ihead"><span class="ikind k-${esc(it.kind)}">${esc(it.label || it.kind)}</span>${proj}<span class="iage">${
+      it.at ? age(it.at) : ""}</span></div>
+    <div class="iwhat${pl.pending ? " pending" : ""}">${esc(pl.what)}</div>
+    ${pl.why ? `<div class="ipl"><b>Why it matters:</b> ${esc(pl.why)}</div>` : ""}${
+      pl.ignored ? `<div class="ipl"><b>If ignored:</b> ${esc(pl.ignored)}</div>` : ""}${steps}
+    ${primary ? `<div class="irow">${primary}${chip}</div>` : ""}
+    <div class="acts">${rest}${laterMenu(it)}</div>
+    <details class="iraw"><summary>Details</summary>
+      <div class="tt${isTask ? " open" : ""}"${isTask ? ` onclick="openCard('${esc(it.id)}')"` : ""}>${esc(it.title)}</div>
+      ${it.line ? `<div class="iline">${esc(it.line)}</div>` : ""}${isTask ? `<div class="iid">${esc(it.id)}</div>` : ""}</details></div>`;
+}
+// The sections as inbox.py drew them; from a bot without sections, every
+// item a decision, as everything there was.
+function inboxSections(d) {
+  if (d && d.sections) return d.sections;
+  const items = ((d && d.groups) || []).flatMap(g => (g.items || []).map(it =>
+    ({...it, project: it.project || g.project, project_title: it.project_title || g.title})));
+  return [{name: "decide", title: "Decide", says: "", items}, {name: "do", title: "Do", says: "", items: []},
+          {name: "fyi", title: "FYI", says: "", items: []}];
+}
+let inboxShowSnoozed = false;
+function snoozedHtml(d) {
+  const away = ((d && d.snoozed) || []);
+  if (!away.length) return "";
+  const until = it => it.snooze && it.snooze.for === "change" ? "until it changes"
+    : it.snooze && it.snooze.until ? `until ${new Date(it.snooze.until * 1000).toLocaleString()}` : "";
+  const list = inboxShowSnoozed ? `<div class="isnzlist">${away.map(it =>
+    `<div class="isnz" data-id="${esc(it.id)}"><span class="isnzw">${esc((it.plain || {}).what || it.title)}</span><span class="isnzu">${
+      esc(until(it))}</span><button class="ghost" data-id="${esc(it.id)}" onclick="unsnoozeItem(this)">Bring back</button></div>`).join("")}</div>` : "";
+  return `<div class="isnzline">${away.length} snoozed · <button class="linkish" onclick="toggleSnoozed()">${
+    inboxShowSnoozed ? "hide" : "show"}</button></div>` + list;
 }
 function inboxHtml(d) {
   // Left out while their Undo shows, as on the board (pendingGone).
-  const groups = ((d && d.groups) || []).map(g => ({...g, items: (g.items || []).filter(it => notGone(it) && planItemShown(it))}))
-    .filter(g => g.items.length);
-  const n = groups.reduce((k, g) => k + g.items.length, 0);
-  const ran = planRecent(), hasPlan = groups.some(g => g.items.some(i => i.kind === "plan"));
-  const ranHtml = ran && !hasPlan ? `<div class="igroup" data-project="operator"><h4>The operator's plan</h4>${
+  const keep = it => notGone(it) && planItemShown(it);
+  const secs = inboxSections(d).map(s => ({...s, items: (s.items || []).filter(keep)}));
+  const n = secs.reduce((k, s) => k + s.items.filter(inboxCounted).length, 0);
+  const all = secs.reduce((k, s) => k + s.items.length, 0);
+  const ran = planRecent(), hasPlan = secs.some(s => s.items.some(i => i.kind === "plan"));
+  const ranHtml = ran && !hasPlan ? `<div class="isec s-decide" data-section="plan"><h4>The operator's plan</h4>${
     planCardHtml(ran, "inbox")}</div>` : "";
   // Archived projects' items are left out (inbox.py); said, not silent.
   const sh = (d && d.shelved) || 0;
   const shHtml = sh ? `<div class="hint ishelved">${sh} item${sh === 1 ? "" : "s"} under archived projects not shown — Unarchive or Retire them from Projects › Archived.</div>` : "";
-  if (!n && ranHtml) return ranHtml + shHtml;
-  if (!n) return `<div class="iempty"><b>Nothing needs you</b>Proposals, approvals, questions and failures turn up here.</div>` + shHtml;
-  return `<div class="ihd"><h3>Needs you</h3><span class="n">${n}</span></div>` + ranHtml + groups.map(g =>
-    `<div class="igroup" data-project="${esc(g.project)}"><h4>${g.project && g.project !== UNFILED && g.project !== "__operator__"
-      ? projLink(g.project, g.title, "ipl") : esc(g.title)}<span class="n">${g.items.length}</span></h4>${
-      g.items.map(inboxCard).join("")}</div>`).join("") + shHtml;
+  const snz = snoozedHtml(d);
+  if (!all && ranHtml) return ranHtml + snz + shHtml;
+  if (!all) return `<div class="iempty"><b>Nothing needs you</b>Proposals, approvals, questions and failures turn up here.</div>` + snz + shHtml;
+  const bulk = bulkPlan(d);
+  const op = d && d.operator_thread;
+  const tools = `<div class="itools">${op ? `<button class="ghost" id="walkbtn" onclick="walkThrough()">Walk me through it</button>` : ""}<button class="${
+    bulk.take.length ? "act" : "ghost"}" id="bulkbtn" onclick="goWithAll()"${bulk.take.length ? "" : " disabled"} title="${
+    bulk.take.length ? "shows what it will do and asks first" : "nothing here has a recommendation to go with"}">Go with all recommendations${
+    bulk.take.length ? ` (${bulk.take.length})` : ""}</button></div>`;
+  const fyi = all - n;
+  // The tools are their own row: the phone's tab hides the heading (its
+  // title bar says Needs you) but not them.
+  const head = `<div class="ihd"><h3>Needs you</h3><span class="n">${n}${fyi ? ` · ${fyi} FYI` : ""}</span></div>${tools}`;
+  const nav = `<div class="isecnav">${secs.map(s => `<button class="ghost ichip" data-sec="${esc(s.name)}" onclick="inboxJump('${
+    esc(s.name)}')">${esc(s.title)}<b>${s.items.length}</b></button>`).join("")}</div>`;
+  return head + nav + ranHtml + secs.filter(s => s.items.length).map(s =>
+    `<div class="isec s-${esc(s.name)}" data-section="${esc(s.name)}" id="isec-${esc(s.name)}"><h4>${esc(s.title)}<span class="n">${
+      s.items.length}</span></h4>${s.says ? `<div class="isays">${esc(s.says)}</div>` : ""}${
+      s.items.map(inboxCard).join("")}</div>`).join("") + snz + shHtml;
 }
+function inboxJump(name) {
+  for (const id of ["inbox", "inboxphone"]) {
+    const box = document.getElementById(id);
+    const el = box && box.querySelector ? box.querySelector(`[data-section="${name}"]`) : null;
+    if (el && el.scrollIntoView && el.offsetParent !== null) el.scrollIntoView({behavior: "smooth", block: "start"});
+  }
+}
+function toggleSnoozed() { inboxShowSnoozed = !inboxShowSnoozed; if (inboxData) drawInbox(inboxData); }
 function drawInbox(d) {
   const html = inboxHtml(d);
   for (const id of ["inbox", "inboxphone"]) {
     const el = document.getElementById(id);
     // Not under a finger: a card mid-swipe stays the card it was (the next
-    // poll, or the swipe's own redraw, catches up).
-    if (el && !(swipe && swipe.on && el.contains(swipe.el))) setHTML(el, html);
+    // poll, or the swipe's own redraw, catches up). Nor with a Later menu
+    // open: the poll would close it under the finger choosing.
+    if (!el || (swipe && swipe.on && el.contains(swipe.el))) continue;
+    if (el.querySelector && el.querySelector("details.ilater[open]")) continue;
+    setHTML(el, html);
   }
-  const n = inboxItems(d).filter(it => notGone(it) && planItemShown(it)).length;
+  // The badge's rule, as the bot's `count`: Decide and Do, not FYI, not snoozed.
+  const n = inboxItems(d).filter(it => notGone(it) && planItemShown(it) && inboxCounted(it)).length;
   for (const id of ["inboxcount", "homecount"]) {
     const c = document.getElementById(id);
     if (c) c.textContent = n ? String(n) : "";
   }
   needInbox = n;
   if (lastSessions) showUnreadTotal(lastSessions);
+}
+// --- Later ---
+async function snoozeItem(el) {
+  const id = el.dataset.id, how = el.dataset.snz;
+  const det = el.closest ? el.closest("details") : null;
+  if (det) det.open = false;
+  let r;
+  try { r = await taskCall({action: "snooze", id, for: how}); }
+  catch (e) { r = {ok: false, error: "could not reach the dashboard"}; }
+  toast(r && r.ok ? `${r.note || "Snoozed"} — on every device` : `Not snoozed: ${(r && r.error) || "refused"}`,
+        4000, r && r.ok ? undefined : {bad: true});
+  loadInbox();
+  refreshTaskBadge();
+}
+async function unsnoozeItem(el) {
+  let r;
+  try { r = await taskCall({action: "unsnooze", id: el.dataset.id}); }
+  catch (e) { r = {ok: false, error: "could not reach the dashboard"}; }
+  if (!r || !r.ok) toast(`Not brought back: ${(r && r.error) || "refused"}`, 4000, {bad: true});
+  loadInbox();
+  refreshTaskBadge();
+}
+// --- Go with all recommendations ---
+// Every card whose suggestion is a button that needs nothing more from you:
+// not Send back or Dig deeper (they need your words), not Done (that says you
+// took a step, which only you know). Each goes through the same /tasks
+// action its own button sends -- and so the same checks, refusals included.
+const BULK_OK = new Set(["accept", "dismiss", "retry", "approve", "land", "drop", "refile", "close", "release"]);
+function bulkPlan(d) {
+  const take = [], skip = [];
+  for (const it of inboxItems(d)) {
+    if (!notGone(it) || !it.recommendation || !INBOX_BUTTON[it.recommendation.action]) continue;
+    if (!(it.actions || []).includes(it.recommendation.action)) continue;
+    (BULK_OK.has(it.recommendation.action) ? take : skip).push(it);
+  }
+  return {take, skip};
+}
+function bulkLine(it) {
+  const a = INBOX_BUTTON[it.recommendation.action].label.replace("…", "");
+  return `<li data-id="${esc(it.id)}"><b>${esc(a)}</b> — ${esc((it.plain || {}).what || it.title)} <span class="bproj">(${
+    esc(it.project_title || it.project || "unfiled")})</span>${it.recommendation.why ? `<div class="bwhy">${esc(it.recommendation.why)}</div>` : ""}</li>`;
+}
+let bulkPending = null;
+function goWithAll() {
+  const plan = bulkPlan(inboxData);
+  if (!plan.take.length) { toast("Nothing here has a recommendation to go with", 4000); return; }
+  bulkPending = plan.take.map(it => ({id: it.id, action: it.recommendation.action, round: it.round || "",
+                                      title: it.title || it.id}));
+  const n = plan.take.length;
+  const undoable = plan.take.some(it => ["approve", "land", "drop", "refile", "release", "close"].includes(it.recommendation.action));
+  openModal(`<h3>Go with all ${n} recommendation${n === 1 ? "" : "s"}?</h3>
+    <p class="bnote">Each is done exactly as its own button would, through the same checks — anything refused stays on Needs you, saying why.${
+      undoable ? " Landing, approving, dropping and releasing can't be undone from here." : ""}</p>
+    <ol class="bulklist">${plan.take.map(bulkLine).join("")}</ol>${
+    plan.skip.length ? `<div class="bnote">Left for you (they need your words or your step first): ${
+      plan.skip.map(it => esc((it.plain || {}).what || it.title)).join("; ")}</div>` : ""}
+    <div class="err" id="tferr"></div>
+    <div class="acts"><button class="act" id="bulkgo" onclick="runBulk()">Do all ${n}</button>
+      <button class="ghost" onclick="closeModal()">Cancel</button></div>`, "bulk");
+}
+async function runBulk() {
+  const list = bulkPending || [];
+  bulkPending = null;
+  closeModal();
+  if (!list.length) return;
+  let ok = 0;
+  const bad = [];
+  for (const x of list) {
+    const p = {action: x.action, id: x.id};
+    if (x.round) p.round = x.round;
+    let r;
+    try { r = await taskCall(p); }
+    catch (e) { r = {ok: false, error: "could not reach the dashboard"}; }
+    if (r && r.ok) ok++; else bad.push(`${x.title.slice(0, 40)}: ${(r && r.error) || "refused"}`);
+  }
+  toast(`Done ${ok} of ${list.length}` + (bad.length ? ` — not done: ${bad.join("; ")}` : ""),
+        bad.length ? 9000 : 4000, bad.length ? {bad: true} : undefined);
+  renderTasks();
+  refreshTaskBadge();
+  if (boardIsOpen()) refreshBoard();
+  loadInbox();
+}
+// --- Walk me through it ---
+// Opens the operator's thread and asks it, in your words, to take you through
+// Needs you one item at a time, in the order the page shows them -- each with
+// what it is, its recommendation, and a yes or no to answer.
+function walkText(d) {
+  const order = inboxSections(d).flatMap(s => (s.items || []).filter(notGone).map(it => `${it.id} (${s.title})`));
+  return "Walk me through Needs you one item at a time: for each, say what it is in plain words, "
+    + "your recommendation and why, and wait for my yes or no before the next."
+    + (order.length ? ` In this order: ${order.join(", ")}.` : "");
+}
+async function walkThrough() {
+  const key = inboxData && inboxData.operator_thread;
+  if (!key) { toast("No operator thread yet — send !operator in Slack to start one", 5000, {bad: true}); return; }
+  openThread(key);
+  if (!active || active.key !== key) {
+    // Not in the loaded list yet: sent straight to its thread all the same.
+    const r = await sendOnce({key, text: walkText(inboxData), client_id: newClientId()});
+    if (!r || !r.ok) toast(`Not sent: ${(r && r.error) || "refused"}`, 5000, {bad: true});
+    return;
+  }
+  await sendText(walkText(inboxData));
 }
 async function loadInbox() {
   const ask = ++inboxAsk;

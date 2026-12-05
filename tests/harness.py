@@ -114,6 +114,10 @@ STAND_INS = {
     # filer_role asks who the operator is; a test that never set one up has
     # no operator, so nothing it files is the operator's.
     "OPERATOR": lambda: types.SimpleNamespace(thread=lambda: ""),
+    # Needs you's Later: a test that snoozed nothing has nothing snoozed, in
+    # a store of its own; and no plain-English card is asked of a model.
+    "SNOOZES": lambda: __import__("snoozes").Snoozes(Path(tempfile.mkdtemp()) / "snooze.json"),
+    "want_plain": lambda: (lambda items: 0),
     # The all-projects views leave out archived projects' work; a test that
     # archived nothing has none archived.
     "archived_projects": lambda: (lambda: set()),
@@ -157,7 +161,7 @@ STAND_INS = {
 #: A test that drives one of these routes supplies the name instead.
 TASK_ROUTES = ("CLAUDE_CWD", "HEALTH_WARN_DAYS", "_spend", "_with_costs", "approve_task",
                "board_release", "board_release_tags", "board_survey", "board_survey_now", "decide_findings", "land_or_drop", "operator_refused",
-               "refile_to_land", "link_base_fix",
+               "refile_to_land", "link_base_fix", "snooze_item",
                "project_store", "run_email_ingest", "stop_task", "task_changes", "task_contained",
                "tell_thread", "tidy_checkout")
 PROJECT_ROUTES = ("GITHUB_OWNER", "install_git_guards", "operator_refused",

@@ -31,4 +31,5 @@ live.json
 outages.json
 watchdog.json
 seen.json
+snooze.json
 mocks/

@@ -348,9 +348,15 @@ def with_sample_plan(answer: dict) -> dict:
     item = inbox.plan_item(raw)
     if not item:
         return answer
+    item = dict(item, project_title="Operator", counted=True)
     group = {"project": inbox.OPERATOR, "title": "The operator", "items": [item]}
-    return dict(answer, groups=[group, *(answer.get("groups") or [])],
-                count=(answer.get("count") or 0) + 1)
+    out = dict(answer, groups=[group, *(answer.get("groups") or [])],
+               count=(answer.get("count") or 0) + 1)
+    if answer.get("sections"):
+        # Decide, where the plan goes (inbox.section_of).
+        out["sections"] = [dict(s, items=[item, *s["items"]], count=s["count"] + 1)
+                           if s["name"] == "decide" else s for s in answer["sections"]]
+    return out
 
 
 #: DASHSHOTS_LOCAL=1: build the inbox, project and task pages, and the branch

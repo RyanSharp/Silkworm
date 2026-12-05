@@ -53,6 +53,8 @@ import ideation
 import discard
 import holding
 import inbox
+import plain
+import snoozes
 import spend
 import jsonstore
 import learnings_git
@@ -267,6 +269,9 @@ except Exception:
     push_store = None
 PUSH = push.Notifier(push_store, current=task_store.get)
 task_store.on_move = PUSH.task_moved
+# Needs you's Later (snoozes.py): the cards the owner put away, kept here so
+# every device and the badge see the same list.
+SNOOZES = snoozes.Snoozes(BASE_DIR / "snooze.json")
 
 
 def generated_paths(repo) -> list[str]:
@@ -934,6 +939,110 @@ def refresh_summary(key: str) -> None:
             log.exception("summary refresh failed for %s", key)
 
     threading.Thread(target=run, daemon=True, name="summarizer").start()
+
+
+# --- Plain-English Needs-you cards ---------------------------------------------
+# A task's card (plain.py) is written once, in the background, by the cheap
+# summary model when it turns up on Needs you without one written from what
+# it says now: a new item, or one reworded. One writer at a time, one card at
+# a time; a card the model could not write is tried again after an hour, not
+# on every poll. The page shows the kind's own words meanwhile.
+PLAIN_RETRY_S = 3600
+_plain_lock = threading.Lock()
+_plain_want: "OrderedDict[str, tuple]" = OrderedDict()   # task id -> (kind, section)
+_plain_failed: dict = {}                                   # card key -> when it failed
+_plain_busy = False
+
+
+def want_plain(items) -> int:
+    """Ask for cards for the Needs-you items still showing the kind's own
+    words. Returns how many were newly asked for."""
+    global _plain_busy
+    if not SUMMARY_MODEL:
+        return 0
+    now, n = time.time(), 0
+    with _plain_lock:
+        for it in items or ():
+            tid, kind = it.get("id") or "", it.get("kind") or ""
+            if not (it.get("plain") or {}).get("pending") or kind not in plain.KIND_SAYS:
+                continue
+            rec = task_store.get(tid)
+            if not rec or not plain.stale(rec, kind):
+                continue
+            if now - _plain_failed.get(plain.key_for(rec, kind), 0) < PLAIN_RETRY_S:
+                continue
+            if tid not in _plain_want:
+                _plain_want[tid] = (kind, it.get("section") or "")
+                n += 1
+        if _plain_want and not _plain_busy:
+            _plain_busy = True
+            try:
+                threading.Thread(target=_plain_writer, daemon=True, name="plain-cards").start()
+            except Exception:
+                _plain_busy = False        # the next poll tries again
+                log.exception("could not start the plain-card writer")
+        # Bounded: a failure is only remembered for its hour.
+        for k in [k for k, at in _plain_failed.items() if now - at >= PLAIN_RETRY_S]:
+            del _plain_failed[k]
+    return n
+
+
+def _plain_writer() -> None:
+    global _plain_busy
+    while True:
+        with _plain_lock:
+            if not _plain_want:
+                _plain_busy = False
+                return
+            tid, (kind, section) = _plain_want.popitem(last=False)
+        try:
+            rec = task_store.get(tid)
+            if not rec or not plain.stale(rec, kind):
+                continue
+            key = plain.key_for(rec, kind)
+
+            def run(prompt: str) -> str:
+                proc = subprocess.run(
+                    [CLAUDE_BIN, "-p", "--model", SUMMARY_MODEL, "--output-format", "text"],
+                    input=prompt, capture_output=True, text=True, timeout=120,
+                    cwd=str(CLAUDE_CWD), env=claude_env())
+                return proc.stdout
+
+            card = plain.generate(rec, kind, run, project=rec.get("project") or "",
+                                  now=time.time(), steps=section == "do")
+            if card:
+                task_store.set_plain(tid, card)
+            else:
+                with _plain_lock:
+                    _plain_failed[key] = time.time()
+                log.warning("plain card for %s: the model gave nothing usable", tid)
+        except Exception:
+            log.exception("plain card for %s failed", tid)
+            with _plain_lock:
+                try:
+                    _plain_failed[plain.key_for(task_store.get(tid) or {}, kind)] = time.time()
+                except Exception:
+                    pass
+
+
+def snooze_item(payload: dict, built: dict) -> dict:
+    """Later on a Needs-you card: away for a day, a week, or until it changes
+    (inbox.make_snooze), from `built`, the list as it stands now -- an item no
+    longer on it cannot be put away."""
+    iid = str(payload.get("id") or "")
+    it = next((i for sec in built.get("sections") or () for i in sec["items"] if i["id"] == iid), None)
+    if it is None:
+        return {"ok": False, "error": "not on Needs you now; nothing to put away"}
+    record, why = inbox.make_snooze(it, str(payload.get("for") or ""), time.time())
+    if not record:
+        return {"ok": False, "error": why}
+    try:
+        SNOOZES.put(iid, record)
+    except OSError as e:
+        return {"ok": False, "error": f"not snoozed: {e}"}
+    return {"ok": True, "snooze": record,
+            "note": {"day": "Snoozed for a day", "week": "Snoozed for a week",
+                     "change": "Snoozed until it changes"}[record["for"]]}
 
 
 # --- Terminal handoff ---------------------------------------------------------
@@ -3473,12 +3582,14 @@ def handle_tasks(payload: dict, _decided: dict | None = None) -> dict:
     def _inbox(survey=None) -> dict:
         # Needs you (inbox.py), as the home screen draws it and the badge
         # counts it. Read-only; the branch survey is the board's cached one.
+        # Snoozed cards (Later) are left out of both.
         everyone = project_store.all()
         return inbox.build(
             task_store.all().values(), unmerged_rows=(survey or board_survey)(), shelved=shelved,
             plan=OPERATOR.plan(), health_rows=health_rows() or (),
             operator_thread=OPERATOR.thread() or "",
-            project_titles={p["slug"]: p.get("title") or p["slug"] for p in everyone})
+            project_titles={p["slug"]: p.get("title") or p["slug"] for p in everyone},
+            snoozes=SNOOZES.all())
     if action == "list":
         state = payload.get("state")
         items = (task_store.by_state(state) if state
@@ -3595,9 +3706,29 @@ def handle_tasks(payload: dict, _decided: dict | None = None) -> dict:
             rec, task_store.all().values(), unmerged_rows=board_survey(), changes=changes,
             project_title=(prec or {}).get("title") or "")}
     if action == "inbox":
-        # The dashboard's home screen: everything waiting on you, grouped by
-        # project (inbox.py). Read-only; the survey is the board's cached one.
-        return {"ok": True, **_inbox()}
+        # The dashboard's home screen: everything waiting on you, in Decide,
+        # Do and FYI (inbox.py). Read-only but for two pieces of upkeep: the
+        # cards still showing the kind's own words are asked for (want_plain,
+        # in the background), and snoozes that ended are forgotten.
+        built_at = time.time()
+        built = _inbox()
+        try:
+            shown = [i for sec in built["sections"] for i in sec["items"]]
+            want_plain(shown + built["snoozed"])
+            SNOOZES.prune({i["id"] for i in shown}, {i["id"] for i in built["snoozed"]}, built_at)
+        except Exception:
+            log.exception("inbox upkeep failed")
+        return {"ok": True, **built}
+    if action == "snooze":
+        return snooze_item(payload, _inbox())
+    if action == "unsnooze":
+        iid = str(payload.get("id") or "")
+        if iid == "*":
+            for k in list(SNOOZES.all()):
+                SNOOZES.drop(k)
+            return {"ok": True, "note": "every snoozed card is back"}
+        return ({"ok": True, "note": "back on Needs you"} if SNOOZES.drop(iid)
+                else {"ok": False, "error": "not snoozed"})
     if action == "recommend":
         return recommend_task(payload)
     if action == "fixes-base":

@@ -1707,3 +1707,22 @@ def test_unregistered_repos_are_reported():
               for n in ast.walk(status_fn)))
     src = (BASE / "bot.py").read_text()
     check("the digest is handed them", "unregistered=found)" in src)
+
+
+def test_every_state_file_the_bot_keeps_is_gitignored():
+    import re
+    import subprocess
+    print("\nevery state file bot.py keeps beside itself is gitignored, sidecars too")
+    # Read off bot.py, not retyped: a store added there without its line in
+    # .gitignore (snooze.json, 2026-12-05) would sit untracked in the checkout
+    # where a careless `git add -A` commits the owner's state.
+    names = sorted(set(re.findall(r'BASE_DIR / "([^"/]+\.(?:json|md))"', (BASE / "bot.py").read_text())))
+    check("bot.py's state files are found", "tasks.json" in names and "snooze.json" in names, str(names))
+
+    def ignored(path):
+        return subprocess.run(["git", "-C", str(BASE), "check-ignore", "-q", "--no-index", path]).returncode == 0
+    missing = [n for n in names if not ignored(n)]
+    check("each is ignored by .gitignore", not missing, str(missing))
+    side = [n for n in names if n.endswith(".json")
+            for s in (n + ".prev", n + ".corrupt") if not ignored(s)]
+    check("and so are jsonstore's sidecars beside each", not side, str(side))

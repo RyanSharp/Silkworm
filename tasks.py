@@ -427,6 +427,10 @@ FIELDS: dict[str, tuple] = {
     # the state it was written for: once the task moves on, it no longer
     # speaks to what the card shows (recommendation_for).
     "recommendation": (None, "{action, why, by, at, state} the operator's suggestion; decides nothing"),
+    # Its Needs-you card in plain words (plain.py): {what, why, ignored,
+    # steps, key, at}, written once by a cheap model when it turns up there,
+    # and again only when `key` -- its kind and its words -- changes.
+    "plain":       (None,  "{what, why, ignored, steps, key, at} the plain-English Needs-you card"),
     # The nightly review's lens (ideation.py): features, quality or
     # correctness, on the ideation task and on each proposal it filed, so the
     # acceptance rate per lens can be read off the board. "" for everything else.
@@ -765,6 +769,20 @@ class TaskStore:
             prior = copy.deepcopy(rec)
             rec.update(fields)
             rec["updated"] = time.time()
+            self._save_or_restore(tid, prior)
+            return dict(rec)
+
+    def set_plain(self, tid: str, card: dict | None) -> dict | None:
+        """Store a task's plain-English card (plain.py). `updated` is left
+        alone, as file_under leaves it: writing a card is not something
+        happening to the task, and stamping it would keep finished work
+        looking fresh to compaction."""
+        with self._lock:
+            rec = self._data.get(tid)
+            if rec is None:
+                return None
+            prior = copy.deepcopy(rec)
+            rec["plain"] = card
             self._save_or_restore(tid, prior)
             return dict(rec)
 

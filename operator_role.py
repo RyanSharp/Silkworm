@@ -209,6 +209,10 @@ def tasks_guard(action: str, payload: dict, task: dict | None, *,
     # the base passes (bot.link_base_fix): nothing is accepted or decided.
     if action == "fixes-base":
         return None
+    # Later on a Needs-you card is the owner's own view of their list: the
+    # operator puts nothing away for them unasked.
+    if action in ("snooze", "unsnooze"):
+        return "accept", tid
     # A landing that carries a project's live configuration needs that
     # approved, before anything else: Approve lands (bot.approve_task), and so
     # does Land on work you never accepted. Answering "accept" first let an

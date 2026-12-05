@@ -19,8 +19,12 @@ Pure over what it is handed: the bot's /tasks `inbox` route supplies the
 records, the cached branch survey, the live plan and the health rows.
 """
 
+import hashlib
+import time
+
 import health
 import merge
+import plain
 import research
 import slacklinks
 import tasks
@@ -37,6 +41,24 @@ KIND_LABEL = {"failed": "Failed", "approval": "Waiting for approval", "plan": "O
               "question": "Your step", "findings": "Findings to read",
               "landing": "Not landed", "stranded": "Unlanded branch",
               "decision": "Decide", "proposal": "Proposal"}
+
+#: The three sections Needs you is drawn in, in order: what only you can
+#: decide (a yes or a no), what only you can do (a step in the real world:
+#: a form, a sign-up, a credential), and what is waiting on something else
+#: (kept branches, work held behind another task or a failing base).
+SECTIONS = ("decide", "do", "fyi")
+SECTION_TITLE = {"decide": "Decide", "do": "Do", "fyi": "FYI"}
+SECTION_SAYS = {"decide": "Yes or no calls only you make",
+                "do": "Steps in the real world only you can take",
+                "fyi": "Waiting on something else — nothing to do yet"}
+#: What the badge and `count` add up: the sections waiting on you. FYI is
+#: shown, with its own count, but nothing in it is yours to move yet.
+COUNTED = ("decide", "do")
+
+#: How long Later puts a card away for; "change" is until the item itself
+#: changes (snooze_fp), however long that is.
+SNOOZE_S = {"day": 86400, "week": 7 * 86400}
+SNOOZE_FOR = ("day", "week", "change")
 
 #: The group for items filed under no project, and the operator's own (its plan).
 UNFILED = "__unfiled__"
@@ -64,6 +86,74 @@ def _event_why(rec: dict) -> str:
     ev = [x for x in rec.get("events") or [] if isinstance(x, dict)]
     e = ([x for x in ev if x.get("kind") == rec.get("state")][-1:] or ev[-1:] or [{}])[0]
     return str((e or {}).get("detail") or "")
+
+
+def _open_blockers(rec: dict, by_id: dict) -> list[str]:
+    """The tasks this one waits on that have not finished."""
+    return [b for b in rec.get("blocked_on") or []
+            if b in by_id and by_id[b].get("state") not in tasks.TERMINAL]
+
+
+def section_of(kind: str, rec: dict | None, by_id: dict, row: dict | None = None) -> tuple[str, str]:
+    """(section, why it is FYI or "") for an item.
+
+    FYI is what moves without you: work approved and held while its base (or
+    its checkout) fails tests, work waiting on another task, and a branch
+    copy kept on a remote after its local one was dropped. Do is a step left
+    for you in the real world (needs_user's action that is not a release,
+    which is a yes or a no). Everything else is a decision."""
+    rec = rec or {}
+    held = rec.get("held_base") or rec.get("held_checkout")
+    if held and (held.get("approved") or kind != "approval"):
+        return "fyi", ("waiting for its base to pass its tests" if rec.get("held_base")
+                       else "waiting for its checkout to pass its tests")
+    blockers = _open_blockers(rec, by_id)
+    if blockers:
+        return "fyi", "waiting on " + ", ".join(blockers[:3])
+    if kind == "stranded" and (row or {}).get("reason") == "dropped":
+        return "fyi", "a copy kept on the remote after the branch was dropped"
+    needs = rec.get("needs_user") or {}
+    if needs.get("action") and not needs.get("release") and kind in ("question", "approval", "findings"):
+        return "do", ""
+    return "decide", ""
+
+
+def fingerprint(item: dict) -> str:
+    """What "until something changes" watches: the item's kind, state, when it
+    came to need you, its line and its recommendation. A new review, a new
+    step, a new failure -- any of those wakes a card snoozed until it changes."""
+    rec = item.get("recommendation") or {}
+    # Not a stranded branch's line: it is the survey's wording of the branch
+    # (its commit count, "unmeasured" when git could not say, its remote), which
+    # moves when nothing about the item has.
+    line = "" if item.get("kind") == "stranded" else item.get("line") or ""
+    parts = [item.get("kind") or "", item.get("state") or "", str(item.get("at") or ""),
+             line, item.get("section") or "", rec.get("action") or "",
+             str(item.get("round") or "")]
+    return hashlib.sha1("\x1f".join(parts).encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def snoozed(item: dict, snoozes: dict, now: float) -> dict | None:
+    """The snooze putting this item away now, or None.
+
+    `snoozes` is {item id: {for, until, fp, at}}: for a day or a week until
+    `until`; until it changes while the item's fingerprint is still `fp`."""
+    sz = (snoozes or {}).get(item.get("id") or "")
+    if not isinstance(sz, dict):
+        return None
+    if sz.get("for") == "change":
+        return sz if sz.get("fp") and sz.get("fp") == item.get("fp") else None
+    return sz if float(sz.get("until") or 0) > now else None
+
+
+def make_snooze(item: dict, how: str, now: float) -> tuple[dict | None, str]:
+    """(the snooze record for `item`, "") or (None, why not)."""
+    if how not in SNOOZE_FOR:
+        return None, f"snooze for one of {', '.join(SNOOZE_FOR)}, not {how!r}"
+    out = {"for": how, "at": now, "fp": item.get("fp") or fingerprint(item)}
+    if how in SNOOZE_S:
+        out["until"] = now + SNOOZE_S[how]
+    return out, ""
 
 
 def _task_item(rec: dict, by_id: dict, unmerged: dict) -> dict | None:
@@ -145,6 +235,15 @@ def _task_item(rec: dict, by_id: dict, unmerged: dict) -> dict | None:
     rec_ = tasks.recommendation_for(rec)
     if rec_ and rec_["action"] not in acts:
         rec_ = None                           # for a button this card does not have
+    section, waits = section_of(kind, rec, by_id, unmerged.get(tid))
+    card = plain.for_item(rec, kind, project)
+    if section != "do":
+        # A step left on a decision (a branch's git recipe, a release) is the
+        # agent's wording, not a step of yours: no steps, and before a card
+        # is written, the kind's own words only.
+        card = plain.fallback(kind, project) if card["pending"] else {**card, "steps": []}
+    if section == "fyi" and card["pending"]:
+        card = {**plain.fallback("waiting", project), "why": waits[:1].upper() + waits[1:] + "."}
     return {
         "kind": kind, "label": KIND_LABEL[kind], "id": tid, "state": state,
         "role": rec.get("role") or "", "project": project,
@@ -157,6 +256,10 @@ def _task_item(rec: dict, by_id: dict, unmerged: dict) -> dict | None:
         # When it came to need you: not its last write, which a
         # recommendation (or any note on it) would bump to the top.
         "at": tasks.entered(rec),
+        "section": section, "waits": waits,
+        # The card's three plain sentences (plain.py): cached on the task,
+        # or the kind's own until one is written (`pending`).
+        "plain": card,
     }
 
 
@@ -180,7 +283,12 @@ def plan_item(plan: dict | None) -> dict | None:
             "actions": ["run-all", "run-selected", "not-now"], "recommendation": None,
             "round": "", "needs_user": None, "thread": plan.get("thread") or "",
             "thread_link": slacklinks.for_key(plan.get("thread") or ""),
-            "at": plan.get("at") or 0}
+            "at": plan.get("at") or 0, "section": "decide", "waits": "",
+            "plain": {"what": f"The operator wants to run {len(left)} maintenance "
+                              f"step{'' if len(left) == 1 else 's'} on the mini.",
+                      "why": "Each step changes something live, so it waits for your yes.",
+                      "ignored": "Nothing in it runs; the plan expires after a day.",
+                      "steps": [], "pending": False}}
 
 
 def decision_items(rows, operator_thread: str = "", registry: dict | None = None) -> list[dict]:
@@ -202,7 +310,14 @@ def decision_items(rows, operator_thread: str = "", registry: dict | None = None
                     "recommendation": None, "round": "", "needs_user": None,
                     "thread": operator_thread,
                     "thread_link": slacklinks.for_key(operator_thread) if operator_thread else "",
-                    "at": r.get("last_changed") or r.get("checked_at") or 0})
+                    "at": r.get("last_changed") or r.get("checked_at") or 0,
+                    "section": "decide", "waits": "",
+                    "plain": {"what": _clip(f"A health check on {slug or 'the mini'} needs a "
+                                            f"decision from you: {owner}".replace("`", ""), plain.WHAT_MAX),
+                              "why": _clip(f"It reads: {r.get('summary') or r.get('status') or 'not passing'}"
+                                           .replace("`", "")),
+                              "ignored": "The check keeps reporting it every day until it is decided.",
+                              "steps": [], "pending": False}})
     return out
 
 
@@ -212,14 +327,22 @@ def _order(item: dict) -> tuple:
 
 def build(records, *, unmerged_rows=(), plan: dict | None = None, health_rows=(),
           operator_thread: str = "", project_titles: dict | None = None,
-          registry: dict | None = None, shelved=()) -> dict:
-    """{groups: [{project, title, items}], count, shelved}: what waits on you.
+          registry: dict | None = None, shelved=(), snoozes: dict | None = None,
+          now: float | None = None) -> dict:
+    """What waits on you: {sections, groups, count, fyi, snoozed, shelved,
+    operator_thread}.
 
-    Groups are ordered by their most urgent item, then by their newest; items
-    within a group the same way. `project_titles` is {slug: title}.
+    `sections` is Decide, Do and FYI in that order (section_of), each
+    {name, title, says, count, items}, the most urgent item first, newest
+    first among equals; `groups` is the same items by project (a project's
+    page lists its own). `count` -- the badge -- is Decide and Do: FYI is
+    shown with its own count (`fyi`) but is not yours to move yet. Snoozed
+    items (`snoozes`, Later) are left out of all of those and listed in
+    `snoozed`, each with its snooze. `project_titles` is {slug: title}.
     `shelved` is the archived projects' slugs: their items are left out --
     archiving is how you say a project no longer needs you -- and only
     counted, so the page can say how many it is not showing."""
+    now = time.time() if now is None else now
     records = list(records)
     by_id = {r.get("id"): r for r in records}
     unmerged = {u.get("id"): u for u in unmerged_rows or ()}
@@ -232,16 +355,34 @@ def build(records, *, unmerged_rows=(), plan: dict | None = None, health_rows=()
     hidden = [i for i in items if i["project"] in shelved]
     items = [i for i in items if i["project"] not in shelved]
     titles = dict(project_titles or {})
-    groups: dict = {}
     for it in items:
         slug = it["project"] or UNFILED
-        groups.setdefault(slug, []).append(it)
-    out = []
-    for slug, its in groups.items():
-        its.sort(key=_order)
-        title = ("Operator" if slug == OPERATOR else "Unfiled" if slug == UNFILED
-                 else titles.get(slug) or slug)
-        out.append({"project": slug, "title": title, "items": its})
+        it["project_title"] = ("Operator" if slug == OPERATOR else "Unfiled" if slug == UNFILED
+                               else titles.get(slug) or slug)
+        it["counted"] = it["section"] in COUNTED
+        it["fp"] = fingerprint(it)
+    away = []
+    for it in items:
+        sz = snoozed(it, snoozes or {}, now)
+        if sz:
+            away.append({**it, "snooze": {k: sz.get(k) for k in ("for", "until", "at")}})
+    gone = {a["id"] for a in away}
+    items = [i for i in items if i["id"] not in gone]
+    items.sort(key=_order)
+    groups: dict = {}
+    for it in items:
+        groups.setdefault(it["project"] or UNFILED, []).append(it)
+    out = [{"project": slug, "title": its[0]["project_title"], "items": its}
+           for slug, its in groups.items()]
     out.sort(key=lambda g: (min(URGENCY.get(i["kind"], 9) for i in g["items"]),
                             -max(i.get("at") or 0 for i in g["items"]), g["title"].lower()))
-    return {"groups": out, "count": len(items), "shelved": len(hidden)}
+    sections = []
+    for name in SECTIONS:
+        its = [i for i in items if i["section"] == name]
+        sections.append({"name": name, "title": SECTION_TITLE[name], "says": SECTION_SAYS[name],
+                         "count": len(its), "items": its})
+    away.sort(key=_order)
+    return {"sections": sections, "groups": out,
+            "count": sum(1 for i in items if i["counted"]),
+            "fyi": sum(1 for i in items if not i["counted"]),
+            "snoozed": away, "shelved": len(hidden), "operator_thread": operator_thread}

@@ -2015,8 +2015,12 @@ def test_inbox_lists_everything_waiting_on_you():
           got == [b, a], str(got))
     check("an answered plan is no item: no later message answers it",
           I.plan_item({"id": "p", "answered": "1.0", "entries": [{"n": 1, "name": "x"}]}) is None)
+    empty = I.build([])
     check("with nothing waiting, nothing is listed",
-          I.build([]) == {"groups": [], "count": 0, "shelved": 0})
+          empty["groups"] == [] and empty["count"] == 0 and empty["shelved"] == 0
+          and empty["fyi"] == 0 and empty["snoozed"] == []
+          and [(x["name"], x["count"], x["items"]) for x in empty["sections"]]
+          == [("decide", 0, []), ("do", 0, []), ("fyi", 0, [])], str(empty))
     # An archived project's items are left out and counted, not shown.
     rec = {"id": "tsk_a1", "state": "proposed", "project": "old", "title": "x", "goal": "x",
            "role": "implementor"}
@@ -2257,7 +2261,7 @@ def test_dashboard_inbox_renders_and_acts():
     desk = o["desk"]
 
     def card(tid):
-        m = re.search(r'<div class="icard[^"]*" data-id="%s".*?(?=<div class="icard|<div class="igroup|$)'
+        m = re.search(r'<div class="icard[^"]*" data-id="%s".*?(?=<div class="icard|<div class="isec|<div class="isnzline|$)'
                       % re.escape(tid), desk, re.S)
         return m.group(0) if m else ""
 
@@ -2266,12 +2270,19 @@ def test_dashboard_inbox_renders_and_acts():
     check("drawn on both: the laptop's main and the phone's tab", desk and o["phone"] == desk)
     check("headed Needs you with the count, which the phone's tab shows too",
           "<h3>Needs you</h3>" in desk and o["count"] == str(built["count"]), o["count"])
-    check("grouped by project under its title, in the order inbox.build gave",
-          re.findall(r'data-project="([^"]+)"', desk) == [g["project"] for g in built["groups"]]
-          and re.search(r"<h4><span class=\"ipl plink\"[^>]*openProjectPage\('alpha'\)\">Alpha</span>", desk))
+    shown = [i["id"] for sec in built["sections"] for i in sec["items"]]
+    check("in Decide, Do and FYI, with their counts, each card in the order inbox.build gave",
+          re.findall(r'data-section="(\w+)"', desk) == [x["name"] for x in built["sections"] if x["items"]]
+          and re.findall(r'<div class="icard[^"]*" data-id="([^"]+)"', desk) == shown
+          and all(f'data-sec="{x["name"]}"' in desk and f'{x["title"]}<b>{x["count"]}</b>' in desk
+                  for x in built["sections"]), str(re.findall(r'data-section="(\w+)"', desk)))
+    check("each card names its project, linked to its page",
+          re.search(r"<span class=\"iproj plink\"[^>]*openProjectPage\('alpha'\)\">Alpha</span>", desk))
     per = {k: acts(ids[k]) for k in ("proposal", "approval", "question", "findings", "failed", "landing")}
-    check("each card draws exactly the buttons its item allows", per == {
-        "proposal": ["accept", "dismiss"], "approval": ["approve", "rework", "dismiss"],
+    # The recommended one first, as the card's one primary button: the
+    # proposal's is Dismiss (suggested from the CLI), the approval's Approve.
+    check("each card draws exactly the buttons its item allows, the suggested one first", per == {
+        "proposal": ["dismiss", "accept"], "approval": ["approve", "rework", "dismiss"],
         "question": ["resolve", "rework", "dismiss"], "findings": ["close", "dig", "dismiss"],
         "failed": ["retry", "dismiss"], "landing": ["land", "drop"]}, str(per))
     check("in words people use", all(w in desk for w in (">Accept<", ">Dismiss<", ">Approve<", ">Land<",
