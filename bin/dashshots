@@ -539,6 +539,7 @@ VIDEO_JS = REPO / "bin" / "videoprobe.js"
 SEND_JS = REPO / "bin" / "sendprobe.js"
 #: --send-probe's thread: where a message was drawn twice (2026-12-04).
 SEND_THREAD = "C0BHXCFM9FA:1788047977.035029"
+FILE_JS = REPO / "bin" / "fileprobe.js"
 
 
 def inject_probe(viz: Path, bot_port: int, probe_js: Path = PROBE_JS) -> None:
@@ -698,7 +699,8 @@ def seed_events(tmp: Path) -> None:
     data = json.loads((tmp / "sessions.json").read_text()) if (tmp / "sessions.json").exists() else {}
     box = data.get("sessions", data) if isinstance(data.get("sessions"), dict) else data
     box[EVENTS_THREAD] = {"session_id": EVENTS_SID, "title": "Multi-view media grid",
-                          "updated": now - 180, "turns": 4, "cwd": str(tmp)}
+                          "updated": now - 180, "turns": 4, "cwd": str(tmp),
+                          "files": seed_files(tmp, now - 18.5 * 60)}
     (tmp / "sessions.json").write_text(json.dumps(data))
     tasks_ = json.loads((tmp / "tasks.json").read_text()) if (tmp / "tasks.json").exists() else {}
     tasks_["tsk_dashshots_wake"] = {"id": "tsk_dashshots_wake", "source": "defer", "goal": wake,
@@ -710,6 +712,33 @@ def seed_events(tmp: Path) -> None:
     old = 'PROJECTS_DIR = Path.home() / ".claude" / "projects"'
     if old in src:
         viz.write_text(src.replace(old, f"PROJECTS_DIR = Path({str(projects)!r})", 1))
+
+
+#: The events thread's files (seed_files): name -> path in the copy, for the
+#: file-sheet views and --file-probe.
+SEEDED_FILES: dict = {}
+
+
+def seed_files(tmp: Path, ts: float) -> list:
+    """Files the page can't show, on Claude's message in the events thread: a
+    .zip, a .json and one of a type nothing knows -- what the file sheet
+    (visualizer openFileSheet) is for. In the copy's own folder."""
+    import zipfile
+    d = tmp / "seeded-files"
+    d.mkdir(exist_ok=True)
+    z = d / "1700000001-release-build.zip"
+    with zipfile.ZipFile(z, "w") as zf:
+        zf.writestr("build/notes.txt", "release build notes\n" * 40)
+    j = d / "1700000002-plan.json"
+    j.write_text(json.dumps({"steps": ["build", "test", "ship"], "owner": "dashshots"}, indent=1))
+    x = d / "1700000003-capture.xyz"
+    x.write_bytes(bytes(range(256)) * 8)
+    out = []
+    for i, p in enumerate((z, j, x)):
+        name = p.name.split("-", 1)[1]
+        SEEDED_FILES[name] = str(p)
+        out.append({"name": name, "path": str(p), "ts": ts + i, "direction": "out", "size": p.stat().st_size})
+    return out
 
 
 def seed_seen(home: Path, tmp: Path) -> None:
@@ -782,7 +811,9 @@ def pick_examples(base: str, project: str) -> dict:
     if convs:
         out["thread"] = max(convs, key=lambda s: s.get("updated", 0))["key"]
     # The thread with the most files, for its inline attachments and drawer.
-    filed = [s for s in sessions if not s.get("hidden") and s.get("files", 0) > 0]
+    # (Not the seeded events thread's: its three files have views of their own.)
+    filed = [s for s in sessions if not s.get("hidden") and s.get("files", 0) > 0
+             and s.get("key") != EVENTS_THREAD]
     if filed:
         out["files"] = max(filed, key=lambda s: (s.get("files", 0), s.get("updated", 0)))["key"]
     # The thread with the most videos, for their players (and --video-probe).
@@ -889,6 +920,9 @@ def views(ex: dict, project: str) -> list[tuple[str, str]]:
         # between the owner's messages, each one centred line, not a bubble.
         ("thread-events", f"/?thread={quote(EVENTS_THREAD)}"),
         ("light-thread-events", f"/?thread={quote(EVENTS_THREAD)}&theme=light"),
+        # Its files the page can't show, each in its sheet (visualizer openFileSheet).
+        *[(f"file-sheet-{n.rsplit('.', 1)[-1]}", f"/?thread={quote(EVENTS_THREAD)}&file={quote(p)}")
+          for n, p in SEEDED_FILES.items()],
         # The thread's longest turn, its one tools line opened onto the chain.
         ("thread-tools", f"/?thread={quote(ex['thread'])}&tools=open"),
         *([("thread-files", f"/?thread={quote(ex['files'])}&files=1"),
@@ -1094,6 +1128,54 @@ def probe_phone(width: int, targets, out: Path, runs: str, timeout: float = 600)
     return results
 
 
+def file_phone(width: int, base: str, path: str, out: Path, timeout: float = 180):
+    """bin/fileprobe.js taps the seeded thread's .zip, .json and unknown-type
+    chips in Mobile Safari; each sheet, and the thread after its Close, is
+    photographed (out/fileprobe-<width>-<n>-<ext>.png, -back.png) and what it
+    found written to out/fileprobe-<width>.json. True when each kept the page,
+    opened its sheet, had its file ready to share, and closed back."""
+    udid = device_for(width)
+    print(f"  {DEVICES[width][0]} ({udid})")
+    state = json.loads(simctl("list", "devices", "-j"))
+    booted_before = any(d["udid"] == udid and d["state"] == "Booted"
+                        for devs in state["devices"].values() for d in devs)
+    try:
+        if not booted_before:
+            simctl("boot", udid)
+        simctl("bootstatus", udid, "-b")
+        simctl("ui", udid, "appearance", "dark", check=False)
+        simctl("openurl", udid, base + "/")       # Safari's first open is slow on a fresh boot
+        time.sleep(8)
+        PROBE.reset()
+        simctl("openurl", udid, base + path + "&fprobe=1")
+        t0, done, seen = time.time(), None, 0
+        while time.time() - t0 < timeout:
+            with PROBE.lock:
+                log = list(PROBE.log)
+            for e in [e for e in log if e.get("phase") in ("sheet", "back")][seen:]:
+                seen += 1
+                time.sleep(0.5)
+                tail = "back" if e["phase"] == "back" else "sheet"
+                simctl("io", udid, "screenshot", str(out / f"fileprobe-{width}-{e.get('n')}-{e.get('ext')}-{tail}.png"))
+            done = next((e for e in log if e.get("phase") in ("done", "error")), None)
+            if done:
+                break
+            time.sleep(0.25)
+        time.sleep(1)
+        simctl("io", udid, "screenshot", str(out / f"fileprobe-{width}.png"))
+        (out / f"fileprobe-{width}.json").write_text(json.dumps(done, indent=1))
+        for r in (done or {}).get("results") or []:
+            print(f"    {'ok ' if r.get('ok') else 'BAD'} .{r.get('ext')} {r.get('name')}: same page "
+                  f"{r.get('same_page')}, sheet {r.get('sheet')}, share file {r.get('share_file')}, back {r.get('back')}")
+        if not done:
+            print("    no answer from the probe")
+        elif done.get("phase") == "error":
+            print("    probe error:", done.get("error"))
+        return bool(done and done.get("ok"))
+    finally:
+        simctl("shutdown", udid, check=False)
+
+
 def video_phone(width: int, base: str, path: str, out: Path, timeout: float = 240):
     """bin/videoprobe.js plays and seeks the page's videos in Mobile Safari;
     photographed when it is done, and what it found written to
@@ -1289,6 +1371,9 @@ def main():
                     help="photograph a deploy landing while the app is open (phone widths)")
     ap.add_argument("--deploy-from", default="",
                     help="with --deploy: the checkout the app is open on before it (default --source)")
+    ap.add_argument("--file-probe", action="store_true",
+                    help="tap the seeded thread's .zip, .json and unknown-type files (bin/fileprobe.js): "
+                         "each must keep the page and open its sheet; photographed. Phone widths")
     ap.add_argument("--video-probe", action="store_true",
                     help="play and seek the videos of the thread with the most (bin/videoprobe.js): "
                          "Mobile Safari on the phone widths, WebKit on a desktop width")
@@ -1327,7 +1412,8 @@ def main():
         port = free_port()
         proc = start_dashboard(Path(a.source).resolve(), home, tmp, bot_port, port, a.trader_live,
                                PERF_JS if a.perf else VIDEO_JS if a.video_probe
-                               else SEND_JS if a.send_probe else a.scroll_probe)
+                               else SEND_JS if a.send_probe else FILE_JS if a.file_probe
+                               else a.scroll_probe)
         base = f"http://127.0.0.1:{port}"
         procs, targets = [proc], [("", base)]
         try:
@@ -1362,6 +1448,17 @@ def main():
                         shoot_desktop(targets, shots, out, wait, tmp, w)
                 return
             ex = pick_examples(base, a.project)
+            if a.file_probe:
+                path = f"/?thread={quote(EVENTS_THREAD)}"
+                print(f"file probe: {path} at {base} (stand-in bot :{bot_port}) -> {out}")
+                good = True
+                for w in [int(x) for x in a.widths.split(",") if x]:
+                    if w not in DEVICES:
+                        raise SystemExit(f"--file-probe: no device for width {w}; use {sorted(DEVICES)}")
+                    good &= file_phone(w, base, path, out)
+                if not good:
+                    raise SystemExit(1)
+                return
             if a.video_probe:
                 if not ex.get("videos"):
                     raise SystemExit("--video-probe: no thread has a video on disk")

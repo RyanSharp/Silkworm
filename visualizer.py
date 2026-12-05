@@ -3181,6 +3181,28 @@ PAGE = r"""<!doctype html>
               padding: var(--sp-1) 0; border-bottom: 1px solid var(--line2); min-width: 0; }
   .dlist .fchip { max-width: 70%; }
   .dlist .dwhen { font-size: var(--meta-fs); color: var(--quiet); white-space: nowrap; }
+  /* a file the page cannot show: its sheet (name, type, size, where it came
+     from; Share/Save, Open in Safari, Download) -- never a navigation, which
+     in the home-screen app would leave no way back. Above the viewer. */
+  #filesheet { position: fixed; inset: 0; z-index: 65; background: var(--scrim); display: none;
+               align-items: center; justify-content: center; padding: var(--sp-5); }
+  #filesheet.open { display: flex; }
+  #filesheet .fsbox { background: var(--bg); border: 1px solid var(--gold); border-radius: var(--r-lg);
+                      width: min(460px, 100%); max-height: 84vh; overflow-y: auto; padding: var(--sp-5); }
+  #filesheet .fshead { display: flex; gap: var(--sp-3); align-items: flex-start; }
+  #filesheet .fsicon { font-size: var(--fs-2xl); line-height: 1; }
+  #filesheet h3 { margin: 0; font-size: var(--fs-lg); overflow-wrap: anywhere; flex: 1; }
+  #filesheet .fsmeta { display: grid; grid-template-columns: auto 1fr; gap: var(--sp-1) var(--sp-3);
+                       margin: var(--sp-35) 0 0; font-size: var(--fs-md); }
+  #filesheet .fsmeta dt { color: var(--muted); }
+  #filesheet .fsmeta dd { margin: 0; overflow-wrap: anywhere; }
+  #filesheet .fsnote { color: var(--muted); font-size: var(--fs-sm); margin-top: var(--sp-3); }
+  #filesheet .acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-35); }
+  #filesheet .err { color: var(--bad); font-size: var(--fs-sm); margin-top: var(--sp-2); }
+  #filesheet .acts a.ghost { border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--sp-15) var(--sp-3);
+                             font-size: var(--fs-md); text-decoration: none; display: inline-flex;
+                             align-items: center; justify-content: center; }
+  #filesheet .acts button[disabled] { opacity: .6; }
   /* the viewer: one image or video at the screen's size */
   #mview { position: fixed; inset: 0; z-index: 60; background: var(--viewer); display: flex;
            flex-direction: column; opacity: 0; visibility: hidden; overscroll-behavior: contain;
@@ -4334,6 +4356,11 @@ PAGE = r"""<!doctype html>
      - anything tapped is at least --tap tall, and every field is --field-fs
        so iOS does not zoom the page on focus. */
   @media (max-width: 1023px) {
+    /* the file sheet rises from the bottom, clear of the home indicator */
+    #filesheet { align-items: flex-end; padding: 0; }
+    #filesheet .fsbox { width: 100%; border-radius: var(--r-xl) var(--r-xl) 0 0; border-bottom: 0;
+                        padding-bottom: calc(var(--sp-5) + env(safe-area-inset-bottom)); }
+    #filesheet .acts > * { flex: 1 1 40%; text-align: center; }
     /* the spend view: this week and the average side by side, the trend under */
     .sptiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); }
     .sptiles .sptile:last-child { grid-column: 1 / -1; }
@@ -4831,6 +4858,8 @@ PAGE = r"""<!doctype html>
   <div id="mviewstage"></div>
   <button id="mviewnext" class="vnav vnext" onclick="stepMedia(1)" aria-label="next">›</button>
 </div>
+<div id="filesheet" role="dialog" aria-modal="true" aria-label="file" aria-hidden="true"
+     onclick="if(event.target.id==='filesheet')closeFileSheet()"><div class="fsbox" id="fsbox"></div></div>
 <div id="taskmodal" onclick="if(event.target.id==='taskmodal')toggleTasks()">
   <div class="box">
     <button class="ghost xclose" onclick="toggleTasks()" title="close">✕</button>
@@ -6322,11 +6351,200 @@ function attachHtml(f, ctx) {
     esc(f.name)}</span>${t ? `<span class="ftype">${esc(t)}</span>` : ""}<span class="fsize">${fmtSize(f.size)}</span>`;
   if (gone) return `<span class="fchip gone" title="${esc(f.name)} (${esc(why)})">${inner}</span>`;
   if (isModelFile(f)) return modelChip(f, inner, ctx);
-  return `<a class="fchip" href="${fileLink(f)}" download="${esc(f.name)}" title="${esc(f.name)}">${inner}</a>`;
+  return `<a class="fchip" href="${fileLink(f)}" download="${esc(f.name)}" data-ctx="${
+    ctx === "task" ? "task" : "thread"}" title="${esc(f.name)}">${inner}</a>`;
 }
 function attachRow(files) {
   if (!files || !files.length) return "";
   return `<div class="atts">${files.map(f => attachHtml(f)).join("")}</div>`;
+}
+
+// --- a file the page can't show: its sheet ---
+// In the home-screen app a plain navigation to a download (an attachment, an
+// unknown type) replaces the app's only page with iOS's file view, which has
+// no way back but closing the app. So on an iPhone or iPad no link to a file
+// is ever followed: every one -- a chat chip, the drawer's list, a task
+// page's, the viewer's Download, a model's ⬇, the Playground's .3mf -- is
+// caught here (onFileLinkClick, before anything else sees the click) and
+// opens this sheet instead: what the file is, where it came from, and Share /
+// Save (the file itself to iOS's share sheet: Save to Files, Open in…), Open
+// in Safari (a new tab, which the home-screen app shows in a view it can
+// close) and, where a download stays in the page (Safari's own tab, a
+// computer), Download. On a computer the links download as they always have.
+// (Images and videos open the viewer; a .scad/.stl, the 3D viewer.)
+const FILE_MIME = {zip: "application/zip", gz: "application/gzip", tgz: "application/gzip",
+  tar: "application/x-tar", json: "application/json", pdf: "application/pdf", txt: "text/plain",
+  log: "text/plain", md: "text/markdown", csv: "text/csv", tsv: "text/tab-separated-values",
+  html: "text/html", svg: "image/svg+xml", xml: "application/xml", "3mf": "model/3mf",
+  stl: "model/stl", scad: "text/plain", py: "text/x-python", js: "text/javascript", diff: "text/x-diff",
+  patch: "text/x-diff", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif",
+  webp: "image/webp", heic: "image/heic", mp4: "video/mp4", mov: "video/quicktime", m4v: "video/mp4",
+  webm: "video/webm", ipa: "application/octet-stream", dmg: "application/x-apple-diskimage",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"};
+const FILE_KIND = {zip: "ZIP archive", gz: "gzip archive", tgz: "gzip archive", tar: "tar archive",
+  json: "JSON", pdf: "PDF document", txt: "Plain text", log: "Log", md: "Markdown", csv: "CSV table",
+  tsv: "TSV table", html: "Web page (HTML)", svg: "SVG image", "3mf": "3MF project (Bambu Studio)",
+  stl: "STL model", scad: "OpenSCAD model", dmg: "Disk image", ipa: "iOS app", py: "Python",
+  js: "JavaScript", swift: "Swift", diff: "Diff", patch: "Patch", xlsx: "Excel workbook"};
+function fileExt(name) {
+  const m = String(name || "").match(/\.([a-z0-9]{1,6})$/i);
+  return m ? m[1].toLowerCase() : "";
+}
+function fileMime(name) { return FILE_MIME[fileExt(name)] || "application/octet-stream"; }
+// The file's kind in words: "ZIP archive", "JSON", "XYZ file", or no type at all.
+function fileKind(name) {
+  const e = fileExt(name);
+  return FILE_KIND[e] || (e ? e.toUpperCase() + " file" : "File of unknown type");
+}
+// Where links to files open the sheet instead: an iPhone or iPad (the
+// home-screen app, or Safari). A computer downloads as before.
+function fileSheetMode() { return standalone() || iosDevice(); }
+let fileSheet = null, fileSheetAsk = 0;
+function fileSheetOpen() {
+  const el = document.getElementById("filesheet");
+  return !!(el && el.classList.contains("open"));
+}
+// The record a path belongs to -- the open thread's, the task page's -- for
+// its size and where it came from; else what the link says.
+function fileRecord(path) {
+  if (!path) return null;
+  const pools = [threadFiles(), taskFiles];
+  for (const fs of pools) {
+    const f = (fs || []).find(x => x && x.path === path);
+    if (f) return f;
+  }
+  return null;
+}
+// What a clicked link would download, or null when it isn't a file: a
+// /download (not ?inline, which the page shows itself), or any link marked
+// download (a .3mf, say). Its path, its URL, the name to save it as.
+function fileLinkTarget(a) {
+  if (!a || !a.getAttribute) return null;
+  const href = a.getAttribute("href") || "";
+  if (!href || href === "#" || /^(javascript|mailto|tel|bambustudioopen):/i.test(href)) return null;
+  let u;
+  try { u = new URL(href, location.href); } catch (e) { return null; }
+  const named = a.getAttribute("download");
+  if (u.origin === location.origin && u.pathname === "/download" && !u.searchParams.get("inline")) {
+    const path = u.searchParams.get("path") || "";
+    return {path, url: u.href, name: named || String(path).split("/").pop().replace(/^\d+-(unsent-)?/, "")};
+  }
+  if (named !== null && named !== undefined)
+    return {path: "", url: u.href, name: named || decodeURIComponent(u.pathname.split("/").pop() || "file")};
+  return null;
+}
+// The page's click guard (capture: before any link is followed). Links in
+// the sheet itself are its own actions and go as they are.
+function onFileLinkClick(e) {
+  if (!fileSheetMode() || !e || !e.target) return;
+  const a = e.target.closest ? e.target.closest("a") : null;
+  if (!a || (a.closest && a.closest("#filesheet"))) return;
+  const t = fileLinkTarget(a);
+  if (!t) return;
+  if (e.preventDefault) e.preventDefault();
+  if (e.stopPropagation) e.stopPropagation();
+  const ctx = (a.dataset && a.dataset.ctx) || (a.closest && (a.closest("#mockview") || a.closest("#playmodal"))
+    ? "playground" : a.closest && a.closest("#mview") ? viewCtx : a.closest && a.closest("#bover") ? "task" : "thread");
+  openFileSheet(Object.assign(t, {ctx}));
+}
+if (typeof document !== "undefined" && document.addEventListener)
+  document.addEventListener("click", onFileLinkClick, true);
+// Where it came from, in words: who sent it, when, and where it is kept.
+function fileFrom(f, ctx) {
+  const bits = [];
+  if (f && f.direction) bits.push(f.direction === "in" ? "You sent it" : "Claude sent it");
+  if (f && f.ts) bits.push(chatTime(new Date(f.ts * 1000).toISOString()));
+  if (ctx === "task" && taskPageId) bits.push("on task " + taskPageId);
+  else if (ctx === "playground") bits.push("the Playground");
+  else if (f && f.path && active && active.title) bits.push("in “" + active.title + "”");
+  else if (f && f.path) bits.push("in this thread");
+  return bits.join(" · ") || "this dashboard";
+}
+// `d`: {path?, url?, name?, ctx?, from?}. A thread's file by its path is
+// filled from its record (size, who sent it, when).
+function openFileSheet(d) {
+  d = d || {};
+  const rec = d.path ? fileRecord(d.path) : null;
+  const name = (rec && rec.name) || d.name || String(d.path || d.url || "file").split("/").pop();
+  const url = d.url || (d.path ? new URL(fileLink({path: d.path}), location.href).href : "");
+  if (!url) return;
+  const f = {name, url, path: d.path || "", size: rec ? rec.size : d.size,
+             from: d.from || fileFrom(rec || {path: d.path}, d.ctx), file: null, preparing: false, err: ""};
+  fileSheet = f;
+  const ask = ++fileSheetAsk;
+  // Off whatever was tapped: Enter or Space would open it again.
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  // The file is fetched now, so Share hands iOS the file itself in the tap
+  // that asks (a share after a wait is refused: the tap has expired).
+  const can = typeof navigator !== "undefined" && navigator.share && navigator.canShare
+    && typeof File === "function" && !(f.size > 100 * 1048576);
+  if (can) {
+    f.preparing = true;
+    // Let go when the sheet closes; one bigger than the cap (its size known
+    // only from the answer) is shared as its link instead.
+    f.abort = typeof AbortController === "function" ? new AbortController() : null;
+    fetch(url, f.abort ? {signal: f.abort.signal} : undefined).then(r => {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const n = Number(r.headers && r.headers.get ? r.headers.get("Content-Length") : NaN);
+      if (n > 100 * 1048576) { if (f.abort) f.abort.abort(); throw new Error("too big to hand over"); }
+      return r.blob();
+    }).then(b => {
+      if (ask !== fileSheetAsk) return;
+      const file = new File([b], name, {type: fileMime(name)});
+      f.file = navigator.canShare({files: [file]}) ? file : null;
+      if (f.size === undefined || f.size === null) f.size = b.size;
+    }).catch(() => { /* shared as a link instead */ }).then(() => {
+      if (ask !== fileSheetAsk) return;
+      f.preparing = false;
+      drawFileSheet();
+    });
+  }
+  drawFileSheet();
+  const el = document.getElementById("filesheet");
+  el.classList.add("open");
+  if (el.setAttribute) el.setAttribute("aria-hidden", "false");
+}
+function drawFileSheet() {
+  const f = fileSheet;
+  if (!f) return;
+  const share = typeof navigator !== "undefined" && navigator.share;
+  const e = fileExt(f.name);
+  const meta = [["Type", FILE_KIND[e] ? `${FILE_KIND[e]} (.${e})` : fileKind(f.name)],
+    ["Size", f.size || f.size === 0 ? fmtSize(f.size) : "unknown"], ["From", f.from]];
+  setHTML(document.getElementById("fsbox"), `<div class="fshead"><span class="fsicon" aria-hidden="true">${
+    fileIcon(f.name)}</span><h3 id="fsname">${esc(f.name)}</h3><button class="ghost" type="button" onclick="closeFileSheet()" `
+    + `aria-label="close">✕</button></div><dl class="fsmeta">${meta.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>`
+    + `<div class="fsnote">The dashboard can't show this file here.</div><div class="acts">`
+    + (share ? `<button class="act" id="fsshare" type="button" onclick="shareFileSheet()"${f.preparing ? " disabled" : ""}>${
+        f.preparing ? "Preparing…" : "Share / Save…"}</button>` : "")
+    + `<a class="ghost" id="fssafari" href="${esc(f.url)}" target="_blank" rel="noopener">Open in Safari</a>`
+    + (standalone() ? "" : `<a class="ghost" id="fsdl" href="${esc(f.url)}" download="${esc(f.name)}">⬇ Download</a>`)
+    + `<button class="ghost" type="button" onclick="closeFileSheet()">Close</button></div>`
+    + `<div class="err" id="fserr">${esc(f.err || "")}</div>`);
+}
+// iOS's share sheet with the file itself (Save to Files, Open in…, AirDrop);
+// one it couldn't fetch, or too big to hand over, goes as its link. The sheet
+// stays open under it, so its other actions are there when iOS's closes.
+async function shareFileSheet() {
+  const f = fileSheet;
+  if (!f || typeof navigator === "undefined" || !navigator.share) return;
+  f.err = "";
+  try {
+    await navigator.share(f.file ? {files: [f.file], title: f.name} : {title: f.name, url: f.url});
+  } catch (e) {
+    if (!(e && e.name === "AbortError")) f.err = "Couldn't share: " + ((e && e.message) || e);
+  }
+  if (fileSheet === f) drawFileSheet();
+}
+function closeFileSheet() {
+  fileSheetAsk++;
+  if (fileSheet && fileSheet.abort) { try { fileSheet.abort.abort(); } catch (e) { /* done already */ } }
+  fileSheet = null;
+  const el = document.getElementById("filesheet");
+  if (!el) return;
+  el.classList.remove("open");
+  if (el.setAttribute) el.setAttribute("aria-hidden", "true");
+  setHTML(document.getElementById("fsbox"), "");
 }
 // A line the harness wrote: its mark, what it was, the time; it opens onto
 // the raw text it stands for.
@@ -6528,7 +6746,7 @@ function closeDrawer() {
 // player, its controls and scrubbing its own. It opens on a history entry of
 // its own, so the back gesture closes it and stays in the thread; a swipe
 // down, Esc or ✕ close it the same way.
-let viewing = "", viewCtx = "thread", taskMedia = [], popSkip = 0, lastTouchAt = 0;
+let viewing = "", viewCtx = "thread", taskMedia = [], taskFiles = [], popSkip = 0, lastTouchAt = 0;
 let zoom = {s: 1, x: 0, y: 0}, gest = null, lastTap = 0;
 // What the viewer steps through, oldest first (the order the chat reads).
 function mediaList(ctx) {
@@ -6770,6 +6988,15 @@ function mviewTouchEnd() {
   document.addEventListener("mouseup", () => { drag = null; });
 })();
 document.addEventListener("keydown", e => {
+  // Only the sheet's: what is under it (a viewer, a task page) stays open.
+  if (fileSheetOpen()) {
+    if (e.key === "Escape") {
+      closeFileSheet();
+      if (e.preventDefault) e.preventDefault();
+      if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+    }
+    return;
+  }
   if (viewerIsOpen()) {
     if (e.key === "Escape") closeViewer();
     // In the player, the arrows are its own (a few seconds back or on).
@@ -10315,6 +10542,7 @@ async function loadTaskPage() {
   const got = Array.isArray(files) ? files : [];
   const imgs = taskImages(r.page, got), vids = taskImages(r.page, got, "video");
   taskMedia = imgs.concat(vids);          // what the viewer steps through, from this page
+  taskFiles = got;                        // the file sheet's records, for this page's links
   drawKeyed(el, taskPageHtml(r.page, imgs, vids, got), ".pgsec[data-sec]", "data-sec");
   if (pageMediaTo) {
     // ?task=<id>&media=<path>: one of its own only.
@@ -11871,6 +12099,8 @@ if (window.history && history.state && (history.state.reading || history.state.m
   history.replaceState(null, "");
 if (window.addEventListener)
   window.addEventListener("popstate", () => {
+    // A file's sheet goes with whatever back leaves (it has no entry of its own).
+    if (fileSheetOpen()) closeFileSheet();
     // The viewer's first: back closes it, and stays in the thread.
     if (viewerOnBack()) return;
     if (document.body && document.body.classList.contains("reading")) leaveReading();
@@ -11885,6 +12115,7 @@ if (window.addEventListener)
 //     [&drawer=1] [&tools=open] [&files=1]  ...its attachments drawer, its longest turn's calls
 //                                         open, or its newest message with files in view
 //     [&media=<path>]                     ...one of its images or videos in the viewer
+//     [&file=<path>]                      ...one of its other files, in its sheet
 //   ?view=inbox | threads                 the phone's home on Needs you (the default), or the list
 //   ?view=stats | tasks[&tab=all] | projects | learnings
 //   ?view=project&slug=<slug>[&sec=<section>]  the project's own page, at a section
@@ -11934,6 +12165,11 @@ async function openLink(q) {
   if (thread && q.get("media")) whenFilesRead(thread, () => instantly(() => {
     const want = q.get("media");
     if (threadFiles().some(f => f.path === want && isMedia(f))) openMedia(want, "thread");
+  }));
+  // &file=<path>: one of the thread's own files (only those), in its sheet.
+  if (thread && q.get("file")) whenFilesRead(thread, () => instantly(() => {
+    const want = q.get("file");
+    if (threadFiles().some(f => f.path === want && f.exists)) openFileSheet({path: want, ctx: "thread"});
   }));
   // &drawer=1: the thread's attachments drawer; &tools=open: its longest turn's
   // line opened onto its chain -- once the thread has been read.
