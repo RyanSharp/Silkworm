@@ -35,6 +35,11 @@ dir = "supabase"
 ref = "twqhvixtqgdpwgmljnvm"
 dir = "backend/supabase"
 
+# Protein Police: added 2026-12-04 at the owner's request; key is the project slug.
+[supabase.protein-police]
+ref = "tpcnydyyqqskrwsjqhyi"
+dir = "supabase"
+
 # App Store Connect app ids (the numeric id in the app's ASC URL).
 [apps]
 silkswing = "6800932367"

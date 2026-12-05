@@ -2363,9 +2363,12 @@ def test_probe_config_maps_projects_explicitly():
           and all(str(v).isdigit() for v in cfg["apps"].values()))
     check("the Supabase backends, each with its ref and directory -- not Saga's, dropped "
           "2026-11-19 until it heads to review",
-          sorted(cfg.get("supabase") or {}) == ["cadence", "mondays"]
+          sorted(cfg.get("supabase") or {}) == ["cadence", "mondays", "protein-police"]
           and all(v.get("ref") and v.get("dir") for v in cfg["supabase"].values()))
     text = (BASE / "health.toml").read_text()
+    check("Protein Police keyed by its project slug, its migrations under supabase/",
+          (cfg["supabase"].get("protein-police") or {}) == {"ref": "tpcnydyyqqskrwsjqhyi",
+                                                             "dir": "supabase"})
     check("and no credential in it", not _re.search(r"sbp_|sb_secret|sk-ant|BEGIN|PASSWORD=",
                                                      text))
     reg = P.register_all(registry={})
@@ -2373,12 +2376,12 @@ def test_probe_config_maps_projects_explicitly():
           sorted(reg) == ["app-store", "backend-drift", "credentials", "disk", "dispatching",
                           "gateway", "healthcheck", "revision", "tailscale", "testflight"])
     applies = {n: [s for s in ("trader", "cadence", "saga", "mondays", "fathom", "silkswing",
-                               "silkworm", "mini") if reg[n].applies({"slug": s})]
+                               "silkworm", "mini", "protein-police") if reg[n].applies({"slug": s})]
                for n in reg}
     check("each applies only where the table says",
           applies == {"app-store": ["cadence", "saga", "mondays", "fathom", "silkswing"],
                       "testflight": ["cadence", "saga", "mondays", "fathom", "silkswing"],
-                      "backend-drift": ["cadence", "mondays"],
+                      "backend-drift": ["cadence", "mondays", "protein-police"],
                       "dispatching": ["trader"], "gateway": ["trader"],
                       "healthcheck": ["trader"], "credentials": ["mini"], "disk": ["mini"],
                       "tailscale": ["mini"], "revision": ["mini"]},
