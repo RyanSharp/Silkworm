@@ -134,6 +134,9 @@ READ_ROUTES = {"/status", "/thread-state"}
 #: 8d47517). --trader-fixture names another, e.g. tests/fixtures/
 #: trader_status.json, which carries every optional field the tabs can draw.
 TRADER_FIXTURE = REPO / "tests" / "fixtures" / "trader_status_real.json"
+#: A trader checkout's research files, as trader really wrote them: data/
+#: research/catalog.json and the study docs (the Research tab's input).
+RESEARCH_FIXTURE = REPO / "tests" / "fixtures" / "trader_research"
 
 #: A release plan to draw, shaped as releases.plan answers.
 SAMPLE_PLAN = {
@@ -523,7 +526,25 @@ def stand_in_trader(tmp: Path, fixture: Path = None) -> Path:
     py = root / ".venv" / "bin" / "python3"
     py.write_text(f"#!/bin/sh\nexec cat '{fixture or TRADER_FIXTURE}'\n")
     py.chmod(0o755)
+    # The Research tab reads trader's catalog and study docs as files: the
+    # real ones captured in tests/fixtures/trader_research, plus the pictures
+    # a doc embeds, copied (read-only) from the real checkout when it has them.
+    shutil.copytree(RESEARCH_FIXTURE, root, dirs_exist_ok=True)
+    real = live_trader_cwd()
+    if real:
+        for png in Path(real, "docs").glob("*/*.png"):
+            dest = root / "docs" / png.parent.name / png.name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(png, dest)
     return root
+
+
+def live_trader_cwd() -> str:
+    """The real trader checkout the live projects.json names, or ""."""
+    try:
+        return json.loads((live_home() / "projects.json").read_text())["trader"]["scope"]["cwd"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
 
 
 def trader_projects(home: Path, tmp: Path, live: bool) -> None:
@@ -995,6 +1016,22 @@ def views(ex: dict, project: str) -> list[tuple[str, str]]:
         ("trader-activity", "/?view=trader&tab=activity"),
         ("trader-plumbing", "/?view=trader&tab=plumbing"),
         ("trader-shadow", "/?view=trader&tab=shadow"),
+        # The Research tab (trader_research.py): the library, a strategy's own
+        # page and its charts, compare, the map, the reports and one report.
+        ("research", "/?view=trader&tab=research"),
+        ("research-entry", "/?view=trader&tab=research&rs=entry&id=MOM-SLEEVE"),
+        ("research-charts", "/?view=trader&tab=research&rs=entry&id=MOM-SLEEVE&sec=perf"),
+        ("research-metrics", "/?view=trader&tab=research&rs=entry&id=MOM-SLEEVE&sec=metrics"),
+        ("research-nocurve", "/?view=trader&tab=research&rs=entry&id=M2-BHM&sec=perf"),
+        ("research-compare", "/?view=trader&tab=research&rs=compare&ids=LIVE-BOOK,M1-RISKADJ,Q-P2B,T1-C1"),
+        ("research-map", "/?view=trader&tab=research&rs=map"),
+        ("research-reports", "/?view=trader&tab=research&rs=reports"),
+        ("research-report", "/?view=trader&tab=research&rs=report&doc=research_digest_2026-11-29.md"),
+        ("research-report-picture", "/?view=trader&tab=research&rs=report&doc=research_digest_2026-11-29.md&sec=picture"),
+        ("research-map-plot", "/?view=trader&tab=research&rs=map&sec=plot"),
+        ("light-research-entry", "/?view=trader&tab=research&rs=entry&id=MOM-SLEEVE&sec=perf&theme=light"),
+        ("light-research-map", "/?view=trader&tab=research&rs=map&theme=light"),
+        ("light-research-compare", "/?view=trader&tab=research&rs=compare&ids=LIVE-BOOK,M1-RISKADJ,Q-P2B,T1-C1&theme=light"),
         # The Playground (mocks.py): the list, a mock running, its comments,
         # and a 1280 mock on a phone / a 375 one on a laptop.
         ("playground", "/?view=playground"),

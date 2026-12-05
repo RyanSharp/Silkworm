@@ -44,6 +44,7 @@ import procs
 import redaction
 import slacklinks
 import threemf
+import trader_research
 import unread
 
 #: Where this code is (assets), and where the install is (state, .env). The
@@ -2402,6 +2403,21 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/trader":
             # Read-only, and GET only: there is deliberately no POST /api/trader.
             self._cached(trader_status())
+        elif url.path == "/api/trader/research":
+            # The Research tab: trader's research catalog, read only (GET only).
+            if "entry" in qs:
+                self._cached(trader_research.entry(trader_cwd(), qs["entry"][0], time.time))
+            else:
+                self._cached(trader_research.library(trader_cwd(), time.time))
+        elif url.path == "/api/trader/report":
+            self._cached(trader_research.report(trader_cwd(), qs.get("name", [""])[0]))
+        elif url.path == "/api/trader/asset":
+            got = trader_research.asset(trader_cwd(), qs.get("name", [""])[0], qs.get("path", [""])[0])
+            if not got:
+                self._send(404, b"not a picture a study doc shows", "text/plain")
+                return
+            self._send(200, got[0], got[1], {"Cache-Control": "private, max-age=300",
+                                             "X-Content-Type-Options": "nosniff"})
         elif url.path == "/api/search":
             self._json(search(qs.get("q", [""])[0]))
         elif url.path == "/api/mocks":
@@ -3724,6 +3740,108 @@ PAGE = r"""<!doctype html>
   .tr-chart .dot { fill: var(--chart-1); }
   .tr-chart .hit { fill: transparent; }
   .tr-chart .hit:hover { fill: var(--fill-2); }
+  /* the Trader's Research tab: trader's research catalog and study docs */
+  .rs-nav { display: flex; gap: var(--sp-1); margin: var(--sp-2) 0 var(--sp-25); border-bottom: 1px solid var(--line); }
+  .rs-pg { background: transparent; color: var(--muted); border: 0; border-bottom: 2px solid transparent; font: inherit;
+           font-size: var(--fs-md); padding: var(--sp-15) var(--sp-25); cursor: pointer; margin-bottom: -1px; }
+  .rs-pg.on { color: var(--ink); border-bottom-color: var(--accent); font-weight: var(--fw-semi); }
+  .rs-n { font: var(--fs-2xs) var(--mono); background: var(--fill-2); border-radius: var(--r-pill); padding: 0 var(--sp-15); }
+  .rs-meta { margin: 0 0 var(--sp-2); }
+  .rs-meta .mono, .rs-body .mono { font-family: var(--mono); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+  .rs-body .linkish { background: none; border: 0; padding: 0; color: var(--info); font: inherit; cursor: pointer;
+                      text-align: left; text-decoration: underline; text-underline-offset: 2px; }
+  .rs-body .linkish.mono { font-family: var(--mono); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+  .rs-filters { display: flex; gap: var(--sp-2); flex-wrap: wrap; margin-bottom: var(--sp-2); }
+  .rs-filters input, .rs-filters select, .rs-cmphead select {
+    background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-md);
+    font: inherit; font-size: var(--fs-md); padding: var(--sp-15) var(--sp-25); min-height: var(--tap); }
+  .rs-filters input { flex: 1 1 240px; min-width: 0; }
+  .rs-count { margin: 0 0 var(--sp-15); }
+  .rs-rows { display: flex; flex-direction: column; gap: var(--sp-15); }
+  .rs-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--sp-3); align-items: center;
+            background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--sp-2) var(--sp-3); }
+  .rs-open { display: flex; flex-direction: column; gap: var(--sp-05); min-width: 0; background: none; border: 0; padding: 0;
+             color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  .rs-name { font-weight: var(--fw-semi); font-size: var(--fs-base); overflow-wrap: anywhere; }
+  .rs-open:hover .rs-name, .rs-rep:hover .rs-name { text-decoration: underline; }
+  .rs-tags { display: flex; gap: var(--sp-15); flex-wrap: wrap; align-items: center; }
+  .rs-fam { font-size: var(--fs-xs); color: var(--muted); border: 1px solid var(--line); border-radius: var(--r-pill); padding: 0 var(--sp-15); }
+  .rs-why { overflow-wrap: anywhere; }
+  .rs-figs { display: grid; grid-template-columns: repeat(4, minmax(4.6em, auto)); gap: var(--sp-25); text-align: right;
+             font-variant-numeric: tabular-nums; }
+  .rs-fig { display: flex; flex-direction: column; }
+  .rs-fig .sub { font-size: var(--fs-2xs); }
+  .rs-add { background: transparent; color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-pill); font: inherit;
+            font-size: var(--fs-sm); padding: var(--sp-05) var(--sp-25); cursor: pointer; white-space: nowrap; min-height: var(--tap); }
+  .rs-add.on { background: var(--accent-soft); border-color: var(--accent-line); }
+  .rs-add.none { border: 0; cursor: default; text-align: center; }
+  .rs-back { margin: 0 0 var(--sp-1); }
+  .rs-title h3 { margin: 0 0 var(--sp-1); font-size: var(--fs-xl); overflow-wrap: anywhere; }
+  .rs-title > div { display: flex; flex-wrap: wrap; gap: var(--sp-15); align-items: center; }
+  .rs-v { margin: var(--sp-25) 0; }
+  .rs-heads { display: flex; flex-wrap: wrap; gap: var(--sp-5); margin: var(--sp-2) 0 var(--sp-25); }
+  .rs-heads .tr-big { font-size: var(--fs-xl); }
+  .rs-text p { margin: 0; }
+  .rs-span { margin: 0 0 var(--sp-15); }
+  .rs-charts { grid-template-columns: repeat(auto-fill, minmax(min(744px, 100%), 1fr)); }
+  .rs-legend { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); font-size: var(--fs-sm); color: var(--muted); margin: 0 0 var(--sp-1); }
+  .rs-legend span { display: inline-flex; align-items: center; gap: var(--sp-1); }
+  .sw { display: inline-block; width: 16px; height: 3px; border-radius: var(--r-xs); background: var(--series-0); flex: none; }
+  .sw.dash { background: repeating-linear-gradient(90deg, var(--series-0) 0 5px, transparent 5px 8px); }
+  .sw.s1 { background: var(--series-1); } .sw.s2 { background: var(--series-2); }
+  .sw.s3 { background: var(--series-3); } .sw.s4 { background: var(--series-4); }
+  .dotk { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--series-0); flex: none; }
+  .dotk.s1 { background: var(--series-1); } .dotk.s2 { background: var(--series-2); }
+  .dotk.hollow { background: transparent; border: 2px solid var(--series-0); }
+  .rs-chart { display: block; width: 100%; height: auto; margin: var(--sp-1) 0 var(--sp-05); overflow: visible; }
+  .rs-chart .g { stroke: var(--fill-2); }
+  .rs-chart .tick { stroke: var(--chart-ax); }
+  .rs-chart .ax { fill: var(--chart-ax); font: var(--fs-2xs) var(--mono); }
+  .rs-chart .ax.at { fill: var(--muted); }
+  .rs-chart .base { stroke: var(--fill-3); stroke-width: 1; }
+  .rs-chart .ref { stroke: var(--bad); stroke-width: 1.5; stroke-dasharray: 5 4; }
+  .rs-chart .reft { fill: var(--bad); font: var(--fs-2xs) var(--mono); }
+  .rs-chart .endl { fill: var(--ink); font: var(--fs-2xs) var(--mono); }
+  .rs-chart .ln { fill: none; stroke: var(--series-0); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .rs-chart .ln.s1 { stroke: var(--series-1); } .rs-chart .ln.s2 { stroke: var(--series-2); }
+  .rs-chart .ln.s3 { stroke: var(--series-3); } .rs-chart .ln.s4 { stroke: var(--series-4); }
+  .rs-chart .ln.dash { stroke-dasharray: 5 3; stroke-width: 1.5; }
+  .rs-chart .xh { stroke: var(--muted); stroke-width: 1; opacity: 0; pointer-events: none; }
+  .rs-chart .band:hover .xh { opacity: .7; }
+  .rs-chart .hit { fill: transparent; }
+  .rs-chart .dot { fill: var(--series-0); stroke: var(--panel); stroke-width: 2; }
+  .rs-chart .dot.s1 { fill: var(--series-1); } .rs-chart .dot.s2 { fill: var(--series-2); }
+  .rs-chart .dot.hollow { fill: var(--panel); stroke-width: 2; stroke: var(--series-0); }
+  .rs-chart .dot.hollow.s1 { stroke: var(--series-1); } .rs-chart .dot.hollow.s2 { stroke: var(--series-2); }
+  .rs-map .pt { cursor: pointer; }
+  .rs-map .pt:hover .dot { stroke: var(--ink); }
+  .rs-mt th { width: auto; }
+  .rs-mt td.sub, .rs-mt .rs-basis { font-size: var(--fs-xs); color: var(--muted); }
+  .rs-mt tr[data-tip] { cursor: help; }
+  .rs-mt tr.rs-sep th { color: var(--muted); padding-top: var(--sp-25); }
+  .rs-cmphead { display: flex; flex-wrap: wrap; gap: var(--sp-15); align-items: center; margin: 0 0 var(--sp-25); }
+  .rs-chip { display: inline-flex; align-items: center; gap: var(--sp-15); background: var(--panel); border: 1px solid var(--line);
+             border-radius: var(--r-pill); padding: var(--sp-05) var(--sp-25); font-size: var(--fs-sm); }
+  .rs-chip .linkish { text-decoration: none; color: var(--muted); padding: 0 var(--sp-05); }
+  .rs-off { margin: var(--sp-1) 0; padding-left: var(--sp-5); font-size: var(--fs-sm); }
+  .rs-reps { display: flex; flex-direction: column; gap: var(--sp-15); }
+  .rs-rep { display: flex; flex-direction: column; gap: var(--sp-05); text-align: left; background: var(--panel); color: inherit;
+            border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--sp-25) var(--sp-3); font: inherit; cursor: pointer; }
+  .rs-doc { max-width: 900px; font-size: var(--fs-base); line-height: 1.6; overflow-wrap: break-word; }
+  .rs-doc h2, .rs-doc h3, .rs-doc h4, .rs-doc h5 { margin: var(--sp-5) 0 var(--sp-2); line-height: 1.3; }
+  .rs-doc h2 { font-size: var(--fs-xl); } .rs-doc h3 { font-size: var(--fs-lg); } .rs-doc h4, .rs-doc h5 { font-size: var(--fs-base); }
+  .rs-doc p, .rs-doc ul, .rs-doc ol { margin: 0 0 var(--sp-25); }
+  .rs-doc code { font-family: var(--mono); font-size: .9em; background: var(--fill-2); border-radius: var(--r-xs); padding: 0 var(--sp-05); }
+  .rs-doc pre { background: var(--sunken); border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--sp-2); overflow-x: auto; }
+  .rs-doc pre code { background: none; padding: 0; }
+  .rs-doc blockquote { margin: 0 0 var(--sp-25); padding-left: var(--sp-25); border-left: 2px solid var(--gold); color: var(--muted); }
+  .rs-doc hr { border: 0; border-top: 1px solid var(--line); margin: var(--sp-4) 0; }
+  .rs-doc table { border-collapse: collapse; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; margin: 0 0 var(--sp-25); }
+  .rs-doc th, .rs-doc td { border: 1px solid var(--line-soft); padding: var(--sp-1) var(--sp-15); vertical-align: top; text-align: left; }
+  .rs-doc th { background: var(--fill-1); }
+  .rs-doc .tr-x { margin-bottom: var(--sp-25); }
+  .rs-doc .rs-img { display: block; max-width: 100%; height: auto; border-radius: var(--r-md); border: 1px solid var(--line); }
+  .rs-doc a { color: var(--info); }
   .tr-tbl summary { cursor: pointer; color: var(--muted); font-size: var(--fs-sm); margin: var(--sp-05) 0 var(--sp-1); }
   .tr-chips { display: flex; flex-wrap: wrap; gap: var(--sp-1); margin: var(--sp-1) 0 var(--sp-2); }
   .tr-chip { font: var(--fs-xs) var(--mono); border-radius: var(--r-xs); padding: 1px var(--sp-15); }
@@ -4643,6 +4761,15 @@ PAGE = r"""<!doctype html>
                overscroll-behavior-x: contain; }
     .tr-tabs::-webkit-scrollbar { display: none; }
     .tr-tab { flex: none; min-height: var(--tap); padding: 0 var(--sp-35); font-size: var(--fs-base); }
+    /* the Research tab on a phone: rows stack, figures under the name */
+    .rs-nav { overflow-x: auto; scrollbar-width: none; }
+    .rs-pg { flex: none; min-height: var(--tap); }
+    .rs-row { grid-template-columns: minmax(0, 1fr) auto; }
+    .rs-figs { grid-column: 1 / -1; grid-row: 2; text-align: left; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-15); }
+    .rs-add { grid-column: 2; grid-row: 1; align-self: start; }
+    .rs-heads { gap: var(--sp-3) var(--sp-4); }
+    .rs-filters select { flex: 1 1 40%; min-width: 0; }
+    .rs-mt .rs-basis { display: none; }        /* a row's tap shows its basis */
     /* the list and a thread take turns, each sliding in from its side */
     body.reading main { animation: view-in var(--dur-3) var(--ease-out); }
     body.back .listcol { --view-dx: -24px; animation: view-in var(--dur-3) var(--ease-out); }
@@ -4954,7 +5081,7 @@ PAGE = r"""<!doctype html>
   <div class="box">
     <button class="ghost xclose" onclick="toggleTrader()" title="close">✕</button>
     <h2>📈 Trader <span class="ro">read-only</span> <span class="asof" id="trasof"></span></h2>
-    <div class="tr-tabs" role="tablist"><button id="trtab-summary" class="tr-tab on" role="tab" onclick="trTab('summary')">Summary</button><button id="trtab-sleeves" class="tr-tab" role="tab" onclick="trTab('sleeves')">Sleeves</button><button id="trtab-activity" class="tr-tab" role="tab" onclick="trTab('activity')">Activity</button><button id="trtab-plumbing" class="tr-tab" role="tab" onclick="trTab('plumbing')">Plumbing</button><button id="trtab-shadow" class="tr-tab" role="tab" onclick="trTab('shadow')">Shadow</button></div>
+    <div class="tr-tabs" role="tablist"><button id="trtab-summary" class="tr-tab on" role="tab" onclick="trTab('summary')">Summary</button><button id="trtab-sleeves" class="tr-tab" role="tab" onclick="trTab('sleeves')">Sleeves</button><button id="trtab-activity" class="tr-tab" role="tab" onclick="trTab('activity')">Activity</button><button id="trtab-plumbing" class="tr-tab" role="tab" onclick="trTab('plumbing')">Plumbing</button><button id="trtab-shadow" class="tr-tab" role="tab" onclick="trTab('shadow')">Shadow</button><button id="trtab-research" class="tr-tab" role="tab" onclick="trTab('research')">Research</button></div>
     <div id="trbody"><div class="hint">Reading trader's status…</div><div class="skels" aria-hidden="true"><div class="skel tr-skel-banner"></div><div class="skel-grid"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div></div></div>
     <div id="trtip" class="tr-tip" role="tooltip"></div>
   </div>
@@ -5453,7 +5580,7 @@ pullWire("#list", () => Promise.all([loadList(), loadStats()]));
 pullWire("#taskmodal .box", () => renderTasks());
 pullWire("#boardmodal .box", () => renderBoard());
 pullWire("#learnmodal .box", () => renderLearnings());
-pullWire("#tradermodal .box", () => refreshTrader());
+pullWire("#tradermodal .box", () => traderTab === "research" ? refreshResearch(true) : refreshTrader());
 // The long explanation under a panel's title: two lines until tapped.
 for (const id of ["taskmodal", "boardmodal", "learnmodal"]) {
   const h = document.querySelector && document.querySelector(`#${id} .box > .hint`);
@@ -9262,7 +9389,7 @@ function trDoc(doc, tab) {
 //     series:[{date, shadow, backtest}], series_note, stats:[{name, total,
 //     vol, max_dd}], correlation, tracking_error, note}, blend:{status, label, reason, last}
 const TRADER_TABS = [["summary", "Summary"], ["sleeves", "Sleeves"], ["activity", "Activity"],
-  ["plumbing", "Plumbing"], ["shadow", "Shadow"]];
+  ["plumbing", "Plumbing"], ["shadow", "Shadow"], ["research", "Research"]];
 const trList = v => Array.isArray(v) ? v.filter(x => x != null) : [];
 const trObj = v => v && typeof v === "object" && !Array.isArray(v) ? v : {};
 const trSec = (doc, k) => trObj((trObj(doc).sections || {})[k]);
@@ -9900,6 +10027,8 @@ function trNormalize(doc) {
   return d;
 }
 function traderHtml(a, now, tab) {
+  // Research reads its own catalog, not the status document.
+  if (trTabName(tab) === "research") return rsHtml();
   if (!a || typeof a !== "object") a = {ok: false, error: "no answer from the dashboard"};
   if (a.ok && a.doc) return trDoc(trNormalize(a.doc), tab);
   const doc = trNormalize(a.last_good), gen = doc ? trWhen(doc.generated_at) : null;
@@ -9918,20 +10047,25 @@ function toggleTrader() {
   const m = document.getElementById("tradermodal");
   const open = !traderIsOpen();
   showSheet(m, open);
-  if (open) { trTab(traderTab); refreshTrader(); }
+  if (open) { trTab(traderTab); refreshTrader(); if (traderTab === "research") refreshResearch(); }
 }
 // Which tab is shown: only what is drawn changes, from the answer already held.
 function trTab(t) {
   const was = traderTab;
   traderTab = trTabName(t);
   if (was !== traderTab) swapIn(document.getElementById("trbody"));
+  if (traderTab === "research" && was !== "research" && traderIsOpen()) refreshResearch();
   for (const [k] of TRADER_TABS) {
     const b = document.getElementById("trtab-" + k);
     if (b) { b.className = "tr-tab" + (k === traderTab ? " on" : ""); b.setAttribute && b.setAttribute("aria-selected", String(k === traderTab)); }
+    // On a phone the row scrolls sideways: keep the chosen tab in sight.
+    if (b && k === traderTab && b.scrollIntoView && b.parentElement && b.parentElement.scrollWidth > b.parentElement.clientWidth)
+      b.scrollIntoView({block: "nearest", inline: "nearest"});
   }
   drawTrader();
 }
 function drawTrader() {
+  if (traderTab === "research") { rsDraw(); return; }
   if (!traderAnswer) return;
   setHTML(document.getElementById("trbody"), traderHtml(traderAnswer, Date.now() / 1000, traderTab));
   trHideTip();
@@ -9965,6 +10099,7 @@ async function refreshTrader() {
   const doc = a && a.ok ? a.doc : null;
   document.getElementById("trasof").textContent = doc && doc.generated_at
     ? "data as of " + trFmt(doc.generated_at) : "";
+  if (traderTab === "research") refreshResearch();
 }
 let lastTrader = null, traderAnswer = null, traderTab = "summary";
 if (typeof window !== "undefined" && window.addEventListener)
@@ -9977,9 +10112,764 @@ if (typeof window !== "undefined" && window.addEventListener)
     // click (which comes after that leave), tapping off a point hides it, and
     // only a mouse or pen leaving the charts hides it.
     tb.addEventListener("pointermove", e => trShowTip(e.target, e.clientX, e.clientY));
-    tb.addEventListener("click", e => trShowTip(e.target, e.clientX, e.clientY));
+    tb.addEventListener("click", e => { if (!rsClick(e)) trShowTip(e.target, e.clientX, e.clientY); });
     tb.addEventListener("pointerleave", e => { if (!e || e.pointerType !== "touch") trHideTip(); });
   }
+}
+
+// --- trader research: the Research tab ---
+// Read-only, like the rest of the view: trader's scripts/research_catalog.py
+// writes data/research/catalog.json (schema: trader docs/research_catalog_
+// schema.md) and its study docs live in docs/; the dashboard only reads them
+// (trader_research.py) through three GETs:
+//   /api/trader/research            the catalog without curves, and the reports
+//   /api/trader/research?entry=<id> one entry with its curves
+//   /api/trader/report?name=<doc>   one study doc's markdown
+// Its buttons only change what is drawn: which page (library, a strategy,
+// compare, the map, reports, a report), the filters and the compare set.
+// Nothing is a default number: a metric or a curve the catalog doesn't have
+// is "not reported", with the catalog's own reason.
+const RS_PAGES = [["library", "Library"], ["map", "Map"], ["compare", "Compare"], ["reports", "Reports"]];
+// A verdict is its icon and word, never colour alone; the colour is the
+// view's status classes (ok / warn / bad / unknown).
+const RS_VERDICTS = {
+  live: ["ok", "●", "live"], pass: ["ok", "✓", "passed"], lead: ["ok", "→", "lead"],
+  shadow: ["warn", "◐", "shadow"], pending: ["warn", "…", "pending"],
+  fail: ["bad", "✕", "failed"], null: ["unknown", "∅", "no effect"],
+  drop: ["unknown", "–", "dropped"], superseded: ["unknown", "↷", "superseded"],
+  retire: ["unknown", "⏏", "retired"], tool: ["unknown", "⚙", "tool"],
+};
+// The map's three groups: a categorical identity, in the fixed series order.
+const RS_GROUPS = [["kept", "kept or still running", "s1", ["live", "shadow", "pending", "pass", "lead"]],
+  ["failed", "failed its test", "s2", ["fail", "null"]],
+  ["other", "dropped, superseded or a tool", "s0", ["drop", "superseded", "retire", "tool"]]];
+const RS_METRICS = {
+  cagr: "CAGR (a year)", vol: "Volatility (a year)", sharpe: "Sharpe", mdd: "Worst fall (max drawdown)",
+  halt_margin_pp: "Room to the 40% halt", sharpe_h1: "Sharpe, first half", sharpe_h2: "Sharpe, second half",
+  turnover: "Turnover", corr_live_book: "Correlation with the live book",
+  d_sharpe_vs_plus_spy: "Sharpe gain vs book + 25% SPY", p_vs_plus_spy: "p (vs book + 25% SPY)",
+};
+const RS_KINDS = {json: "from the study's JSON", quote: "quoted from the write-up", derived: "derived",
+  computed: "computed here by trader", missing: "not recorded"};
+// The compare set's own colours: a slot per strategy, kept while it stays,
+// so removing one never repaints the others.
+const RS_MAX_CMP = 4;
+let rsAnswer = null, rsLast = null, rsAsk = 0, rsAskedAt = 0;
+const rsEntries = {}, rsReports = {};
+let rsView = {page: "library", id: null, doc: null};
+let rsFilter = {family: "", verdict: "", q: ""};
+let rsCmp = [];                            // [{id, slot}]
+let rsScrollTo = "";                       // ?sec=: a heading scrolled to once it is drawn
+const rsE = v => esc(v == null ? "" : String(v));
+const rsNum = v => typeof v === "number" && isFinite(v);
+function rsCat() {
+  const a = rsAnswer;
+  return a && a.ok && a.catalog ? a.catalog : a && a.last_good ? a.last_good : null;
+}
+function rsList() { const c = rsCat(); return c && Array.isArray(c.entries) ? c.entries.filter(e => e && e.id) : []; }
+function rsFind(id) { return rsList().find(e => e.id === id) || null; }
+const rsOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined;
+function rsVerdict(status) {
+  const v = rsOwn(RS_VERDICTS, status) || ["unknown", "?", status ? String(status) : "no verdict"];
+  return `<span class="tr-st ${v[0]}" title="verdict: ${rsE(v[2])}"><span aria-hidden="true">${v[1]}</span> ${rsE(v[2])}</span>`;
+}
+function rsMetric(e, k) {
+  const m = e && e.metrics || {}, ex = m.extra && typeof m.extra === "object" ? m.extra : {};
+  const x = rsOwn(m, k) !== undefined ? m[k] : rsOwn(ex, k);
+  return x && typeof x === "object" ? x : null;
+}
+// A metric's value as words, by its unit.
+function rsFmt(v, unit) {
+  if (!rsNum(v)) return "—";
+  const sgn = (x, d) => (x > 0 ? "+" : x < 0 ? "−" : "") + Math.abs(x).toFixed(d);
+  switch (unit) {
+    case "fraction": return (v < 0 ? "−" : "") + Math.abs(v * 100).toFixed(1) + "%";
+    case "ratio": return (v < 0 ? "−" : "") + Math.abs(v).toFixed(2);
+    case "p": return v < 0.001 ? "p < 0.001" : "p = " + v.toFixed(3);
+    case "pp": return sgn(v, 1) + "pp";
+    case "days": return Math.round(v) + " days";
+    default: return (Math.abs(v) >= 100 ? Math.round(v).toLocaleString("en-US") : v.toFixed(2)) + (unit ? " " + unit : "");
+  }
+}
+function rsVal(e, k) { const m = rsMetric(e, k); return m && rsNum(m.value) ? m.value : null; }
+// The halt margin, honestly: a monthly-harness drawdown only sees month-end
+// marks, so (0.40 + its MaxDD) is an upper bound -- the daily margin is that
+// or less (trader 552b783). Older catalogs give it as halt_margin_pp; newer
+// ones as extra.halt_margin_upper_bound_pp (bound: "upper").
+function rsMargin(e) {
+  const m = rsMetric(e, "halt_margin_pp"), ub = rsMetric(e, "halt_margin_upper_bound_pp");
+  // Read from the margin's own basis, not the entry's harness: a monthly study
+  // can quote an engine sleeve's margin (T1-C1, M6).
+  const monthly = /monthly harness/i.test((m && m.basis) || "");
+  if (m && rsNum(m.value)) return {v: m.value, bound: monthly, basis: m.basis || ""};
+  if (ub && rsNum(ub.value)) return {v: ub.value, bound: true, basis: ub.basis || ""};
+  return {v: null, bound: false, why: (m && m.missing) || "no halt margin recorded"};
+}
+function rsMarginWords(g) {
+  return rsNum(g.v) ? (g.bound ? "≤ " : "") + rsFmt(g.v, "pp") : "not reported";
+}
+
+// --- the frame: sub-pages, a staleness banner, the catalog's own line ---
+function rsNav() {
+  const p = rsView.page === "entry" ? "library" : rsView.page === "report" ? "reports" : rsView.page;
+  return `<div class="rs-nav" role="tablist">` + RS_PAGES.map(([k, w]) =>
+    `<button class="rs-pg${k === p ? " on" : ""}" role="tab" aria-selected="${k === p}" data-rs="page" data-page="${k}">`
+    + `${rsE(w)}${k === "compare" && rsCmp.length ? ` <span class="rs-n">${rsCmp.length}</span>` : ""}</button>`).join("") + `</div>`;
+}
+function rsHead() {
+  const a = rsAnswer, c = rsCat();
+  let h = "";
+  if (a && !a.ok) {
+    h += `<div class="tr-stale">${trBadge("unknown", "research catalog unavailable:")} ${rsE(a.error || "unknown reason")}`
+      + `<div class="sub">${c ? "Below is the last catalog read" + (a.last_good_at ? ", " + rsE(trAgeWords(Date.now() / 1000 - a.last_good_at)) : "") + "."
+        : "Nothing has been read since the dashboard started, so there is nothing older to show."}</div></div>`;
+  }
+  if (c) h += `<div class="rs-meta sub">${rsE(rsList().length)} strategies · catalog built ${rsE(trFmt(c.generated_at) || "at an unknown time")}`
+    + (c.source_commit ? ` from trader <span class="mono">${rsE(c.source_commit)}</span>` : "")
+    + (c.unreadable_entries ? ` · ${rsE(c.unreadable_entries)} entries unreadable` : "") + `</div>`;
+  return h;
+}
+function rsHtml() {
+  if (!rsAnswer) return rsNav() + `<div class="hint">Reading trader's research catalog…</div>`;
+  const p = rsView.page;
+  let body;
+  if (p === "entry") body = rsEntryPage(rsView.id);
+  else if (p === "compare") body = rsComparePage();
+  else if (p === "map") body = rsMapPage();
+  else if (p === "reports") body = rsReportsPage();
+  else if (p === "report") body = rsReportPage(rsView.doc);
+  else body = rsLibraryPage();
+  return rsNav() + rsHead() + `<div class="rs-body">${body}</div>`;
+}
+
+// --- (1) the library ---
+function rsMatches(e, f) {
+  if (f.family && e.family !== f.family) return false;
+  if (f.verdict && e.status !== f.verdict) return false;
+  const q = (f.q || "").trim().toLowerCase();
+  if (!q) return true;
+  const hay = [e.id, e.name, e.family, e.kind, e.status, e.what_it_is, e.digest_row, (e.verdict || {}).reason]
+    .map(x => x == null ? "" : String(x)).join(" ").toLowerCase();
+  return q.split(/\s+/).every(w => hay.includes(w));
+}
+function rsOpts(values, chosen, all) {
+  return `<option value="">${rsE(all)}</option>` + values.map(([v, w, n]) =>
+    `<option value="${rsE(v)}"${v === chosen ? " selected" : ""}>${rsE(w)} (${n})</option>`).join("");
+}
+function rsCounted(key, word) {
+  const n = {};
+  for (const e of rsList()) if (typeof e[key] === "string" && e[key]) n[e[key]] = (n[e[key]] || 0) + 1;
+  return Object.keys(n).sort().map(k => [k, word ? word(k) : k, n[k]]);
+}
+function rsLibraryPage() {
+  const L = rsList();
+  if (!L.length) return `<p class="sub">${trBadge("unknown", "no strategies")} ${rsE(rsCat() ? "The catalog has no entries." : "No catalog has been read.")}</p>`;
+  const fam = rsCounted("family"), ver = rsCounted("status", s => (RS_VERDICTS[s] || [0, 0, s])[2]);
+  return `<div class="rs-filters">`
+    + `<input type="search" data-rsf="q" placeholder="Search names, ideas, reasons" value="${rsE(rsFilter.q)}" aria-label="search strategies">`
+    + `<select data-rsf="family" aria-label="family">${rsOpts(fam, rsFilter.family, "every family")}</select>`
+    + `<select data-rsf="verdict" aria-label="verdict">${rsOpts(ver, rsFilter.verdict, "every verdict")}</select>`
+    + `</div><div id="rslist">${rsRows()}</div>`;
+}
+function rsRows() {
+  const L = rsList(), shown = L.filter(e => rsMatches(e, rsFilter));
+  const count = `<div class="sub rs-count">${shown.length} of ${L.length}${rsFilter.family || rsFilter.verdict || rsFilter.q
+    ? ` · <button class="linkish" data-rs="clear">clear filters</button>` : ""}</div>`;
+  if (!shown.length) return count + `<p class="sub">Nothing matches these filters.</p>`;
+  return count + `<div class="rs-rows">` + shown.map(rsRow).join("") + `</div>`;
+}
+function rsRow(e) {
+  const g = rsMargin(e), inCmp = rsCmp.some(c => c.id === e.id);
+  const fig = (label, v) => `<div class="rs-fig"><span class="sub">${label}</span><b>${v}</b></div>`;
+  const sh = rsMetric(e, "sharpe"), cg = rsMetric(e, "cagr"), dd = rsMetric(e, "mdd");
+  const canCmp = !!(e.series && e.series.strategy);
+  return `<div class="rs-row">`
+    + `<button class="rs-open" data-rs="open" data-id="${rsE(e.id)}">`
+    + `<span class="rs-name">${rsE(e.name || e.id)}</span>`
+    + `<span class="rs-tags">${rsVerdict(e.status)} <span class="rs-fam">${rsE(e.family || "no family")}</span>`
+    + ` <span class="sub mono">${rsE(e.id)}</span></span>`
+    + `<span class="rs-why sub">${rsE((e.verdict || {}).reason || "")}</span></button>`
+    + `<div class="rs-figs">${fig("Sharpe", rsFmt(sh && sh.value, "ratio"))}${fig("CAGR", rsFmt(cg && cg.value, "fraction"))}`
+    + `${fig("worst fall", rsFmt(dd && dd.value, "fraction"))}${fig("to halt", rsMarginWords(g))}</div>`
+    + (canCmp ? `<button class="rs-add${inCmp ? " on" : ""}" data-rs="cmp" data-id="${rsE(e.id)}" aria-pressed="${inCmp}" title="${inCmp ? "remove from compare" : "add to compare"}">${inCmp ? "✓ comparing" : "+ compare"}</button>`
+      : `<span class="rs-add none sub" title="${rsE((e.series || {}).missing || "no curve")}">no curve</span>`)
+    + `</div>`;
+}
+
+// --- the charts: a time axis, one y scale, 2px lines, hover bands ---
+// rows of series: {label, cls (s0..s4), dates, values, dash}. Dates are ISO
+// days or YYYY-MM months, on one time axis, so weekly and monthly curves can
+// share a chart.
+function rsTime(d) {
+  const m = /^(\d{4})-(\d{2})(?:-(\d{2}))?/.exec(d || "");
+  if (!m) return null;
+  return Date.UTC(+m[1], +m[2] - 1, m[3] ? +m[3] : 28);
+}
+// A chart is drawn at about the width it is seen at, so its words stay their
+// real size: the tab's own width when the page has one (two charts a row
+// past 1500px, as .rs-charts lays them out), less a card's padding.
+function rsWidth(full) {
+  const tb = typeof document !== "undefined" && document.getElementById("trbody");
+  const w = (typeof window !== "undefined" && window.innerWidth) || 1000;
+  let body = tb && tb.clientWidth > 0 ? tb.clientWidth : (w >= 1024 ? w - 300 : w - 24);
+  if (!full && body >= 1500) body = (body - 12) / 2;
+  return Math.round(Math.max(290, Math.min(1400, body - 30)));
+}
+function rsTicks(lo, hi, n) {
+  const span = hi - lo || 1, raw = span / n, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map(x => x * mag).find(x => span / x <= n) || mag * 10;
+  const out = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(10));
+  return out;
+}
+function rsNearest(ts, t) {
+  let lo = 0, hi = ts.length - 1;
+  if (hi < 0) return -1;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (ts[mid] < t) lo = mid + 1; else hi = mid; }
+  return lo > 0 && Math.abs(ts[lo - 1] - t) < Math.abs(ts[lo] - t) ? lo - 1 : lo;
+}
+function rsChart(series, o) {
+  o = o || {};
+  const fmt = o.fmt || (v => v.toFixed(2));
+  const S = series.map(s => {
+    const pts = [];
+    (s.dates || []).forEach((d, i) => { const t = rsTime(d); if (t != null) pts.push([t, rsNum(s.values[i]) ? s.values[i] : null, d]); });
+    return Object.assign({}, s, {pts, ts: pts.map(p => p[0])});
+  }).filter(s => s.pts.some(p => p[1] != null));
+  if (!S.length) return `<div class="tr-chart empty">${trBadge("unknown", "no points to draw")}</div>`;
+  const W = rsWidth(), narrow = W < 520, H = o.h || (narrow ? 190 : 230);
+  const L = 46, R = S.length > 1 ? (narrow ? 64 : 92) : 14, T = 12, B = 24;
+  let t0 = Infinity, t1 = -Infinity, lo = Infinity, hi = -Infinity;
+  for (const s of S) for (const [t, v] of s.pts) { t0 = Math.min(t0, t); t1 = Math.max(t1, t); if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }
+  if (rsNum(o.ref)) { lo = Math.min(lo, o.ref); hi = Math.max(hi, o.ref); }
+  if (rsNum(o.base)) { lo = Math.min(lo, o.base); hi = Math.max(hi, o.base); }
+  if (hi === lo) { hi += 1; lo -= 1; }
+  const pad = (hi - lo) * 0.06; lo -= pad; hi += pad;
+  if (t1 === t0) { t1 += 864e5; t0 -= 864e5; }
+  const X = t => L + (t - t0) / (t1 - t0) * (W - L - R), Y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+  const grid = rsTicks(lo, hi, 4).map(v => `<line class="g" x1="${L}" x2="${W - R}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}"></line>`
+    + `<text class="ax" x="${L - 5}" y="${(Y(v) + 3.5).toFixed(1)}" text-anchor="end">${rsE(fmt(v))}</text>`).join("");
+  const y0 = new Date(t0).getUTCFullYear(), y1 = new Date(t1).getUTCFullYear();
+  const every = Math.max(1, Math.ceil((y1 - y0 + 1) / (narrow ? 4 : 8)));
+  let xt = "";
+  for (let y = y0; y <= y1 + 1; y++) {
+    const t = Date.UTC(y, 0, 1);
+    if (t < t0 || t > t1 || (y - y0) % every) continue;
+    xt += `<line class="g tick" x1="${X(t).toFixed(1)}" x2="${X(t).toFixed(1)}" y1="${H - B}" y2="${H - B + 4}"></line>`
+      + `<text class="ax" x="${X(t).toFixed(1)}" y="${H - 6}" text-anchor="middle">${y}</text>`;
+  }
+  if (!xt) xt = `<text class="ax" x="${L}" y="${H - 6}">${rsE(S[0].pts[0][2])}</text>`;
+  const ref = rsNum(o.ref) ? `<line class="ref" x1="${L}" x2="${W - R}" y1="${Y(o.ref).toFixed(1)}" y2="${Y(o.ref).toFixed(1)}"></line>`
+    + `<text class="reft" x="${W - R - 4}" y="${(Y(o.ref) + 13).toFixed(1)}" text-anchor="end">${rsE(o.refLabel || "")}</text>` : "";
+  const base = rsNum(o.base) ? `<line class="base" x1="${L}" x2="${W - R}" y1="${Y(o.base).toFixed(1)}" y2="${Y(o.base).toFixed(1)}"></line>` : "";
+  const lines = S.map(s => {
+    let d = "", pen = false;
+    for (const [t, v] of s.pts) {
+      if (v == null) { pen = false; continue; }
+      d += (pen ? "L" : "M") + X(t).toFixed(1) + " " + Y(v).toFixed(1); pen = true;
+    }
+    return `<path class="ln ${s.cls}${s.dash ? " dash" : ""}" d="${d}"></path>`;
+  }).join("");
+  // Direct labels at each line's end (two or more series), nudged apart.
+  let ends = "";
+  if (S.length > 1) {
+    const lab = S.map(s => { const p = [...s.pts].reverse().find(q => q[1] != null); return {s, y: Y(p[1]), v: p[1]}; })
+      .sort((a, b) => a.y - b.y);
+    for (let i = 1; i < lab.length; i++) if (lab[i].y - lab[i - 1].y < 13) lab[i].y = lab[i - 1].y + 13;
+    const over = lab.length ? lab[lab.length - 1].y - (H - B) : 0;
+    if (over > 0) lab.forEach(l => { l.y -= over; });
+    ends = lab.map(l => `<text class="endl" x="${W - R + 6}" y="${(l.y + 4).toFixed(1)}">${rsE(fmt(l.v))} ${rsE(l.s.short || "")}</text>`).join("");
+  }
+  // Hover: a band per slice of time with every series' value there, and a crosshair.
+  const nb = Math.min(narrow ? 48 : 90, Math.max(...S.map(s => s.pts.length)));
+  const bw = (W - L - R) / nb;
+  let bands = "";
+  for (let i = 0; i < nb; i++) {
+    const t = t0 + (i + 0.5) / nb * (t1 - t0), x = L + (i + 0.5) * bw;
+    const parts = S.map(s => {
+      const j = rsNearest(s.ts, t), p = j >= 0 ? s.pts[j] : null;
+      return p && Math.abs(p[0] - t) <= Math.max(45 * 864e5, (t1 - t0) / nb) ? [p[2], `${s.label}: ${p[1] == null ? "not reported" : fmt(p[1])}`] : null;
+    }).filter(Boolean);
+    if (!parts.length) continue;
+    const words = parts[0][0] + " · " + parts.map(p => p[1]).join(" · ");
+    bands += `<g class="band"><line class="xh" x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${T}" y2="${H - B}"></line>`
+      + `<rect class="hit" x="${(L + i * bw).toFixed(1)}" y="0" width="${bw.toFixed(1)}" height="${H}" data-tip="${rsE(words)}"><title>${rsE(words)}</title></rect></g>`;
+  }
+  return `<svg class="rs-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${rsE(o.label || "chart")}">`
+    + `${grid}${xt}${base}${ref}${lines}${ends}${bands}</svg>`;
+}
+function rsLegend(series) {
+  if (series.length < 2) return "";
+  return `<div class="rs-legend">` + series.map(s => `<span><i class="sw ${s.cls}${s.dash ? " dash" : ""}"></i>${rsE(s.label)}</span>`).join("") + `</div>`;
+}
+// A chart's rows as a table, one row a year (the year's last point), folded under it.
+function rsTable(series, fmt, unit) {
+  const years = {};
+  series.forEach((s, k) => (s.dates || []).forEach((d, i) => {
+    const y = String(d).slice(0, 4); if (!/^\d{4}$/.test(y)) return;
+    (years[y] = years[y] || {date: d, v: []});
+    if (d >= years[y].date) years[y].date = d;
+    years[y].v[k] = s.values[i];
+  }));
+  const ys = Object.keys(years).sort();
+  if (!ys.length) return "";
+  return `<details class="tr-tbl"><summary>table (each year's last point${unit ? ", " + rsE(unit) : ""})</summary><div class="tr-x"><table>`
+    + `<tr><th>year</th>${series.map(s => `<th class="r">${rsE(s.label)}</th>`).join("")}</tr>`
+    + ys.map(y => `<tr><td>${rsE(years[y].date)}</td>${series.map((s, k) =>
+        `<td class="r">${rsNum(years[y].v[k]) ? rsE(fmt(years[y].v[k])) : "—"}</td>`).join("")}</tr>`).join("")
+    + `</table></div></details>`;
+}
+const RS_CHARTS = {
+  growth: {title: "Growth of $1", key: "growth", fmt: v => "$" + v.toFixed(2), base: 1},
+  drawdown: {title: "Drawdown from the running peak", key: "drawdown", scale: 100, fmt: v => (v < 0 ? "−" : "") + Math.abs(v).toFixed(0) + "%",
+    ref: -40, refLabel: "40% halt"},
+  sharpe: {title: "Rolling 1-year Sharpe", key: "rolling_sharpe_1y", fmt: v => v.toFixed(1), base: 0},
+};
+function rsCurveSeries(curve, key, cls, label, dash, short, scale) {
+  if (!curve || !Array.isArray(curve.dates) || !Array.isArray(curve[key])) return null;
+  return {label, short, cls, dash, dates: curve.dates, values: curve[key].map(v => rsNum(v) ? v * (scale || 1) : null)};
+}
+function rsChartCard(kind, series, note, missing) {
+  const c = RS_CHARTS[kind];
+  const ok = series.filter(Boolean);
+  // A curve with no value in it yet (a rolling Sharpe under a year old).
+  if (ok.length && !ok.some(s => s.values.some(rsNum)))
+    return `<div class="tr-card rs-cc"><h4>${rsE(c.title)}</h4><p class="sub">${trBadge("unknown", "not reported")} `
+      + `${rsE(kind === "sharpe" ? "less than a year of data so far: a rolling 1-year Sharpe needs a full year" : "the curve has no values")}</p></div>`;
+  if (!ok.length) return `<div class="tr-card rs-cc"><h4>${rsE(c.title)}</h4><p class="sub">${trBadge("unknown", "not reported")} ${rsE(missing || "no curve")}</p></div>`;
+  return `<div class="tr-card rs-cc"><h4>${rsE(c.title)}</h4>${rsLegend(ok)}`
+    + rsChart(ok, {fmt: c.fmt, ref: c.ref, refLabel: c.refLabel, base: c.base, label: c.title})
+    + (note ? `<div class="tr-note">${rsE(note)}</div>` : "") + rsTable(ok, c.fmt) + `</div>`;
+}
+
+// --- (2) a strategy's own page ---
+function rsEntryPage(id) {
+  const slim = rsFind(id), got = rsEntries[id];
+  const e = got && got.ok && got.entry ? got.entry : slim;
+  if (!e) return `<p><button class="linkish" data-rs="page" data-page="library">← Library</button></p>`
+    + `<p class="sub">${trBadge("unknown", "not in the catalog")} No strategy ${rsE(id)} in this catalog.</p>`;
+  const v = e.verdict || {}, r = e.rules || {}, d = e.data || {}, s = e.series || {};
+  const inCmp = rsCmp.some(c => c.id === e.id);
+  const kv = (o, keys) => `<table class="tr-kv">` + keys.map(([k, w]) => `<tr><th>${rsE(w)}</th><td>${o[k] ? rsE(o[k]) : '<span class="sub">not reported</span>'}</td></tr>`).join("") + `</table>`;
+  let charts;
+  if (!got) charts = `<div class="hint">Reading its curves…</div>`;
+  else if (!got.ok) charts = `<p class="sub">${trBadge("unknown", "curves unavailable")} ${rsE(got.error)}</p>`;
+  else charts = rsEntryCharts(e);
+  const g = rsMargin(e);
+  return `<p class="rs-back"><button class="linkish" data-rs="page" data-page="library">← Library</button></p>`
+    + `<div class="rs-title"><h3>${rsE(e.name || e.id)}</h3><div>${rsVerdict(e.status)} <span class="rs-fam">${rsE(e.family || "no family")}</span>`
+    + ` <span class="sub">${rsE(e.kind || "")} · <span class="mono">${rsE(e.id)}</span>${e.digest_row ? " · digest row " + rsE(e.digest_row) : ""}</span>`
+    + (s.strategy || (got && got.ok && got.entry.series && got.entry.series.strategy)
+      ? ` <button class="rs-add${inCmp ? " on" : ""}" data-rs="cmp" data-id="${rsE(e.id)}" aria-pressed="${inCmp}">${inCmp ? "✓ comparing" : "+ compare"}</button>` : "")
+    + `</div></div>`
+    + `<div class="tr-verdict ${(RS_VERDICTS[e.status] || ["unknown"])[0]} rs-v"><p><b>Verdict:</b> ${rsE(v.reason || "no reason recorded")}</p></div>`
+    + `<div class="rs-heads">`
+    + [["Sharpe", rsFmt(rsVal(e, "sharpe"), "ratio")], ["CAGR", rsFmt(rsVal(e, "cagr"), "fraction")],
+       ["Worst fall", rsFmt(rsVal(e, "mdd"), "fraction")], ["Room to the 40% halt", rsMarginWords(g)]]
+      .map(([k, x]) => `<div><div class="sub">${k}</div><div class="tr-big">${x}</div></div>`).join("") + `</div>`
+    + (g.bound && rsNum(g.v) ? `<div class="tr-note">Monthly harness: month-end marks never see an intra-month trough, so the daily margin is this or less.</div>` : "")
+    + `<div class="tr-grid rs-text">`
+    + `<div class="tr-card wide"><h4>What it is</h4><p>${rsE(e.what_it_is || "not reported")}</p></div>`
+    + `<div class="tr-card"><h4>Why it might work</h4><p>${rsE(e.why_it_might_work || "not reported")}</p></div>`
+    + `<div class="tr-card"><h4>Why it might not</h4><p>${rsE(e.why_it_might_not || "not reported")}</p></div>`
+    + `<div class="tr-card"><h4>Rules as tested</h4>${kv(r, [["universe", "universe"], ["signal", "signal"], ["rebalance", "rebalance"], ["sizing", "sizing"]])}</div>`
+    + `<div class="tr-card"><h4>Data</h4>${kv(d, [["window", "window"], ["inputs", "inputs"], ["harness", "harness"]])}</div>`
+    + `</div>`
+    + `<h4 class="tr-h" data-rssec="perf">Performance</h4>${charts}`
+    + `<h4 class="tr-h" data-rssec="metrics">Metrics</h4>${rsMetricsTable(e)}`
+    + `<h4 class="tr-h" data-rssec="sources">Sources</h4>${rsSources(e)}`;
+}
+function rsEntryCharts(e) {
+  const s = e.series || {}, st = s.strategy, cp = s.comparator;
+  const miss = s.missing || "the catalog has no curve for this strategy";
+  const name = st && st.label ? st.label : "this strategy", cname = cp && cp.label ? cp.label : "comparator";
+  const mk = (k, sc) => [rsCurveSeries(st, RS_CHARTS[k].key, "s1", name, false, "this", sc),
+    rsCurveSeries(cp, RS_CHARTS[k].key, "s0", cname, true, "comp.", sc)];
+  const res = s.resolution ? `${s.resolution} points` : "";
+  const span = s.span && s.span.start ? `${s.span.start} → ${s.span.end}` : "";
+  const top = [res, span, s.note].filter(Boolean).join(" · ");
+  const book = e.kind === "book" ? " For a book the halt reads each sleeve's own drawdown, not this line: "
+    + (((rsMetric(e, "halt_margin_pp") || {}).binding_sleeve) ? `the ${rsMetric(e, "halt_margin_pp").binding_sleeve} sleeve binds.` : "see the metrics.") : "";
+  const ddNote = st ? `Drawn from the ${st.drawdown_curve || st.curve || "?"} curve.` + book : "";
+  let live = "";
+  if (s.live && s.live.strategy) {
+    const L = s.live, c = L.computed || {}, b = c.book || {}, y = c.spy || {};
+    live = `<h4 class="tr-h">Paper trading since the reset</h4><div class="tr-grid">`
+      + rsChartCard("growth", [rsCurveSeries(L.strategy, "growth", "s1", L.strategy.label || "paper book", false, "paper"),
+          rsCurveSeries(L.comparator, "growth", "s0", (L.comparator || {}).label || "SPY", true, "SPY")], L.note)
+      + `<div class="tr-card"><h4>Paper vs SPY</h4><table><tr><th></th><th class="r">return</th><th class="r">vol</th><th class="r">worst fall</th></tr>`
+      + [["paper book", b], ["SPY", y]].map(([w, x]) => `<tr><td>${w}</td><td class="r">${rsFmt(x.total_return, "fraction")}</td><td class="r">${rsFmt(x.vol_ann, "fraction")}</td><td class="r">${rsFmt(x.mdd, "fraction")}</td></tr>`).join("")
+      + `</table><div class="tr-note">${rsE(c.method || "")}${b.start ? ` ${rsE(b.start)} → ${rsE(b.end)}, ${rsE(b.sessions)} sessions.` : ""}</div></div></div>`;
+  }
+  return (top ? `<div class="sub rs-span">${rsE(top)}</div>` : "") + `<div class="tr-grid rs-charts">`
+    + rsChartCard("growth", mk("growth"), cp ? `Comparator: ${cname}, re-based to $1 at this strategy's start.` : "", miss)
+    + rsChartCard("drawdown", mk("drawdown", 100), ddNote, miss)
+    + rsChartCard("sharpe", mk("sharpe"), "Trailing one year, in excess of T-bills; blank until a full year exists.", miss)
+    + `</div>` + live;
+}
+function rsMetricRow(e, k, label) {
+  const m = rsMetric(e, k);
+  const tip = m ? [m.basis, m.kind === "json" && m.source ? `${m.source}${Array.isArray(m.path) ? " → " + m.path.join(".") : ""}` : "",
+    m.kind === "quote" && m.quote ? `“${m.quote}” (${m.source || "?"})` : "", m.formula ? m.formula + (m.derived_from ? " of " + m.derived_from : "") : "",
+    m.method || "", m.binding_sleeve ? "binding sleeve: " + m.binding_sleeve : ""].filter(Boolean).join(" · ") : "";
+  let val;
+  if (!m) val = `<span class="sub">not reported</span>`;
+  else if (!rsNum(m.value)) val = `<span class="sub">not reported${m.missing ? " — " + rsE(m.missing) : ""}</span>`;
+  else val = `<b>${rsE(k === "halt_margin_pp" ? rsMarginWords(rsMargin(e)) : rsFmt(m.value, m.unit))}</b>`;
+  return `<tr${tip ? ` data-tip="${rsE(tip)}" title="${rsE(tip)}"` : ""}><th>${rsE(label)}</th><td class="r">${val}</td>`
+    + `<td class="sub">${m ? rsE(RS_KINDS[m.kind] || m.kind || "") : ""}${m && m.basis ? `<div class="rs-basis">${rsE(m.basis)}</div>` : ""}</td></tr>`;
+}
+function rsMetricsTable(e) {
+  const c = rsCat() || {};
+  const keys = Array.isArray(c.metric_keys) && c.metric_keys.some(k => typeof k === "string")
+    ? c.metric_keys.filter(k => typeof k === "string") : Object.keys(RS_METRICS);
+  const extra = Object.keys(((e.metrics || {}).extra) || {}).sort();
+  return `<div class="tr-card"><div class="tr-x"><table class="rs-mt"><tr><th>metric</th><th class="r">value</th><th>how · measured on</th></tr>`
+    + keys.map(k => rsMetricRow(e, k, rsOwn(RS_METRICS, k) || k.replace(/_/g, " "))).join("")
+    + (extra.length ? `<tr class="rs-sep"><th colspan="3">More, from the studies</th></tr>` + extra.map(k => rsMetricRow(e, k, k.replace(/_/g, " "))).join("") : "")
+    + `</table></div><div class="tr-note">Two Sharpes compare only when their bases match: engine vs monthly harness, T-bills vs rf=0. Hover or tap a row for where its number came from.</div></div>`;
+}
+// A doc the Reports list has opens inside the dashboard; anything else is its path.
+function rsDocLink(path) {
+  const name = String(path || "").replace(/^docs\//, "");
+  const listed = rsAnswer && Array.isArray(rsAnswer.reports) && rsAnswer.reports.some(r => r.name === name);
+  return listed ? `<button class="linkish mono" data-rs="report" data-doc="${rsE(name)}">${rsE(path)}</button>` : `<span class="mono">${rsE(path)}</span>`;
+}
+function rsSources(e) {
+  const s = e.sources || {}, c = s.commit || {};
+  const row = (w, xs, link) => {
+    const a = (Array.isArray(xs) ? xs : xs ? [xs] : []).filter(Boolean);
+    return a.length ? `<tr><th>${w}</th><td>${a.map(x => link ? rsDocLink(x) : `<span class="mono">${rsE(x)}</span>`).join("<br>")}</td></tr>` : "";
+  };
+  const body = row("primary", s.primary, true) + row("docs", s.docs, true) + row("scripts", s.scripts) + row("data", s.data)
+    + (c.sha ? `<tr><th>commit</th><td><span class="mono">${rsE(c.sha)}</span> ${rsE(c.date || "")} — ${rsE(c.subject || "")}<div class="sub">${rsE(c.how || "")}</div></td></tr>` : "");
+  return `<div class="tr-card">${body ? `<table class="tr-kv">${body}</table>` : `<p class="sub">${trBadge("unknown", "not reported")} no sources recorded</p>`}</div>`;
+}
+
+// --- (3) compare: two to four strategies on one chart ---
+function rsSlot() {
+  const used = new Set(rsCmp.map(c => c.slot));
+  for (let i = 1; i <= RS_MAX_CMP; i++) if (!used.has(i)) return i;
+  return 0;
+}
+function rsToggleCmp(id) {
+  const i = rsCmp.findIndex(c => c.id === id);
+  if (i >= 0) { rsCmp.splice(i, 1); return true; }
+  if (rsCmp.length >= RS_MAX_CMP) { if (typeof toast === "function") toast(`Compare holds ${RS_MAX_CMP}; remove one first.`); return false; }
+  rsCmp.push({id, slot: rsSlot()});
+  rsLoadEntry(id);
+  return true;
+}
+// Growth re-based to $1 at the first date every chosen curve shares (by
+// time: a month is its 28th, as the charts place it).
+function rsRebase(list) {
+  list = list.filter(x => x.curve && Array.isArray(x.curve.dates) && x.curve.dates.length);
+  const first = list.map(x => ({x, t: rsTime(x.curve.dates[0])})).filter(v => v.t != null);
+  const lasts = list.map(x => rsTime(x.curve.dates[x.curve.dates.length - 1])).filter(t => t != null);
+  const latest = first.length ? first.reduce((a, b) => b.t > a.t ? b : a) : null;
+  const common = latest && lasts.length && latest.t <= Math.min(...lasts);
+  return {from: common ? latest.x.curve.dates[0] : null, series: list.map(x => {
+    const ds = x.curve.dates, g = Array.isArray(x.curve.growth) ? x.curve.growth : [];
+    if (!common) return {label: x.label, short: x.short, cls: x.cls, dates: ds, values: g};
+    let i0 = ds.findIndex(d => { const t = rsTime(d); return t != null && t >= latest.t - 3 * 864e5; });
+    if (i0 < 0) i0 = 0;
+    const b = g.slice(i0).find(rsNum);
+    return {label: x.label, short: x.short, cls: x.cls, dates: ds.slice(i0), values: g.slice(i0).map(v => rsNum(v) && b ? v / b : null)};
+  })};
+}
+function rsComparePage() {
+  const L = rsList();
+  const pick = L.filter(e => e.series && e.series.strategy && !rsCmp.some(c => c.id === e.id));
+  const picker = rsCmp.length < RS_MAX_CMP && pick.length
+    ? `<select data-rsf="add" aria-label="add a strategy to compare"><option value="">+ add a strategy…</option>`
+      + pick.map(e => `<option value="${rsE(e.id)}">${rsE(e.name || e.id)}</option>`).join("") + `</select>` : "";
+  const chips = rsCmp.map(c => { const e = rsFind(c.id) || {name: c.id};
+    return `<span class="rs-chip"><i class="sw s${c.slot}"></i>${rsE(e.name || c.id)}<button class="linkish" data-rs="cmp" data-id="${rsE(c.id)}" aria-label="remove ${rsE(e.name || c.id)}">✕</button></span>`; }).join("");
+  const head = `<div class="rs-cmphead">${chips}${picker}</div>`;
+  if (rsCmp.length < 2) return head + `<p class="sub">Pick two to four strategies with curves — here, or with “+ compare” in the Library — to overlay them.</p>`;
+  const got = rsCmp.map(c => ({c, a: rsEntries[c.id]}));
+  if (got.some(x => !x.a)) return head + `<div class="hint">Reading their curves…</div>`;
+  const bad = got.filter(x => !x.a.ok || !x.a.entry.series || !x.a.entry.series.strategy);
+  const good = got.filter(x => !bad.includes(x)).map(x => ({e: x.a.entry, cls: "s" + x.c.slot, curve: x.a.entry.series.strategy}));
+  const warn = bad.map(x => `<p class="sub">${trBadge("unknown", "no curve")} ${rsE((rsFind(x.c.id) || {}).name || x.c.id)}: ${rsE(x.a.ok ? (x.a.entry.series || {}).missing || "no curve" : x.a.error)}</p>`).join("");
+  const lab = x => ({label: x.e.name || x.e.id, short: (x.e.id || "").slice(0, 10), cls: x.cls, curve: x.curve});
+  const rb = rsRebase(good.map(lab));
+  const one = (k, sc) => good.map(x => rsCurveSeries(x.curve, RS_CHARTS[k].key, x.cls, x.e.name || x.e.id, false, (x.e.id || "").slice(0, 10), sc));
+  const mixed = new Set(good.map(x => (x.e.series || {}).resolution)).size > 1;
+  const bases = new Set(good.map(x => ((x.e.data || {}).harness) || "?")).size > 1;
+  const notes = [mixed ? "Weekly and monthly curves share the time axis; monthly ones are smoother and their drawdowns shallower." : "",
+    bases ? "These were measured on different harnesses (engine vs monthly), so their Sharpes are not strictly comparable." : ""].filter(Boolean).join(" ");
+  const table = `<div class="tr-card"><div class="tr-x"><table class="rs-mt"><tr><th>metric</th>${good.map(x => `<th class="r"><i class="sw ${x.cls}"></i> ${rsE(x.e.name || x.e.id)}</th>`).join("")}</tr>`
+    + ["sharpe", "cagr", "vol", "mdd", "halt_margin_pp", "sharpe_h1", "sharpe_h2", "corr_live_book", "d_sharpe_vs_plus_spy"].map(k =>
+      `<tr><th>${rsE(RS_METRICS[k])}</th>${good.map(x => { const m = rsMetric(x.e, k);
+        return `<td class="r">${k === "halt_margin_pp" ? rsE(rsMarginWords(rsMargin(x.e))) : m && rsNum(m.value) ? rsE(rsFmt(m.value, m.unit)) : '<span class="sub">not reported</span>'}</td>`; }).join("")}</tr>`).join("")
+    + `<tr><th>verdict</th>${good.map(x => `<td class="r">${rsVerdict(x.e.status)}</td>`).join("")}</tr></table></div></div>`;
+  return head + warn + (notes ? `<div class="tr-note">${rsE(notes)}</div>` : "")
+    + `<div class="tr-grid rs-charts">`
+    + rsChartCard("growth", rb.series, rb.from ? `Each re-based to $1 at ${rb.from}, the first date all of them share.` : "They share no dates, so each starts at its own $1.")
+    + rsChartCard("drawdown", one("drawdown", 100), "Each from its own running peak.")
+    + rsChartCard("sharpe", one("sharpe"), "Trailing one year, in excess of T-bills.")
+    + `</div><h4 class="tr-h" data-rssec="table">Side by side</h4>${table}`;
+}
+
+// --- (4) the map: every idea by Sharpe against its room to the halt ---
+function rsGroup(status) { return RS_GROUPS.find(g => g[3].includes(status)) || RS_GROUPS[2]; }
+function rsMapPage() {
+  const L = rsList();
+  const pts = [], off = [];
+  for (const e of L) {
+    const sh = rsVal(e, "sharpe"), g = rsMargin(e);
+    if (sh != null && rsNum(g.v)) pts.push({e, x: sh, y: g.v, bound: g.bound, grp: rsGroup(e.status)});
+    else off.push({e, why: sh == null ? "Sharpe " + (((rsMetric(e, "sharpe") || {}).missing) || "not reported") : "halt margin " + (g.why || "not reported")});
+  }
+  if (!pts.length) return `<p class="sub">${trBadge("unknown", "nothing to plot")} No strategy has both a Sharpe and a halt margin.</p>`;
+  const W = rsWidth(true), narrow = W < 520, H = narrow ? 300 : 400, Lm = 44, R = 14, T = 14, B = 34;
+  const xs = pts.map(p => p.x), ys = pts.map(p => p.y).concat([0]);
+  let x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const px = (x1 - x0) * 0.06 || 0.1, py = (y1 - y0) * 0.08 || 1;
+  x0 -= px; x1 += px; y0 -= py; y1 += py;
+  const X = v => Lm + (v - x0) / (x1 - x0) * (W - Lm - R), Y = v => T + (y1 - v) / (y1 - y0) * (H - T - B);
+  const grid = rsTicks(y0, y1, 4).map(v => `<line class="g" x1="${Lm}" x2="${W - R}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}"></line>`
+    + `<text class="ax" x="${Lm - 5}" y="${(Y(v) + 3.5).toFixed(1)}" text-anchor="end">${v > 0 ? "+" : ""}${v}</text>`).join("")
+    + rsTicks(x0, x1, narrow ? 4 : 7).map(v => `<line class="g" x1="${X(v).toFixed(1)}" x2="${X(v).toFixed(1)}" y1="${T}" y2="${H - B}"></line>`
+    + `<text class="ax" x="${X(v).toFixed(1)}" y="${H - B + 14}" text-anchor="middle">${v.toFixed(1)}</text>`).join("");
+  const axes = `<text class="ax at" x="${(Lm + W - R) / 2}" y="${H - 4}" text-anchor="middle">Sharpe →</text>`
+    + `<text class="ax at" x="${Lm + 4}" y="${T + 10}">room to the halt (pp) ↑</text>`;
+  const halt = `<line class="ref" x1="${Lm}" x2="${W - R}" y1="${Y(0).toFixed(1)}" y2="${Y(0).toFixed(1)}"></line>`
+    + `<text class="reft" x="${W - R - 4}" y="${(Y(0) + 12).toFixed(1)}" text-anchor="end">40% halt: below would have tripped</text>`;
+  // Kept ideas drawn last, so they sit on top.
+  const order = [...pts].sort((a, b) => RS_GROUPS.indexOf(b.grp) - RS_GROUPS.indexOf(a.grp));
+  const dots = order.map(p => {
+    const tip = `${p.e.name || p.e.id} · Sharpe ${rsFmt(p.x, "ratio")} · ${p.bound ? "≤ " : ""}${rsFmt(p.y, "pp")} to the halt · ${(RS_VERDICTS[p.e.status] || [0, 0, p.e.status])[2]}`
+      + (p.bound ? " · monthly harness: an upper bound" : "") + ` · ${((rsMetric(p.e, "sharpe") || {}).basis) || ""}`;
+    return `<g class="pt" data-rs="open" data-id="${rsE(p.e.id)}" data-tip="${rsE(tip)}"><title>${rsE(tip)}</title>`
+      + `<circle class="hit" cx="${X(p.x).toFixed(1)}" cy="${Y(p.y).toFixed(1)}" r="12"></circle>`
+      + `<circle class="dot ${p.grp[2]}${p.bound ? " hollow" : ""}" cx="${X(p.x).toFixed(1)}" cy="${Y(p.y).toFixed(1)}" r="5"></circle></g>`;
+  }).join("");
+  const live = pts.find(p => p.e.id === "LIVE-BOOK");
+  const lab = live ? `<text class="endl" x="${(X(live.x) + 8).toFixed(1)}" y="${(Y(live.y) - 8).toFixed(1)}">live book</text>` : "";
+  const legend = `<div class="rs-legend">` + RS_GROUPS.map(g => `<span><i class="dotk ${g[2]}"></i>${rsE(g[1])} (${pts.filter(p => p.grp === g).length})</span>`).join("")
+    + `<span><i class="dotk s0 hollow"></i>hollow = monthly harness, an upper bound</span></div>`;
+  const table = `<details class="tr-tbl"><summary>table (${pts.length} plotted, highest Sharpe first)</summary><div class="tr-x"><table><tr><th>strategy</th><th class="r">Sharpe</th><th class="r">to halt</th><th>verdict</th></tr>`
+    + [...pts].sort((a, b) => b.x - a.x).map(p => `<tr><td><button class="linkish" data-rs="open" data-id="${rsE(p.e.id)}">${rsE(p.e.name || p.e.id)}</button></td>`
+      + `<td class="r">${rsFmt(p.x, "ratio")}</td><td class="r">${p.bound ? "≤ " : ""}${rsFmt(p.y, "pp")}</td><td>${rsVerdict(p.e.status)}</td></tr>`).join("")
+    + `</table></div></details>`;
+  const offList = off.length ? `<details class="tr-tbl"><summary>${off.length} not plotted (no Sharpe or no halt margin)</summary><ul class="rs-off">`
+    + off.map(o => `<li><button class="linkish" data-rs="open" data-id="${rsE(o.e.id)}">${rsE(o.e.name || o.e.id)}</button> <span class="sub">— ${rsE(o.why)}</span></li>`).join("") + `</ul></details>` : "";
+  return `<div class="tr-card"><h4>Every idea: Sharpe against room to the 40% halt</h4>${legend}`
+    + `<svg class="rs-chart rs-map" data-rssec="plot" viewBox="0 0 ${W} ${H}" role="img" aria-label="scatter of ${pts.length} strategies by Sharpe and halt margin">`
+    + `${grid}${halt}${axes}${dots}${lab}</svg>`
+    + `<div class="tr-note">Tap a dot to open it. Up and right is better: more return per unit of risk, and further from the kill switch. Sharpes are on different bases (engine vs monthly harness, T-bills vs rf=0); hover a dot for its own.</div>`
+    + table + offList + `</div>`;
+}
+
+// --- (5) the study write-ups ---
+function rsReportsPage() {
+  const R = rsAnswer && Array.isArray(rsAnswer.reports) ? rsAnswer.reports : [];
+  if (!R.length) return `<p class="sub">${trBadge("unknown", "no reports")} No study docs found in trader's docs/.</p>`;
+  return `<div class="rs-reps">` + R.map(r => `<button class="rs-rep" data-rs="report" data-doc="${rsE(r.name)}">`
+    + `<span class="rs-name">${rsE(r.title || r.name)}</span>`
+    + `<span class="sub">${rsE(r.date || "undated")} · ${r.kind === "pre-registration" ? "pre-registration" : "study"} · <span class="mono">${rsE(r.name)}</span></span></button>`).join("") + `</div>`;
+}
+function rsReportPage(name) {
+  const a = rsReports[name];
+  const back = `<p class="rs-back"><button class="linkish" data-rs="page" data-page="reports">← Reports</button></p>`;
+  if (!a) return back + `<div class="hint">Reading ${rsE(name)}…</div>`;
+  if (!a.ok) return back + `<p class="sub">${trBadge("unknown", "report unavailable")} ${rsE(a.error)}</p>`;
+  return back + `<div class="sub rs-span">${rsE(a.date || "")} · <span class="mono">docs/${rsE(a.name)}</span></div>`
+    + `<article class="rs-doc">${rsMd(a.text || "", a.name)}</article>`;
+}
+// Markdown, as trader writes it: headings, paragraphs, lists, tables, code,
+// quotes, rules, emphasis, links and pictures. Escaped first; a picture is
+// only ever one the doc names, from /api/trader/asset; a link to another
+// study doc opens it here, any other link is a plain new-tab link.
+function rsInline(s, doc) {
+  // Code, pictures and links become placeholders as they are found, so no
+  // later pattern (a link's, emphasis) ever scans markup this wrote -- a
+  // picture's alt text could otherwise open a link inside its own attribute.
+  const keep = [], codes = [];
+  const put = h => { keep.push(h); return "\x00K" + (keep.length - 1) + "\x00"; };
+  const attr = v => String(v).replace(/'/g, "&#39;");
+  const plain = v => String(v).replace(/\x00K(\d+)\x00/g, (_, i) => codes[+i] != null ? codes[+i] : "");
+  s = s.replace(/`([^`]+)`/g, (_, c) => { const k = keep.length; codes[k] = c; return put("<code>" + c + "</code>"); });
+  s = s.replace(/!\[([^\]]*)\]\(\s*([^)\s]+)\s*\)/g, (_, alt, src) => {
+    const raw = src.replace(/&amp;/g, "&");
+    return put(/^[\w.\-\/]+$/.test(raw) && !raw.startsWith("/") && !raw.includes("..")
+      ? `<img class="rs-img" data-rssec="picture" alt="${attr(plain(alt))}" src="/api/trader/asset?name=${encodeURIComponent(doc)}&amp;path=${encodeURIComponent(raw)}">`
+      : `<span class="sub">[picture: ${plain(alt)}]</span>`);
+  });
+  s = s.replace(/\[([^\]]+)\]\(\s*([^)\s]+)\s*\)/g, (_, text, href) => {
+    if (/^https?:\/\/[^"'<>\s]+$/.test(href)) return put(`<a href="${attr(href)}" target="_blank" rel="noopener noreferrer">`) + text + put("</a>");
+    const name = href.replace(/^(\.\/|docs\/)/, "").split("#")[0];
+    const listed = /^[\w.\-]+$/.test(name) && rsAnswer && Array.isArray(rsAnswer.reports) && rsAnswer.reports.some(r => r.name === name);
+    return listed ? put(`<button class="linkish" data-rs="report" data-doc="${attr(name)}">`) + text + put("</button>")
+      : text + put(` <span class="sub mono">(${href})</span>`);
+  });
+  s = s.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/(^|[^\w*])\*([^*\s][^*]*)\*(?!\w)/g, "$1<i>$2</i>")
+       .replace(/(^|[^\w])_([^_\s][^_]*)_(?!\w)/g, "$1<i>$2</i>");
+  for (let n = 0; n < 3 && s.includes("\x00K"); n++) s = s.replace(/\x00K(\d+)\x00/g, (_, i) => keep[+i]);
+  return s;
+}
+function rsMd(src, doc) {
+  const lines = esc(String(src)).replace(/\r/g, "").split("\n");
+  const out = [];
+  let para = [], list = null;
+  const flushP = () => { if (para.length) { out.push("<p>" + rsInline(para.join(" "), doc) + "</p>"); para = []; } };
+  const flushL = () => { if (list) { out.push(`<${list.t}>` + list.items.map(x => "<li>" + rsInline(x, doc) + "</li>").join("") + `</${list.t}>`); list = null; } };
+  const cells = l => l.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => c.trim());
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (/^\s*```/.test(l)) {
+      flushP(); flushL();
+      const code = [];
+      for (i++; i < lines.length && !/^\s*```/.test(lines[i]); i++) code.push(lines[i]);
+      out.push("<pre><code>" + code.join("\n") + "</code></pre>");
+      continue;
+    }
+    const h = /^(#{1,6})\s+(.*)$/.exec(l);
+    if (h) { flushP(); flushL(); const n = Math.min(6, h[1].length + 1); out.push(`<h${n}>${rsInline(h[2], doc)}</h${n}>`); continue; }
+    if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(l)) { flushP(); flushL(); out.push("<hr>"); continue; }
+    if (/^\s*\|/.test(l) && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1])) {
+      flushP(); flushL();
+      const head = cells(l), rows = [];
+      for (i += 2; i < lines.length && /^\s*\|/.test(lines[i]); i++) rows.push(cells(lines[i]));
+      i--;
+      out.push(`<div class="tr-x"><table><tr>${head.map(c => `<th>${rsInline(c, doc)}</th>`).join("")}</tr>`
+        + rows.map(r => `<tr>${r.map(c => `<td>${rsInline(c, doc)}</td>`).join("")}</tr>`).join("") + `</table></div>`);
+      continue;
+    }
+    const q = /^\s*&gt;\s?(.*)$/.exec(l);
+    if (q) { flushP(); flushL(); out.push(`<blockquote>${rsInline(q[1], doc)}</blockquote>`); continue; }
+    const li = /^\s*(?:([-*+])|(\d+)[.)])\s+(.*)$/.exec(l);
+    if (li) {
+      flushP();
+      const t = li[1] ? "ul" : "ol";
+      if (!list || list.t !== t) { flushL(); list = {t, items: []}; }
+      list.items.push(li[3]);
+      continue;
+    }
+    if (!l.trim()) { flushP(); flushL(); continue; }
+    if (list && /^\s{2,}\S/.test(l)) { list.items[list.items.length - 1] += " " + l.trim(); continue; }
+    flushL();
+    para.push(l.trim());
+  }
+  flushP(); flushL();
+  return out.join("\n");
+}
+
+// --- reading, and acting on the tab's own buttons ---
+async function refreshResearch(force) {
+  if (!force && rsAnswer && Date.now() - rsAskedAt < 55000) { rsDraw(); rsLoadOpen(false); return; }
+  const ask = ++rsAsk;
+  rsAskedAt = Date.now();
+  let a;
+  try { a = await readJSON("/api/trader/research"); }
+  catch (e) { a = {ok: false, error: "the dashboard did not answer (" + (e && e.message || e) + ")"}; }
+  if (ask !== rsAsk) return;
+  if (a && a.ok && a.catalog) rsLast = a.catalog;
+  else if (a && !a.last_good && rsLast) a = Object.assign({}, a, {last_good: rsLast});
+  // A failed read keeps the reports it had, so docs still open and link.
+  if (a && !Array.isArray(a.reports) && rsAnswer && Array.isArray(rsAnswer.reports)) a = Object.assign({}, a, {reports: rsAnswer.reports});
+  rsAnswer = a || {ok: false, error: "no answer from the dashboard"};
+  rsDraw();
+  rsLoadOpen(true);
+}
+// What is on screen beyond the list: the open strategy, the compare set, the
+// open report. Asked again on a real refresh (a 304 when nothing changed), so
+// a rebuilt catalog reaches an open page too.
+function rsLoadOpen(again) {
+  if (rsView.page === "entry" && rsView.id) rsLoadEntry(rsView.id, again);
+  if (rsView.page === "report" && rsView.doc) rsLoadReport(rsView.doc, again);
+  for (const c of rsCmp) rsLoadEntry(c.id, again);
+}
+async function rsLoadEntry(id, force) {
+  if (!id || (rsEntries[id] && rsEntries[id].ok && !force)) { rsDraw(); return; }
+  let a;
+  try { a = await readJSON("/api/trader/research?entry=" + encodeURIComponent(id)); }
+  catch (e) { a = {ok: false, error: "the dashboard did not answer (" + (e && e.message || e) + ")"}; }
+  rsEntries[id] = a || {ok: false, error: "no answer"};
+  rsDraw();
+}
+async function rsLoadReport(name, force) {
+  if (!name || (rsReports[name] && rsReports[name].ok && !force)) { rsDraw(); return; }
+  let a;
+  try { a = await readJSON("/api/trader/report?name=" + encodeURIComponent(name)); }
+  catch (e) { a = {ok: false, error: "the dashboard did not answer (" + (e && e.message || e) + ")"}; }
+  rsReports[name] = a || {ok: false, error: "no answer"};
+  rsDraw();
+}
+function rsOnTab() { return traderTab === "research" && traderIsOpen(); }
+function rsDraw() {
+  if (traderTab !== "research") return;
+  const b = document.getElementById("trbody");
+  if (b) setHTML(b, rsHtml());
+  trHideTip();
+  const waiting = !rsAnswer || (rsView.page === "entry" ? !rsEntries[rsView.id]
+    : rsView.page === "compare" ? rsCmp.some(c => !rsEntries[c.id]) : rsView.page === "report" ? !rsReports[rsView.doc] : false);
+  if (rsScrollTo && b && b.querySelector && !waiting) {
+    const el = b.querySelector(`[data-rssec="${rsScrollTo}"]`);
+    rsScrollTo = "";
+    if (el && el.scrollIntoView) el.scrollIntoView({block: "start"});
+  }
+}
+function rsGo(page, arg) {
+  if (page === "entry") { rsView = {page, id: arg, doc: null}; rsLoadEntry(arg); }
+  else if (page === "report") { rsView = {page, id: null, doc: arg}; rsLoadReport(arg); }
+  else rsView = {page: RS_PAGES.some(p => p[0] === page) ? page : "library", id: null, doc: null};
+  const b = document.getElementById("trbody");
+  if (b) { swapIn(b); if (b.scrollIntoView) b.scrollTop = 0; }
+  const box = document.querySelector && document.querySelector("#tradermodal .box");
+  if (box) box.scrollTop = 0;
+  rsDraw();
+}
+// The tab's buttons (data-rs), from the view's one click listener. True when it was one.
+function rsClick(e) {
+  const t = e && e.target, el = t && t.closest ? t.closest("[data-rs]") : null;
+  if (!el || !el.getAttribute) return false;
+  const act = el.getAttribute("data-rs"), id = el.getAttribute("data-id");
+  if (act === "open") rsGo("entry", id);
+  else if (act === "page") rsGo(el.getAttribute("data-page"));
+  else if (act === "report") rsGo("report", el.getAttribute("data-doc"));
+  else if (act === "cmp") { if (rsToggleCmp(id)) rsDraw(); }
+  else if (act === "clear") { rsFilter = {family: "", verdict: "", q: ""}; rsDraw(); }
+  else return false;
+  if (e.preventDefault) e.preventDefault();
+  return true;
+}
+// The filters: the list below them redrawn, not the inputs (typing keeps focus).
+function rsInput(e) {
+  const el = e && e.target, k = el && el.getAttribute ? el.getAttribute("data-rsf") : null;
+  if (!k) return;
+  if (k === "add") { if (e.type === "change" && el.value) { rsToggleCmp(el.value); rsDraw(); } return; }
+  rsFilter[k] = el.value || "";
+  const box = document.getElementById("rslist");
+  if (box) setHTML(box, rsRows());
+}
+// The deep link's own words: rs=map|compare|reports|entry|report, id, ids, doc.
+function rsFromQuery(p, id, idList, doc, sec) {
+  p = p || "";
+  rsScrollTo = /^[a-z]+$/.test(sec || "") ? sec : "";
+  const ids = [...new Set((idList || "").split(",").map(s => s.trim()).filter(Boolean))].slice(0, RS_MAX_CMP);
+  if (ids.length) { rsCmp = []; for (const x of ids) rsCmp.push({id: x, slot: rsSlot()}); }
+  if (p === "entry" && id) rsView = {page: "entry", id, doc: null};
+  else if (p === "report" && doc) rsView = {page: "report", id: null, doc};
+  else rsView = {page: RS_PAGES.some(x => x[0] === p) ? p : "library", id: null, doc: null};
+}
+function rsToQuery(q) {
+  if (rsView.page !== "library") q.set("rs", rsView.page);
+  if (rsView.page === "entry" && rsView.id) q.set("id", rsView.id);
+  if (rsView.page === "report" && rsView.doc) q.set("doc", rsView.doc);
+  if (rsCmp.length) q.set("ids", rsCmp.map(c => c.id).join(","));
+}
+{
+  const tb = typeof document !== "undefined" && document.getElementById("trbody");
+  if (tb && tb.addEventListener) {
+    tb.addEventListener("input", rsInput);
+    tb.addEventListener("change", rsInput);
+  }
+  let rsT = 0;
+  if (typeof window !== "undefined" && window.addEventListener)
+    window.addEventListener("resize", () => { clearTimeout(rsT); rsT = setTimeout(() => { if (rsOnTab()) { const b = document.getElementById("trbody"); if (b) b._html = null; rsDraw(); } }, 200); });
 }
 
 // --- projects overview and per-project boards ---
@@ -12250,7 +13140,9 @@ async function openLink(q) {
     toggleLearn();
   } else if (view === "trader") {
     traderTab = trTabName(q.get("tab") || "");
+    if (traderTab === "research") rsFromQuery(q.get("rs"), q.get("id"), q.get("ids"), q.get("doc"), q.get("sec"));
     if (!traderIsOpen()) toggleTrader(); else trTab(traderTab);
+    if (traderTab === "research") rsLoadOpen(false);
   } else if (view === "playground") {
     playProject = q.has("project") ? q.get("project") : null;
     if (!playIsOpen()) togglePlay(); else refreshPlay();
@@ -12676,6 +13568,7 @@ function deskQuery() {
   } else if (traderIsOpen()) {
     q.set("view", "trader");
     if (traderTab && traderTab !== "summary") q.set("tab", traderTab);
+    if (traderTab === "research") rsToQuery(q);
   } else if (playIsOpen() || mockIsOpen()) {
     q.set("view", "playground");
     if (playProject !== null) q.set("project", playProject);

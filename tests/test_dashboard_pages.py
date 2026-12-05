@@ -1179,13 +1179,13 @@ def test_trader_view_draws_the_document():
           and "traderIsOpen() ? refreshTrader()" in js and 'addEventListener("focus"' in js
           and "pollBoard(); pollTrader(); pollInbox(); pollPlan(); }" in js)
     # Nothing on the view posts: its markup's buttons are its close button and
-    # the five tabs (which only change what is drawn), and it has no form.
+    # the six tabs (which only change what is drawn), and it has no form.
     modal = re.search(r'<div id="tradermodal".*?\n</div>\n', V.PAGE, re.S).group(0)
     handlers = re.findall(r'<button[^>]*onclick="([^"]*)"', modal)
     check("the view's markup has no form, no input and only its close button and tabs",
           "<form" not in modal and "<input" not in modal and "<select" not in modal
-          and modal.count("<button") == 6 and handlers == ["toggleTrader()"] + [
-              f"trTab('{t}')" for t in ("summary", "sleeves", "activity", "plumbing", "shadow")], modal)
+          and modal.count("<button") == 7 and handlers == ["toggleTrader()"] + [
+              f"trTab('{t}')" for t in ("summary", "sleeves", "activity", "plumbing", "shadow", "research")], modal)
     block = js[js.index("// --- trader ---"):js.index("// --- projects overview")]
     check("the view's script posts nothing and calls no action",
           "POST" not in block and "taskCall" not in block and "taskAction" not in block
