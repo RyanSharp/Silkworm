@@ -485,7 +485,7 @@ def test_model_publish_cli():
     fake = _fake_openscad(work)
     st = mocks.MockStore(work / "store")
     running = [{"id": "tsk_cli", "thread": "D1:1.1"}]
-    ns = lift("handle_mocks", "mock_thread", MOCKS=st, mocks=mocks,
+    ns = lift("handle_mocks", "mock_thread", "open_model_file", MOCKS=st, mocks=mocks,
               task_store=types.SimpleNamespace(by_state=lambda *s: list(running)),
               OPERATOR=types.SimpleNamespace(thread=lambda: "D9:9.9"),
               store=types.SimpleNamespace(get=lambda key: {"project": "benji"} if key == "D1:1.1" else None),

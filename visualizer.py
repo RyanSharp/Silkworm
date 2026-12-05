@@ -37,6 +37,7 @@ import dashowner
 import envfile
 import jsonstore
 import mocks
+import models
 import operator_role
 import procs
 import redaction
@@ -1806,6 +1807,10 @@ def mocks_listing(project: str | None = None) -> dict:
     return {"ok": True, "mocks": out, "projects": projects, "sandbox": MOCK_SANDBOX}
 
 
+#: Files a click opens in the Playground's 3D viewer (POST /api/models)
+#: rather than downloading.
+MODEL_FILES = (".scad", ".stl")
+
 #: Images the page draws itself -- a thumbnail on the message, the viewer.
 #: Only these are ever served inline: anything else (an .html, an .svg, which
 #: could run script as this page) is only ever a download.
@@ -2457,6 +2462,33 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
+    def _open_model(self, payload: dict) -> dict:
+        """/api/models: a .scad or .stl a thread holds, clicked in the page,
+        opened in the Playground's viewer -- rendered and published by the
+        bot when these bytes weren't yet (bot.open_model_file). Behind the
+        token, tailnet and cross-site checks of every POST; through serve,
+        also only for the owner, as a plan's Run is. Only a file the page
+        could download (allowed_download), never anything a mock names."""
+        if proxied(self.headers):
+            owner, why = self._owner()
+            if not owner:
+                log_owner_refusal(why)
+                return {"ok": False, "error": "only the dashboard's owner opens a file as a model"}
+        raw = str((payload or {}).get("path") or "")
+        p = allowed_download(raw)
+        if p is None:
+            return {"ok": False, "error": "not a file of any thread (or no longer on disk)"}
+        if p.suffix.lower() not in MODEL_FILES:
+            return {"ok": False, "error": f"{p.name} is not a .scad or .stl file"}
+        task = str((payload or {}).get("task") or "")
+        answer = bot_call("/mocks", {"action": "open_file", "path": raw,
+                                     "task": task if re.fullmatch(r"tsk_[0-9a-f]{6,32}", task) else ""},
+                          timeout=models.RENDER_TIMEOUT + 60)
+        if not answer:
+            return {"ok": False, "error": "bot is offline" if bot_failure() == "offline"
+                    else "the bot did not answer (still rendering, or it restarted); try again"}
+        return answer
+
     def do_POST(self):
         url = urlparse(self.path)
         if not self._authed(url):
@@ -2560,6 +2592,8 @@ class Handler(BaseHTTPRequestHandler):
                                          "v": payload.get("v"), "text": payload.get("text")},
                               timeout=10)
             self._json(answer or {"ok": False, "error": "bot is offline"})
+        elif url.path == "/api/models":
+            self._json(self._open_model(payload))
         elif url.path == "/api/summaries":
             # Generating a summary runs a model, so allow a generous timeout.
             answer = bot_call("/summaries", payload, timeout=180)
@@ -3446,6 +3480,31 @@ PAGE = r"""<!doctype html>
   .pl-card .m { color: var(--muted); font-size: var(--fs-xs); font-family: var(--mono); overflow-wrap: anywhere; }
   .pl-card .c { color: var(--muted); font-size: var(--fs-sm); }
   .pl-card .pl-kind { color: var(--gold); font-size: var(--fs-xs); }
+  /* a .scad/.stl chip: pressing it opens the viewer; ⬇ downloads it */
+  .fchip.mchip { padding: 0; gap: 0; }
+  .mchip .mopen { display: inline-flex; align-items: center; gap: var(--sp-15); min-width: 0; flex: 1 1 auto;
+                  background: none; border: 0; color: inherit; font: inherit; cursor: pointer;
+                  padding: var(--sp-1) var(--sp-15) var(--sp-1) var(--sp-25); min-height: var(--tap); }
+  .mchip .mdl { flex: none; display: inline-flex; align-items: center; justify-content: center;
+                min-width: var(--tap); min-height: var(--tap); text-decoration: none; color: var(--muted);
+                border-left: 1px solid var(--line); }
+  .mchip:hover { border-color: var(--gold); }
+  .mchip .mdl:hover { color: var(--fg); }
+  /* a model opening: OpenSCAD's progress, or its words where it failed --
+     no version or comments until there is a model */
+  #mockview.opening #mvver, #mockview.opening #mvcbtn { display: none; }
+  .mv-busy, .mv-err { margin: auto; max-width: min(760px, 100%); padding: var(--sp-5); display: flex;
+                      flex-direction: column; gap: var(--sp-3); align-items: center; text-align: center; color: var(--muted); }
+  .mv-busy .m, .mv-err .m { font-size: var(--fs-xs); color: var(--quiet); display: block; }
+  .mv-err { align-items: stretch; text-align: left; color: var(--ink); }
+  .mv-err h3 { margin: 0; color: var(--bad); }
+  .mv-err p { margin: 0; }
+  .mv-out { margin: 0; max-height: 50vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+            font: var(--fs-xs) var(--mono); background: var(--panel); border: 1px solid var(--line);
+            border-radius: var(--r-md); padding: var(--sp-3); }
+  .mv-err .acts { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
+  .mv-err .acts a { display: inline-flex; align-items: center; min-height: var(--tap); text-decoration: none;
+                    padding: 0 var(--sp-3); border: 1px solid var(--line); border-radius: var(--r-md); color: var(--ink); }
   /* a 3D model: its viewer fills the stage; widths are a page's */
   #mockview.model #mvwidth { display: none; }
   #mockview:not(.model) .mv-studio { display: none; }
@@ -6119,6 +6178,7 @@ function fileIcon(name) {
   if (["zip", "gz", "tgz", "tar", "dmg", "ipa"].includes(ext)) return "📦";
   if (["csv", "tsv", "xlsx", "numbers"].includes(ext)) return "📊";
   if (["pdf"].includes(ext)) return "📕";
+  if (["scad", "stl"].includes(ext)) return "🧊";
   if (["md", "txt", "log", "json", "py", "js", "swift", "html", "diff", "patch"].includes(ext)) return "📝";
   return "📄";
 }
@@ -6187,6 +6247,16 @@ function mediaTile(f, ctx) {
   return `<button type="button" class="athumb" ${open} title="${esc(f.name)}" aria-label="view ${esc(f.name)}">${
     img(esc(f.name))}></button>`;
 }
+// A .scad or .stl: opened in the Playground's 3D viewer (openModelFile), not
+// downloaded -- its chip keeps a ⬇ for that.
+function isModelFile(f) { return !!f && /\.(scad|stl)$/i.test(String(f.name || f.path || "")); }
+function modelChip(f, inner, ctx) {
+  const task = ctx === "task" && taskPageId ? taskPageId : "";
+  return `<span class="fchip mchip" title="${esc(f.name)}"><button type="button" class="mopen" data-path="${
+    esc(f.path)}" data-task="${esc(task)}" onclick="openModelFile(this.dataset.path, this.dataset.task)" aria-label="open ${
+    esc(f.name)} in the 3D viewer">${inner}</button><a class="mdl" href="${fileLink(f)}" download="${
+    esc(f.name)}" title="Download ${esc(f.name)}" aria-label="download ${esc(f.name)}">⬇</a></span>`;
+}
 // Any other file a chip -- icon, name, its type, size -- that downloads it
 // (never shown in the page: an .html or .svg could run script as it). One no
 // longer on disk is muted and says why.
@@ -6199,6 +6269,7 @@ function attachHtml(f, ctx) {
   const inner = `<span class="ficon" aria-hidden="true">${fileIcon(f.name)}</span><span class="fname">${
     esc(f.name)}</span>${t ? `<span class="ftype">${esc(t)}</span>` : ""}<span class="fsize">${fmtSize(f.size)}</span>`;
   if (gone) return `<span class="fchip gone" title="${esc(f.name)} (${esc(why)})">${inner}</span>`;
+  if (isModelFile(f)) return modelChip(f, inner, ctx);
   return `<a class="fchip" href="${fileLink(f)}" download="${esc(f.name)}" title="${esc(f.name)}">${inner}</a>`;
 }
 function attachRow(files) {
@@ -8557,7 +8628,57 @@ function closeMock() {
   if (stage) stage.innerHTML = "";
   mockOpen = null;
   modelFeed = null;
-  view.classList.remove("model");
+  modelAsk++;                             // a model still opening is not shown now
+  view.classList.remove("model", "opening");
+}
+// A .scad or .stl chip pressed: the Playground's viewer opens at once on a
+// progress state, and the dashboard (POST /api/models: its token, cross-site
+// and owner checks; never anything the mock frame can reach) has the bot open
+// the file as a model -- the one published from these bytes, else rendered
+// with OpenSCAD and published now. Then the model's viewer; or OpenSCAD's
+// own words where it failed. A later press, or closing, outdates this one.
+let modelAsk = 0;
+function modelStage(html) {
+  const view = document.getElementById("mockview");
+  view.classList.add("open", "model", "opening");
+  view.classList.remove("comments");
+  if (view.setAttribute) view.setAttribute("aria-hidden", "false");
+  setHTML(document.getElementById("mvstudio"), "");
+  setHTML(document.getElementById("mvfrom"), "");
+  setHTML(document.getElementById("mvver"), "");
+  setHTML(document.getElementById("mvstage"), html);
+}
+async function openModelFile(path, task) {
+  if (!path) return;
+  const ask = ++modelAsk;
+  const name = String(path).split("/").pop().replace(/^\d+-(unsent-)?/, "");
+  closeMock();
+  modelAsk = ask;
+  document.getElementById("mvtitle").innerHTML = `${esc(name)} <span class="m">3D model</span>`;
+  modelStage(`<div class="mv-busy" role="status"><span class="tdots" aria-hidden="true"><i></i><i></i><i></i></span>`
+    + `<span>Opening ${esc(name)}… <span class="m">a .scad renders with OpenSCAD first; that can take a while</span></span></div>`);
+  let r;
+  try {
+    r = await (await fetch("/api/models", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({path, task: task || ""})})).json();
+  } catch (e) {
+    r = {ok: false, error: "the dashboard did not answer (" + (e && e.message || e) + ")"};
+  }
+  if (ask !== modelAsk) return r;          // closed, or another pressed meanwhile
+  const view = document.getElementById("mockview");
+  if (r && r.ok) {
+    view.classList.remove("open", "opening");
+    await openMock(r.id, r.version);
+    return r;
+  }
+  r = r || {ok: false, error: "no answer"};
+  const dl = `/download?path=${encodeURIComponent(path)}`;
+  modelStage(`<div class="mv-err" role="alert"><h3>Couldn't open ${esc(name)}</h3><p>${esc(r.error || "unknown")}</p>`
+    + (r.output ? `<div class="m">OpenSCAD said:</div><pre class="mv-out">${esc(r.output)}</pre>` : "")
+    + `<div class="acts"><button class="ghost" data-path="${esc(path)}" data-task="${esc(task || "")}" `
+    + `onclick="openModelFile(this.dataset.path, this.dataset.task)">↻ Try again</button>`
+    + `<a class="ghost" href="${esc(dl)}" download="${esc(name)}">⬇ Download</a></div></div>`);
+  return r;
 }
 function openFromMock(href) {
   closeMock();
@@ -10036,7 +10157,7 @@ function renderDetail(t) {
 // sheet as a project's page is. Its images are its thread's own, from the
 // window the task ran in.
 let taskPageId = null, taskPageData = null;
-const TP_SECTIONS = ["state", "result", "changes", "images", "videos", "cost", "timeline", "links"];
+const TP_SECTIONS = ["state", "result", "changes", "images", "videos", "models", "cost", "timeline", "links"];
 function openTaskPage(id) {
   if (!id) return;
   const tm = document.getElementById("taskmodal");
@@ -10068,6 +10189,13 @@ function taskImages(pg, files, kind) {
                               && (f.ts || 0) >= from && (f.ts || 0) <= to)
     .sort((a, b) => (a.ts || 0) - (b.ts || 0));
 }
+// Its .scad and .stl files -- the run's own, from its thread, in its window
+// -- each a chip that opens the 3D viewer (openModelFile).
+function taskModels(pg, files) {
+  const from = (pg.created || 0) - 60, to = pg.finished ? pg.finished + 600 : Infinity;
+  return (files || []).filter(f => f && isModelFile(f) && f.exists && (f.ts || 0) >= from && (f.ts || 0) <= to)
+    .sort((a, b) => (a.ts || 0) - (b.ts || 0));
+}
 async function loadTaskPage() {
   const id = taskPageId, ask = ++boardAsk;
   setHTML(document.getElementById("bboard"), "");
@@ -10091,7 +10219,7 @@ async function loadTaskPage() {
   const got = Array.isArray(files) ? files : [];
   const imgs = taskImages(r.page, got), vids = taskImages(r.page, got, "video");
   taskMedia = imgs.concat(vids);          // what the viewer steps through, from this page
-  drawKeyed(el, taskPageHtml(r.page, imgs, vids), ".pgsec[data-sec]", "data-sec");
+  drawKeyed(el, taskPageHtml(r.page, imgs, vids, got), ".pgsec[data-sec]", "data-sec");
   if (pageMediaTo) {
     // ?task=<id>&media=<path>: one of its own only.
     const want = pageMediaTo;
@@ -10168,7 +10296,7 @@ function tpTimeline(tl) {
     e.id ? `<span class="plink" role="link" onclick="openTaskPage('${esc(e.id)}')">${esc(e.label)}</span>` : esc(e.label)}</b>${
     e.detail && !e.id ? ` <span class="d">${esc(e.detail)}</span>` : ""}</li>`).join("")}</ol>`;
 }
-function taskPageHtml(pg, imgs, vids) {
+function taskPageHtml(pg, imgs, vids, files) {
   const it = pg.item;
   const back = pg.project ? `‹ ${esc(pg.project_title || pg.project)}` : "‹ Projects";
   const head = `<div class="bhead pghead"><button class="ghost" onclick="closeTaskPage()" title="back">${back}</button>
@@ -10196,6 +10324,9 @@ function taskPageHtml(pg, imgs, vids) {
     esc(f.name)}</figcaption></figure>`).join("")}</div>`;
   const images = imgs.length ? pgSection("images", "Images", imgs.length, tiles(imgs)) : "";
   const videos = vids && vids.length ? pgSection("videos", "Videos", vids.length, tiles(vids)) : "";
+  const mfs = taskModels(pg, files);
+  const modelsSec = mfs.length ? pgSection("models", "3D models", mfs.length,
+    `<div class="atts">${mfs.map(f => attachHtml(f, "task")).join("")}</div>`) : "";
   const cost = pgSection("cost", "Cost", null, tpCost(pg));
   const timeline = pgSection("timeline", "Timeline", (pg.timeline || []).length, tpTimeline(pg.timeline));
   const kids = (pg.children || []).map(t => tpTask(t, "filed from it")).join("")
@@ -10206,7 +10337,7 @@ function taskPageHtml(pg, imgs, vids) {
     pg.thread_link ? `<a class="ghost" href="${esc(pg.thread_link)}" target="_blank" rel="noopener">Slack ↗</a>` : ""}${
     pg.project ? `<button class="ghost" onclick="openProjectPage('${esc(pg.project)}')">🗂 Project page</button>` : ""}</div>${
     pg.parent ? tpTask(pg.parent, "filed from") : ""}${kids}`);
-  return head + `<div class="tpage">${state}${result}${changes}${images}${videos}${cost}${timeline}${links}</div>`;
+  return head + `<div class="tpage">${state}${result}${changes}${images}${videos}${modelsSec}${cost}${timeline}${links}</div>`;
 }
 
 // --- releasing a project, from its card or its board -----------------------------

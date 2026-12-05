@@ -243,3 +243,72 @@ def build(paths, outdir: Path, openscad: str | None = None, fn: int = DETAIL_FN,
 
 def tempdir() -> Path:
     return Path(tempfile.mkdtemp(prefix="silkworm-model-"))
+
+
+# --- a file the dashboard was clicked on -------------------------------------
+# A .scad or .stl a thread holds (an attachment, an artifact) opens in the
+# Playground's viewer: rendered and published on the click, through build()
+# and the bot's publish as `silkworm model publish` does. The file on disk is
+# not where it was written: the bot stores each under `<epoch>-<name>` (chat
+# attachments, outbox artifacts), so `include <params.scad>` beside it finds
+# nothing. stage() puts it back among its own: the thread's other files under
+# the names they were sent with, in one scratch folder, then renders there.
+
+#: What OpenSCAD reads from beside a file: include/use, import(), surface().
+COMPANIONS = (".scad", ".stl", ".dxf", ".svg", ".off", ".obj", ".3mf", ".amf",
+              ".csv", ".json", ".dat", ".png")
+#: A companion bigger than this is not copied in (it is not one).
+MAX_COMPANION_BYTES = 25 * 1024 * 1024
+
+
+def safe_part(stem: str) -> str:
+    """`stem` as a part's name (PART_RE): what is not a letter, digit, '.',
+    '-' or '_' becomes '-'. "part" when nothing is left."""
+    s = re.sub(r"[^A-Za-z0-9._-]+", "-", stem or "").strip("-._")[:64]
+    return s if PART_RE.match(s) else "part"
+
+
+def sha256_file(path: Path) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def stage(target: Path, name: str, companions, dest: Path) -> Path:
+    """`target` (a file sent as `name`) copied into `dest` among
+    `companions` -- [(path on disk, the name it was sent with)], oldest first,
+    so the newest of a name wins -- each under its sent name. Returns the copy
+    of `target` to render: under its part's name (safe_part), which is also
+    the model's one part; its sent name is there too, for a companion that
+    includes it. Only plain files of COMPANIONS' kinds; nothing is followed
+    out of `dest`."""
+    dest = Path(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+
+    def put(src: Path, as_name: str) -> None:
+        as_name = Path(as_name or "").name
+        if not as_name or as_name.startswith(".") or Path(as_name).suffix.lower() not in COMPANIONS:
+            return
+        try:
+            src = Path(src)
+            if src.is_symlink() or not src.is_file() or src.stat().st_size > MAX_COMPANION_BYTES:
+                return
+            shutil.copyfile(src, dest / as_name)
+        except OSError:
+            pass
+
+    for src, sent in companions or ():
+        if Path(src) != Path(target):
+            put(src, sent)
+    sent = Path(name or Path(target).name).name
+    suffix = Path(sent).suffix.lower() or Path(target).suffix.lower()
+    put(target, sent)
+    out = dest / f"{safe_part(Path(sent).stem)}{suffix}"
+    if out.name != sent and out.exists():
+        # A helper of that name is the thread's own: kept, and the part named apart.
+        out = dest / f"{safe_part(Path(sent).stem)[:58]}-part{suffix}"
+    shutil.copyfile(target, out)
+    return out

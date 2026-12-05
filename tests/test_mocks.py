@@ -524,7 +524,7 @@ def test_mock_publish_cli_and_route():
     st = mocks.MockStore(work / "store")
     running = [{"id": "tsk_cli", "thread": "D1:1.1"}, {"id": "tsk_2", "thread": "D1:1.1"},
                {"id": "tsk_op", "thread": "D9:9.9"}]
-    ns = lift("handle_mocks", "mock_thread", MOCKS=st, mocks=mocks,
+    ns = lift("handle_mocks", "mock_thread", "open_model_file", MOCKS=st, mocks=mocks,
               task_store=types.SimpleNamespace(by_state=lambda *s: list(running)),
               OPERATOR=types.SimpleNamespace(thread=lambda: "D9:9.9"),
               store=types.SimpleNamespace(

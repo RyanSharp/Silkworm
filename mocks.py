@@ -280,11 +280,14 @@ class MockStore:
 
     # --- writing (the bot) ----------------------------------------------------
     def publish(self, src, title: str, project: str = "", task: str = "",
-                thread: str = "", by: str = "", kind: str = "page", order=None) -> dict:
+                thread: str = "", by: str = "", kind: str = "page", order=None,
+                source: dict | None = None) -> dict:
         """Copy `src` in as a new mock or the next version of the mock with
         this title. Returns {"mock": record, "version": n, "new": bool}.
         kind "model": `src` is STL parts (collect_model), each checked once
-        copied to be an STL with triangles in it."""
+        copied to be an STL with triangles in it. `source` ({path, sha256}):
+        the one file the version was made from, when the dashboard published
+        it on a click (find_source finds it again)."""
         title = " ".join((title or "").split())
         if not title:
             raise Refused("a mock needs --title")
@@ -355,6 +358,9 @@ class MockStore:
             version = {"v": v, "created": now, "task": task or "", "thread": thread or "",
                        "by": by or "", "entry": entry, "files": len(files), "bytes": size,
                        "kind": kind}
+            if source:
+                version["source"] = {"path": str(source.get("path") or ""),
+                                     "sha256": str(source.get("sha256") or "")}
             if kind == "model":
                 version["parts"] = parts
                 version["bytes"] = sum(x["bytes"] for x in parts)    # ASCII stored as binary
@@ -406,6 +412,23 @@ class MockStore:
             data[mid] = rec
             jsonstore.save(self.index, data)
         return {"mock": rec, "comment": note}
+
+
+def find_source(data: dict, path: str, sha256: str) -> tuple[str, int] | None:
+    """The model version made from the file at `path` with these bytes
+    (`sha256`) -- (mock id, version) -- newest first, or None. A file edited
+    since is a new version; the same bytes at another path are not this."""
+    best = None
+    for rec in (data or {}).values():
+        if not isinstance(rec, dict) or (rec.get("kind") or "page") != "model":
+            continue
+        for v in rec.get("versions") or []:
+            src = v.get("source") if isinstance(v, dict) else None
+            if (isinstance(src, dict) and path and sha256 and src.get("path") == path
+                    and src.get("sha256") == sha256):
+                if best is None or (v.get("created") or 0) >= best[2]:
+                    best = (rec.get("id"), v.get("v"), v.get("created") or 0)
+    return (best[0], best[1]) if best else None
 
 
 def listing(data: dict, project: str | None = None) -> list[dict]:

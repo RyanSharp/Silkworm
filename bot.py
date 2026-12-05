@@ -57,6 +57,8 @@ import spend
 import jsonstore
 import learnings_git
 import mocks
+import modelclick
+import models
 import repos
 import revision
 import roles
@@ -4957,6 +4959,38 @@ def mock_thread(key: str, caller_task: str) -> str:
     return key
 
 
+def open_model_file(payload: dict) -> dict:
+    """/mocks open_file: {path, task?} -- a .scad or .stl a thread holds,
+    clicked in the dashboard (its /api/models, behind its own gates), opened
+    as a model: the one already published from these bytes, else rendered and
+    published now (modelclick.py). The dashboard's only, never a turn's: one
+    the CLI stamped is refused. The project is the named task's, else the
+    thread's that holds the file; comments go to that thread -- never the
+    operator's."""
+    if payload.get("caller_role") or payload.get("caller_task") or payload.get("caller_thread"):
+        return {"ok": False, "error": "opening a file as a model is the dashboard's, not a turn's"}
+    path = str(payload.get("path") or "")
+    sessions = store.all()
+    key, _rec = modelclick.owner_of(sessions, path)
+    if key is None:
+        return {"ok": False, "error": "not a file of any thread"}
+    project = ""
+    tid = str(payload.get("task") or "").strip()
+    t = task_store.get(tid) if tid else None
+    if t:
+        project = t.get("project") or ""
+    else:
+        tid = ""
+        project = (sessions.get(key) or {}).get("project") or ""
+    thread = "" if key == OPERATOR.thread() else key
+    out = modelclick.open_file(path, sessions, MOCKS, project=project, thread=thread,
+                               task=tid, openscad=models.openscad_path())
+    if out.get("ok"):
+        log.info("mocks: %s opened as %s v%s (%s)", Path(path).name, out["id"], out["version"],
+                 "reused" if out.get("reused") else "rendered")
+    return out
+
+
 def handle_mocks(payload: dict) -> dict:
     """Route for /mocks -- `silkworm mock publish` and the Playground.
 
@@ -4993,6 +5027,8 @@ def handle_mocks(payload: dict) -> dict:
             return {"ok": True, "id": rec["id"], "version": out["version"], "new": out["new"],
                     "title": rec["title"], "project": rec.get("project") or "", "kind": kind,
                     "link": f"/?view=playground&mock={rec['id']}&v={out['version']}"}
+        if action == "open_file":
+            return open_model_file(payload)
         if action == "comment":
             out = MOCKS.comment(str(payload.get("id") or ""), str(payload.get("text") or ""),
                                 v=payload.get("v"), by="you")
