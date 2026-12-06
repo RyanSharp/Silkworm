@@ -84,6 +84,18 @@ const state = () => ({tab: T.tabNow(), title: byId("tabtitle").textContent,
   T.renderAlerts(sess, {ready: true, connected: true}, rev);
   out.closed = byId("alertbar").innerHTML;
   out.inboxRows = byId("inboxalerts").innerHTML;
+  // A phone's capped rows: faded at the bottom while more are below, not at the end or when all fit.
+  const ia = byId("inboxalerts"), fade = (sh, st, ch) => {
+    ia.scrollHeight = sh; ia.scrollTop = st; ia.clientHeight = ch;
+    T.renderAlerts(sess, {ready: true, connected: true}, rev);
+    const before = ia.classList.contains("more");
+    (ia.listeners.scroll || []).forEach(f => f());
+    return before;
+  };
+  out.fade = {below: fade(320, 0, 190), atEnd: fade(320, 130, 190), fits: fade(190, 0, 190),
+              scrolled: (ia.scrollTop = 0, ia.scrollHeight = 320, (ia.listeners.scroll || []).forEach(f => f()),
+                         ia.classList.contains("more")),
+              oneListener: (ia.listeners.scroll || []).length};
   T.toggleAlerts();
   out.opened = byId("alertbar").innerHTML;
   T.renderAlerts(sess, {ready: true, connected: true}, rev);           // a poll redraws it: still open
@@ -228,6 +240,8 @@ def test_alert_line_expands_into_rows_with_actions():
     check("...and shows what the bot answered, without Slack's emoji codes",
           "Deploying main after this turn" in o["deployed"]["toast"] and ":hourglass" not in o["deployed"]["toast"],
           o["deployed"]["toast"])
+    check("a phone's capped alert rows fade at the bottom only while more are scrolled below (and one scroll listener)",
+          o["fade"] == {"below": True, "atEnd": False, "fits": False, "scrolled": True, "oneListener": 1}, str(o["fade"]))
     check("no alerts: no line, no rows, and nothing to open", o["none"] == "" and o["noneOpen"] == "",
           o["none"] + o["noneOpen"])
 
@@ -444,5 +458,8 @@ def test_app_shell_never_scrolls():
     check("the laptop's alert list, which the page used to scroll to, scrolls inside itself",
           re.search(r"\.alist \{[^}]*max-height: 50dvh; overflow-y: auto; overscroll-behavior: contain;", css)
           is not None)
+    check("the phone's alert rows at the top of Needs you are capped and scroll inside, so a short phone keeps its list",
+          re.search(r"#inboxalerts:not\(:empty\) \{[^}]*max-height: 28dvh; overflow-y: auto; "
+                    r"overscroll-behavior: contain;", phone) is not None)
     check("no other rule lets the page scroll again",
           not re.search(r"(?m)^\s*(html|body|html, body) \{[^}]*overflow(-y)?: (auto|scroll|visible)", css))

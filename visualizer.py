@@ -4536,10 +4536,16 @@ PAGE = r"""<!doctype html>
     body.searching #search { display: block; }
     #searchresults { left: 8px; right: 8px; width: auto; }
     #searchresults .hit { overflow-wrap: anywhere; }
-    /* alerts: never a bar above the page; rows at the top of Needs you */
+    /* alerts: never a bar above the page; rows at the top of Needs you --
+       at most about two and a half of them tall, the rest scrolled to inside,
+       so on a short phone (an SE) Needs you still has the screen */
     #alertbar { display: none; }
     body:not(.home-threads) #inboxalerts:not(:empty) { display: block; flex: none;
-      padding: var(--sp-25) var(--safe-r) 0 var(--safe-l); }
+      padding: var(--sp-25) var(--safe-r) 0 var(--safe-l);
+      max-height: 28dvh; overflow-y: auto; overscroll-behavior: contain; }
+    /* while more rows are below, the bottom fades (a mask reads only alpha: any opaque token) */
+    #inboxalerts.more { -webkit-mask-image: linear-gradient(to bottom, var(--ink) calc(100% - var(--sp-8)), transparent);
+                        mask-image: linear-gradient(to bottom, var(--ink) calc(100% - var(--sp-8)), transparent); }
     #inboxalerts .arow { grid-template-columns: var(--sp-5) minmax(0, 1fr) auto; margin-bottom: var(--sp-2);
                          border: 1px solid var(--bad-line); border-radius: var(--r-md); background: var(--bad-soft); }
     #inboxalerts .arow.warn { border-color: var(--warn-line); background: var(--warn-soft); }
@@ -8149,7 +8155,22 @@ function drawAlerts() {
   const bar = document.getElementById("alertbar");
   if (bar) setHTML(bar, alertLine(alertList, alertsOpen));
   const rows = document.getElementById("inboxalerts");
-  if (rows) setHTML(rows, alertRowsHtml(alertList));
+  if (rows) {
+    setHTML(rows, alertRowsHtml(alertList));
+    // A phone caps these rows' height (a short one keeps Needs you) and fades
+    // the bottom while more are scrolled below, so a cut between two whole
+    // cards doesn't read as the end. Measured again when it is shown (the
+    // tab was away) or scrolled.
+    if (!rows._watched) {
+      rows._watched = true;
+      rows.addEventListener("scroll", () => alertsMore(rows), {passive: true});
+      if (typeof ResizeObserver === "function") new ResizeObserver(() => alertsMore(rows)).observe(rows);
+    }
+    alertsMore(rows);
+  }
+}
+function alertsMore(el) {
+  el.classList.toggle("more", el.scrollHeight - el.scrollTop - el.clientHeight > 4);
 }
 function toggleAlerts(on) {
   alertsOpen = on === undefined ? !alertsOpen : !!on;
