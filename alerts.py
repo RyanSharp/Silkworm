@@ -77,17 +77,36 @@ def push_send(home, title: str, body: str, run=subprocess.run) -> tuple:
     return r.returncode == 0, (r.stdout or r.stderr or "").strip()[-300:]
 
 
+def slack_enabled(home) -> bool:
+    """The install's SLACK_ENABLED, as bot.py reads it (localslack.enabled):
+    on unless it says off."""
+    return env_value(home, "SLACK_ENABLED").lower() not in ("0", "false", "no", "off")
+
+
 def owner(home, text: str, *, title: str = "Silkworm", thread: str = "",
           post=slack_post, push=push_send) -> dict:
     """Tell the owner, both ways. `thread` (channel:ts), given, is where the
-    Slack message goes instead of the home DM. Returns what happened."""
-    token = env_value(home, "SLACK_BOT_TOKEN")
+    Slack message goes instead of the home DM. Returns what happened.
+
+    With Slack off (SLACK_ENABLED=0) nothing goes to Slack: the message is a
+    note in `thread`, given (threadnotes.py, which the dashboard draws, and
+    which an append can write while the bot is down), and the push."""
     if thread and ":" in thread:
         channel, ts = thread.split(":", 1)
     else:
         channel, ts = home_channel(home), ""
-    s_ok, s_err = post(token, channel, text, ts)
+    noted = False
+    if slack_enabled(home):
+        s_ok, s_err = post(env_value(home, "SLACK_BOT_TOKEN"), channel, text, ts)
+    else:
+        s_ok, s_err = False, "slack is off (SLACK_ENABLED=0)"
+        if thread and ":" in thread:
+            try:
+                import threadnotes
+                noted = bool(threadnotes.add(home, thread, text))
+            except Exception:                    # noqa: BLE001 - reported, not raised
+                noted = False
     first = " ".join(text.split())
     p_ok, p_detail = push(home, title, first[:180])
-    return {"slack": s_ok, "slack_error": s_err, "push": p_ok, "push_detail": p_detail,
-            "channel": channel}
+    return {"slack": s_ok, "slack_error": s_err, "noted": noted, "push": p_ok,
+            "push_detail": p_detail, "channel": channel}

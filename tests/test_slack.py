@@ -874,16 +874,34 @@ def test_daily_digest_posts_to_the_dm_never_the_board():
     board = types.SimpleNamespace(channel=lambda cl: "G9", channel_name="silkworm-board")
     home = {"ch": "D777"}
     import digest as digest_mod
+    sessions, pushed = tmp_store(), []
     ns = lift("send_digest", digest=digest_mod, task_store=st,
                        app=types.SimpleNamespace(client=client), BOARD=board,
                        home_channel=lambda: home["ch"], datetime=datetime,
-                       digest_inputs=lambda recs: ([], {}),
+                       digest_inputs=lambda recs: ([], {}), store=sessions,
+                       PUSH=types.SimpleNamespace(event=pushed.append),
               absent=('project_store', 'unregistered_repos'))
     sched = digest_mod.Schedule(Path(tempfile.mkdtemp()) / "d.json", "08:00")
     ns["send_digest"](sched, datetime(2026, 10, 2, 8, 0))
     check("send_digest: posted to the home DM", [p["channel"] for p in client.posts] == ["D777"],
           str(client.posts))
     check("send_digest: and marked the day", sched.last_on == "2026-10-02")
+    check("send_digest: the digest is a dashboard thread of its own, titled",
+          (sessions.get("D777:1.1") or {}).get("title") == "Daily digest Fri 2 Oct"
+          and (sessions.get("D777:1.1") or {}).get("kind") == "notice", sessions.all())
+    check("send_digest: and a push opens it",
+          len(pushed) == 1 and pushed[0]["url"] == "/?thread=D777:1.1", pushed)
+    # Slack off: no board to keep it from; it still posts (to the local client).
+    ns["SLACK_ENABLED"] = False
+    ns["BOARD"] = types.SimpleNamespace(channel=lambda cl: (_ for _ in ()).throw(
+        AssertionError("the board is Slack's; never asked with Slack off")), channel_name="x")
+    sched3 = digest_mod.Schedule(Path(tempfile.mkdtemp()) / "d.json", "08:00")
+    ns["send_digest"](sched3, datetime(2026, 10, 3, 8, 0))
+    check("send_digest with Slack off: posted without asking the board",
+          sched3.last_on == "2026-10-03" and len(client.posts) == 2, client.posts)
+    ns["SLACK_ENABLED"] = True
+    ns["BOARD"] = board
+    client.posts.pop()
     home["ch"] = "G9"
     sched2 = digest_mod.Schedule(Path(tempfile.mkdtemp()) / "d.json", "08:00")
     ns["send_digest"](sched2, datetime(2026, 10, 2, 8, 0))

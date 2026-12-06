@@ -3278,10 +3278,10 @@ def test_watchdog_is_its_own_launchd_job():
                 | {n.module.split(".")[0] for n in ast.walk(tree)
                    if isinstance(n, ast.ImportFrom) and n.module})
     allowed = set(sys.stdlib_module_names) | {"alerts", "live", "outages", "jsonstore",
-                                               "envfile", "smoke", "__future__"}
+                                               "envfile", "smoke", "threadnotes", "__future__"}
     check("it imports only the stdlib and this checkout's stdlib-only modules",
           imported <= allowed, imported - allowed)
-    for mod in ("alerts", "live", "outages", "jsonstore", "envfile", "smoke"):
+    for mod in ("alerts", "live", "outages", "jsonstore", "envfile", "smoke", "threadnotes"):
         src = (BASE / f"{mod}.py").read_text()
         imp = {n.names[0].name.split(".")[0] for n in ast.walk(ast.parse(src))
                if isinstance(n, ast.Import)} | {n.module.split(".")[0] for n in

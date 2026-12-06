@@ -2938,7 +2938,7 @@ def _base_glue(ps, ts, *, suite, base=("main", "b" * 40), moved=True, verify_ok=
                                attach=lambda *a, **k: Path(tempfile.mkdtemp()))
     ns = lift(
         "ask_base", "hold_for_base", "hold_landing_for_base", "release_base",
-        "reverify_held", "announce_red", "release_held",
+        "reverify_held", "announce_red", "release_held", "post_home", store=tmp_store(),
         project_store=ps, task_store=ts, basered=_br, verify=_V, merge=_merge,
         tasks=_T, threading=types.SimpleNamespace(Thread=SyncThread),
         app=types.SimpleNamespace(client=Client()), home_channel=lambda: "DHOME",
@@ -3312,7 +3312,8 @@ def _checkout_glue(ps, ts, suite_ok=False):
     state = {"ok": suite_ok}
     ns = lift(
         "hold_landing_for_checkout", "announce_checkout", "release_checkout_hold",
-        "release_held_checkout", "_probe_checkout", "probe_failing_checkouts",
+        "release_held_checkout", "_probe_checkout", "probe_failing_checkouts", "post_home",
+        store=tmp_store(),
         project_store=ps, task_store=ts, basered=_br, merge=_merge, tasks=_T,
         threading=types.SimpleNamespace(Thread=SyncThread, Lock=threading.Lock),
         app=types.SimpleNamespace(client=Client()), home_channel=lambda: "DHOME",

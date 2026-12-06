@@ -330,13 +330,27 @@ def test_operator_approvals_come_only_from_a_person_in_slack():
     check("a guard with no item is refused", O.parse_approve("!approve accept")[2])
     tmp = Path(tempfile.mkdtemp())
     state = O.State(tmp / "operator.json")
+    # The dashboard's word that it is you (dashboard_owner); none unless vouched.
+    vouch = {"ok": False}
     ns = lift("approve_command", operator_role=O, OPERATOR=state,
                        BOT_USER_ID="UBOT", ALLOWED_USERS={"U_ME"},
-                       fmt_age=lambda ts: "now")
+                       fmt_age=lambda ts: "now",
+                       dashboard_owner=lambda ev: ({"login": "me@example.com"}
+                                                   if ev.get("_web") and vouch["ok"] else None))
     approve = ns["approve_command"]
-    check("the web chat cannot approve",
-          "web chat" in approve("!approve accept tsk_1", "U_ME", {"_web": True})
+    check("the web chat cannot approve unless the dashboard vouched it is you",
+          "your own message" in approve("!approve accept tsk_1", "U_ME", {"_web": True})
           and not state.approvals())
+    # With Slack off, nothing may need a Slack message: your vouched message
+    # in the dashboard approves, as your Slack message does, in your name.
+    vouch["ok"] = True
+    said = approve("!approve accept tsk_vouched", "", {"_web": True})
+    check("a message the dashboard vouched is yours approves, as you",
+          "may do this once" in said
+          and any(a["item"] == "tsk_vouched" and a.get("by") == "me@example.com"
+                  for a in state.approvals()), (said, state.approvals()))
+    state.consume("accept", "tsk_vouched")      # the checks below start from none
+    vouch["ok"] = False
     check("the bot cannot approve", "Only" in approve("!approve accept tsk_1", "UBOT", {})
           and not state.approvals())
     check("someone off the allowlist cannot",

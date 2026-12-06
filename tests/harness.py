@@ -130,6 +130,8 @@ STAND_INS = {
     "BASE_DIR": lambda: Path(tempfile.mkdtemp()),
     # handle_status reports the pinned checkout and when this process booted.
     "BOOTED": lambda: 0.0,
+    # Slack on, as an install is unless SLACK_ENABLED=0 says otherwise.
+    "SLACK_ENABLED": lambda: True,
     "CODE_DIR": lambda: BASE,
     # health_rows reads the bot's health store; a test that set none up has
     # none, which reads as "could not be read", never as "all healthy".
@@ -701,7 +703,7 @@ commands = ["exit 3"]
               "_releasing_guard", "release_steps", "_release_runs", "release_allowed",
               "_release_names", "release_offer", "start_release", "release_thread",
               "releasable_projects", "handle_releases", "_board_releases",
-              "release_checkout", "RELEASE_STARTED"}, ns=ns, absent=('operator_refused',))
+              "release_checkout", "RELEASE_STARTED", "post_home"}, ns=ns, store=tmp_store(), absent=('operator_refused',))
     return types.SimpleNamespace(ns=ns, repo=repo, origin=origin, root=root, g=g,
                                  commit=commit, log=log_, posts=posts, ps=ps)
 

@@ -3246,7 +3246,7 @@ def test_a_late_wakeup_is_reported():
     gone = st_late.create("check it", driver="queue", source=T.WAKE_SOURCE, thread="C:2",
                           state=T.BLOCKED, retry_at=time.time() - 3600)
     out = lift(
-        "handle_status", store=types.SimpleNamespace(all=lambda: {}), RUNNING={},
+        "handle_status", "slack_status", store=types.SimpleNamespace(all=lambda: {}), RUNNING={},
         RUNNER_HOLD=__import__("retry").Hold(), DRAIN=__import__("drain").Drain(),
         credentials=types.SimpleNamespace(state=lambda has_token: {"mode": "token"}),
         slack=types.SimpleNamespace(status=lambda now: {}),

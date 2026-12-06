@@ -815,8 +815,10 @@ def test_dashboard_composer_and_live_thread():
           {k: v for k, v in c["body"].items() if k != "client_id"}
           == {"key": "A:1", "text": "!brief", "files": []}
           and len(c["body"].get("client_id") or "") >= 8, str(c["body"]))
-    check("and its reply is drawn under it", "!brief" in c["live"] and "you · command" in c["live"]
-          and "Grow tomatoes." in c["live"] and "silkworm" in c["live"], c["live"][:500])
+    # Sent, a command and its answers are the thread's notes (threadnotes.py,
+    # drawn by placeNotes from the thread read): not drawn twice down here.
+    check("and once sent, it and its reply are left to the thread's notes, not drawn twice",
+          "Grow tomatoes." not in c["live"] and "you · command" not in c["live"], c["live"][:500])
     check("a message queued from Slack shows as queued too",
           "from my laptop" in o["fromSlack"] and "you · slack" in o["fromSlack"]
           and "queued — runs when" in o["fromSlack"], o["fromSlack"][:500])
@@ -839,8 +841,9 @@ def test_dashboard_composer_and_live_thread():
           o["newActive"] == "D9:77.1" and "key=D9%3A77.1" in o["newRead"] and o["modal"] == "none",
           f"{o['newActive']} {o['newRead']}")
     check("showing the message and that it was filed",
-          "what should I plant" in o["newLive"] and "Filed under" in o["newLive"]
-          and "Working" in o["newLive"], o["newLive"][:400])
+          "what should I plant" in o["newLive"] and "Working" in o["newLive"]
+          # the filing's answer is the thread's note, drawn among its messages
+          and "Filed under" not in o["newLive"], o["newLive"][:400])
     st = o["stats"]
     check("the stats are drawn atop the phone's list too, summed up in its line",
           st["phone"] and st["desk"] and "$1.50" in st["summary"] and "7 threads" in st["summary"],

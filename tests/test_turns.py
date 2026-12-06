@@ -363,7 +363,7 @@ def test_credentials_check():
     bot = (BASE / "bot.py").read_text()
     w = bot[bot.index("def _credential_watcher"):bot.index("def _task_scheduler")]
     check("the bot warns on its own, without being asked",
-          'daemons.start(_credential_watcher, "creds")' in bot and "chat_postMessage" in w)
+          'daemons.start(_credential_watcher, "creds")' in bot and "post_home(" in w)
     check("it warns once per credential, not hourly",
           "_warned_expiry" in w and 'expiry != _warned_expiry[0]' in w,
           "a nag every hour is a nag you filter out")
@@ -1129,7 +1129,8 @@ def test_slack_health():
     check("a restart verdict actually exits so KeepAlive can act",
           "os._exit(1)" in bot[bot.index("def _slack_watchdog"):])
     check("/status reports the link, not just the HTTP server",
-          '"slack": slack.status(' in bot)
+          '"slack": slack_status()' in bot and "slack.status(" in
+          bot[bot.index("def slack_status"):bot.index("def handle_status")])
     cli = (BASE / "bin" / "silkworm").read_text()
     check("silkworm status checks the link too", '"connected to slack"' in cli,
           "it reported the bot reachable throughout the outage")
@@ -1564,7 +1565,7 @@ def test_dead_background_threads_are_reported():
             if t.name == "sweeper":
                 t.join(5)
         ns = lift(
-            "handle_status", store=types.SimpleNamespace(all=lambda: {}), RUNNING={},
+            "handle_status", "slack_status", store=types.SimpleNamespace(all=lambda: {}), RUNNING={},
             RUNNER_HOLD=__import__("retry").Hold(), DRAIN=__import__("drain").Drain(),
             credentials=types.SimpleNamespace(state=lambda has_token: {"mode": "token"}),
             slack=types.SimpleNamespace(status=lambda now: {}),

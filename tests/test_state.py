@@ -1726,3 +1726,16 @@ def test_every_state_file_the_bot_keeps_is_gitignored():
     side = [n for n in names if n.endswith(".json")
             for s in (n + ".prev", n + ".corrupt") if not ignored(s)]
     check("and so are jsonstore's sidecars beside each", not side, str(side))
+    # Directories it keeps state in, the same way: named in bot.py, or handed
+    # the home as a root by a module that picks its own directory there
+    # (threadnotes.py's notes/, written on every post, Slack on or off).
+    import threadnotes
+    dirs = sorted(set(re.findall(r'BASE_DIR / "([a-z_]+)"', (BASE / "bot.py").read_text()))
+                  - {"bin"})
+    check("bot.py's state directories are found", "uploads" in dirs and "mocks" in dirs, str(dirs))
+    notes = threadnotes.path_for(BASE, "D1:1.0").relative_to(BASE)
+    check("bot.py hands threadnotes its home", "notes_root=BASE_DIR" in
+          (BASE / "bot.py").read_text() and str(notes).startswith(threadnotes.DIR + "/"))
+    loose = [d for d in dirs if not ignored(d + "/x")] + \
+        ([str(notes)] if not ignored(str(notes)) else [])
+    check("each, and a thread's notes file, is ignored by .gitignore", not loose, str(loose))

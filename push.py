@@ -664,6 +664,17 @@ def deploy_message(text: str, project: str = "", key: str = "") -> dict | None:
             "kind": "results", "project": project or ""}
 
 
+def digest_message(text: str, key: str = "") -> dict | None:
+    """The notification the daily digest sends: its first line, opening its
+    thread in the dashboard."""
+    first = next((ln for ln in str(text or "").splitlines() if ln.strip()), "")
+    if not first:
+        return None
+    return {"title": "Daily digest", "body": _line(first.strip(" *_`"), BODY_MAX),
+            "url": f"/?thread={key}" if key else "/?view=inbox", "tag": "digest",
+            "dedupe": f"digest:{key}" if key else "", "kind": "results"}
+
+
 def summary_message(held: list[dict]) -> dict | None:
     """What quiet hours held, as one notification: the thing itself if it
     was only one, else a count, the first few titles, and the inbox."""

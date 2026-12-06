@@ -43,6 +43,7 @@ import operator_role
 import procs
 import redaction
 import slacklinks
+import threadnotes
 import threemf
 import trader_research
 import unread
@@ -585,6 +586,8 @@ def archived_projects() -> set:
 def load_sessions() -> dict:
     status = bot_call("/status", {}, timeout=0.6)
     threads = status.get("threads", {})
+    # Slack switched off (bot.SLACK_ENABLED): no "Open in Slack" to offer.
+    slack_on = (status.get("slack") or {}).get("enabled") is not False
     entries = raw_sessions()
     # Only a pending turn reads `live`; with none in flight, no ps at all.
     live = procs.alive_sessions(
@@ -632,7 +635,8 @@ def load_sessions() -> dict:
             "running": st.get("running", False),
             "checked_out": st.get("checked_out", False),
             "terminal_live": st.get("terminal_live", False),
-            "slack_link": slacklinks.thread_link(channel, thread_ts),
+            # None with Slack switched off (SLACK_ENABLED=0): no Slack thread to open.
+            "slack_link": slacklinks.thread_link(channel, thread_ts) if slack_on else "",
             "resume_cmd": f"cd {cwd or '~'} && claude --resume {sid}",
             "has_transcript": find_transcript(sid) is not None,
             # Replies not the owner's since they last read it here or wrote
@@ -1039,6 +1043,10 @@ def load_thread(key: str, held: str, cursor: int) -> dict:
         data.update(session_id=sid, reset=moved)
     data["key"] = key
     data["live"] = bot_call("/thread-state", {"key": key}, timeout=1.0) or {"offline": True}
+    # What the bot said here outside a turn -- a command's answer, the digest,
+    # a task's landing, a deploy's report (threadnotes.py): the thread reads
+    # whole without Slack.
+    data["notes"] = threadnotes.for_page(BASE_DIR, key)
     return data
 
 
@@ -3044,6 +3052,7 @@ PAGE = r"""<!doctype html>
                   border-radius: var(--bubble-r); padding: var(--bubble-pad); }
   .cmsg.user .bubble { border-bottom-right-radius: var(--bubble-tail); }
   .cmsg.assistant .bubble { border-bottom-left-radius: var(--bubble-tail); }
+  .cmsg.note .bubble { background: transparent; border: 1px dashed var(--line); }
   .cmeta { font-size: var(--meta-fs); color: var(--quiet); margin: var(--sp-1) var(--sp-25) 0;
            font-variant-numeric: tabular-nums; }
   .cmeta details { margin: 0; }
@@ -6444,6 +6453,25 @@ function placeFiles(items, files) {
     if (home) home.files.push(f);
   }
 }
+// The bot's notes in this thread (what it posted outside a turn: a command's
+// answer, a digest, a landing, a deploy's report), each placed among the
+// messages by its time -- after everything said before it. A note is a
+// bubble of its own ("note"), never a turn's, so no file or tools line joins it.
+function placeNotes(items, notes) {
+  for (const n of notes || []) {
+    if (!n || !n.text) continue;
+    const t = (n.at || 0) * 1000;
+    const it = {kind: "bubble", id: `n.${n.id}`, role: n.by === "you" ? "user" : "note",
+                text: n.text, raw: n.text,
+                ts: new Date(t).toISOString(), files: []};
+    let at = items.length;
+    for (let i = 0; i < items.length; i++) {
+      const it2 = items[i], t2 = Date.parse(it2.ts || "");
+      if (t2 > t) { at = i; break; }
+    }
+    items.splice(at, 0, it);
+  }
+}
 function fileLink(f, inline) {
   return (inline ? "/thumb" : "/download") + "?path=" + encodeURIComponent(f.path);
 }
@@ -6773,10 +6801,11 @@ function liveLine(items, live) {
   return null;
 }
 let chatItemsNow = [];
-function drawChat(msgs, messages, sessionId, files) {
+function drawChat(msgs, messages, sessionId, files, notes) {
   const items = chatItems(messages);
   chatItemsNow = items;
   placeFiles(items, files);
+  placeNotes(items, notes);
   if (!items.length) {
     chatEls.clear();
     msgs.innerHTML = sessionId ? "" : `<div class="empty">No messages yet — say something below.</div>`;
@@ -6815,7 +6844,7 @@ function drawChat(msgs, messages, sessionId, files) {
 }
 function redrawChat() {
   if (active && tview.key === active.key)
-    drawChat(document.getElementById("tmsgs"), tview.msgs || [], tview.sid, tview.files);
+    drawChat(document.getElementById("tmsgs"), tview.msgs || [], tview.sid, tview.files, tview.notes);
 }
 function toggleTools(id) {
   const div = () => chatEls.get(id);
@@ -7298,7 +7327,7 @@ function transcriptHead(s) {
   let h = `<div class="toolbar">
     <code id="cmd">${esc(s.resume_cmd)}</code>
     <button class="act" onclick="navigator.clipboard.writeText(document.getElementById('cmd').textContent);toast('Copied')">Copy resume cmd</button>
-    <button class="ghost" onclick="window.open('${esc(s.slack_link)}')">Open in Slack</button>
+    ${s.slack_link ? `<button class="ghost" onclick="window.open('${esc(s.slack_link)}')">Open in Slack</button>` : ""}
     ${threadFiles().length ? `<button class="ghost tattach" onclick="openDrawer()">📎 Attachments (${threadFiles().length})</button>` : ""}
     ${s.running ? `<button class="ghost" onclick="cmdSend('!stop')">■ Stop</button>` : ""}
     ${s.checked_out ? `<button class="ghost" onclick="cmdSend('!takeover')">Take over</button>
@@ -7367,6 +7396,9 @@ async function loadTranscript(scroll) {
   // Files first: the header counts them, and the messages carry them.
   const filesChanged = JSON.stringify(files || []) !== JSON.stringify(want.files || []);
   want.files = files || [];
+  // The bot's notes (threadnotes.py): drawn among the messages, by their time.
+  const notesChanged = JSON.stringify(data.notes || []) !== JSON.stringify(want.notes || []);
+  want.notes = data.notes || [];
   keepEnd(() => {
     setHTML(document.getElementById("thead"), transcriptHead(s));
     drawPlanThread();            // the operator's plan, under its own thread
@@ -7388,9 +7420,10 @@ async function loadTranscript(scroll) {
       // Drawn again when what it shows moved: new messages, the files, or
       // the turn starting or ending (a line's spinner, its time).
       const running = !!(data.live && data.live.running);
-      if (data.messages.length || !msgs.innerHTML || filesChanged || running !== !!want.wasRunning) {
+      if (data.messages.length || !msgs.innerHTML || filesChanged || notesChanged
+          || running !== !!want.wasRunning) {
         want.live = data.live || null;
-        drawChat(msgs, want.msgs, data.session_id, want.files);
+        drawChat(msgs, want.msgs, data.session_id, want.files, want.notes);
       }
       want.wasRunning = running;
       want.cursor = data.cursor || 0;
@@ -7504,9 +7537,6 @@ function outBubble(it, note, bad, who) {
     ${it.text ? `<div class="bubble">${md(it.text)}</div>` : ""}${files}
     ${note ? `<div class="state${bad ? " bad" : ""}">${esc(note)}</div>` : ""}</div>`;
 }
-function noteBubble(text) {
-  return `<div class="msg bot note"><div class="who">silkworm</div><div class="bubble">${md(text)}</div></div>`;
-}
 function promptNote(it, t) {
   if (!it.ref) return ["sending…", false];
   if (!t) return ["sent", false];
@@ -7529,14 +7559,14 @@ function liveHtml(s, live, items) {
            <button class="ghost" onclick="recheckSend(${i})">Check again</button></div>`;
       return;
     }
-    if (it.kind === "command")
-      h += outBubble(it, it.finished === false ? "still running — the rest of what it says is in Slack" : "");
+    // A command sent is the thread's note, with its answers after it
+    // (threadnotes.py, drawn by placeNotes): only one on its way is drawn here.
+    if (it.kind === "command") { if (!it.ref) h += outBubble(it, ""); return; }
     else if (it.seen) {
       // The transcript draws its words: only how its turn went, here.
       const [note, bad] = promptNote(it, byRef.get(it.ref));
       if (note) h += `<div class="state${bad ? " bad" : ""}">${esc(note)}</div>`;
     } else h += outBubble(it, ...promptNote(it, byRef.get(it.ref)));
-    for (const r of it.replies || []) h += noteBubble(r);
   });
   // Messages waiting their turn that this page did not send: from Slack, or
   // from the dashboard open elsewhere. The thread runs one turn at a time.

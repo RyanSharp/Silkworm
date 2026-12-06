@@ -2144,7 +2144,7 @@ def _action_cli_bot():
     hold, dr = retry.Hold(), drain.Drain()
     ns = lift(
         "handle_tasks", "approve_task", "decide_findings", "land_or_drop",
-        "_with_costs", "_spend", "handle_status",
+        "_with_costs", "_spend", "handle_status", "slack_status",
         tasks=T, task_store=st, research=research, holding=__import__("holding"),
         task_state=_task_state_for(st), merge=__import__("merge"),
         roles=__import__("roles"), board=board, costs=costs, slacklinks=slacklinks,

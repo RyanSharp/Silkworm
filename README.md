@@ -206,6 +206,7 @@ All via `.env` — see `.env.example` for the full annotated list. Highlights:
 
 | Variable | Default | Purpose |
 |---|---|---|
+| `SLACK_ENABLED` | `1` | `0` switches Slack off at startup: no Socket Mode connection, no Slack posts, uploads or history reads (so no backfill), no board channel. The dashboard is the interface: every thread keeps its key and history; a delivered file is the thread's (and the media viewer's), kept as the only copy; what the bot posts outside a turn -- a command's answer, the digest, health and base-red announcements, a landing, a deploy's report -- is a note in the dashboard thread (`notes/`), and the digest and announcements are threads of their own with a push; `!approve` works from your dashboard message when the dashboard vouches it is you. Tokens and data are left in place; set it back and restart to turn Slack on. `silkworm status` and `silkworm deploy` report Slack as off, not down. On or off, the dashboard gets the same notes |
 | `SLACK_ALLOWED_USERS` | everyone | Comma-separated user IDs allowed to use the bot |
 | `CLAUDE_CWD` | `./workspace` | Default directory Claude runs in |
 | `CLAUDE_CHANNEL_DIRS` | — | JSON map of channel name/ID → directory |

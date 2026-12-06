@@ -67,6 +67,8 @@ import revision
 import roles
 import scoping
 import slack_health
+import localslack
+import threadnotes
 import research
 import slacklinks
 import tasks
@@ -647,9 +649,12 @@ class ProgressMessage:
         self.ts = None
         self._last_update = 0.0
         try:
-            resp = client.chat_postMessage(
-                channel=channel, thread_ts=thread_ts,
-                text=":hourglass_flowing_sand: _Starting Claude…_")
+            # The turn's own words: the dashboard draws them from the
+            # transcript, so they are never also a note (localslack.quiet).
+            with localslack.quiet():
+                resp = client.chat_postMessage(
+                    channel=channel, thread_ts=thread_ts,
+                    text=":hourglass_flowing_sand: _Starting Claude…_")
             self.ts = resp["ts"]
         except Exception:
             log.exception("failed to post progress message")
@@ -664,7 +669,8 @@ class ProgressMessage:
             return
         self._last_update = now
         try:
-            self.client.chat_update(channel=self.channel, ts=self.ts, text=text)
+            with localslack.quiet():
+                self.client.chat_update(channel=self.channel, ts=self.ts, text=text)
         except Exception:
             pass
 
@@ -672,7 +678,8 @@ class ProgressMessage:
         if not self.ts:
             return
         try:
-            self.client.chat_update(channel=self.channel, ts=self.ts, text=text)
+            with localslack.quiet():
+                self.client.chat_update(channel=self.channel, ts=self.ts, text=text)
         except Exception:
             log.exception("failed to finalize progress message")
             self.ts = None
@@ -682,7 +689,8 @@ class ProgressMessage:
         if not self.ts:
             return
         try:
-            self.client.chat_delete(channel=self.channel, ts=self.ts)
+            with localslack.quiet():
+                self.client.chat_delete(channel=self.channel, ts=self.ts)
         except Exception:
             log.exception("failed to delete progress message")
         self.ts = None
@@ -1292,9 +1300,13 @@ def upload_outbox(client, outbox: Path, channel: str, thread_ts: str, key: str) 
     for path in sorted(p for p in outbox.rglob("*") if p.is_file()):
         uploaded = False
         try:
-            client.files_upload_v2(channel=channel, thread_ts=thread_ts,
-                                   file=str(path), title=path.name)
-            uploaded = True
+            # Slack off: the archived copy below is the file -- recorded as
+            # never uploaded, so retention keeps it (artifacts.py) and the
+            # dashboard (thread, media viewer) serves it from there.
+            if SLACK_ENABLED:
+                client.files_upload_v2(channel=channel, thread_ts=thread_ts,
+                                       file=str(path), title=path.name)
+                uploaded = True
             count += 1
         except Exception:
             log.exception("failed to upload %s", path)
@@ -1958,9 +1970,9 @@ def release_thread(slug: str, by: str):
         if not channel:
             return
         if not where:
-            r = app.client.chat_postMessage(
-                channel=channel, text=f":rocket: *Release* — `{slug}` (from {by or 'the dashboard'})")
-            where["ts"] = r["ts"]
+            key = post_home(f":rocket: *Release* — `{slug}` (from {by or 'the dashboard'})",
+                            f"Release {slug}")
+            where["ts"] = key.split(":", 1)[1]
         app.client.chat_postMessage(channel=channel, thread_ts=where["ts"], text=text)
     return post
 
@@ -2468,14 +2480,25 @@ def handle_command(cmd: str, key: str, say, thread_ts: str) -> bool:
 #: refuses anything but a loopback stand-in, so it cannot quietly point a real
 #: token somewhere else, and a deploy onto it fails its Slack check.
 OFFLINE = os.environ.get("SILKWORM_OFFLINE", "") == "1"
-if OFFLINE:
+#: The Slack switch (SLACK_ENABLED=0 in .env turns it off), read once, here.
+#: Off: no Socket Mode connection, nothing posted to or read from Slack, and
+#: no Slack-history recovery -- every Web API call is answered locally by
+#: localslack.Client, so the dashboard is the whole interface. The tokens and
+#: every thread, key and record stay as they are; turning it back on is the
+#: switch and a restart. On or off, what the bot posts outside a turn is also
+#: written to the thread's notes (threadnotes.py), which the dashboard draws.
+SLACK_ENABLED = localslack.enabled(os.environ.get("SLACK_ENABLED"))
+if not SLACK_ENABLED:
+    app = App(client=localslack.Client(notes_root=BASE_DIR, live=False))
+elif OFFLINE:
     _slack_api = os.environ.get("SILKWORM_SLACK_API", "").strip()
     if not _slack_api.startswith(("http://127.0.0.1:", "http://localhost:")):
         raise SystemExit("SILKWORM_OFFLINE=1 needs SILKWORM_SLACK_API on loopback")
-    from slack_sdk import WebClient
-    app = App(client=WebClient(token=os.environ["SLACK_BOT_TOKEN"], base_url=_slack_api))
+    app = App(client=localslack.Client(notes_root=BASE_DIR, token=os.environ["SLACK_BOT_TOKEN"],
+                                       base_url=_slack_api))
 else:
-    app = App(token=os.environ["SLACK_BOT_TOKEN"])
+    app = App(client=localslack.Client(notes_root=BASE_DIR,
+                                       token=os.environ["SLACK_BOT_TOKEN"]))
 _AUTH = app.client.auth_test()
 BOT_USER_ID = _AUTH["user_id"]
 # The workspace URL, for linking a task to its thread from the Home tab.
@@ -2494,6 +2517,15 @@ def outage_summary() -> dict:
         return {"error": "outages.json could not be read"}
     return {"open": next((r for r in reversed(rows) if not r.get("end")), None),
             "recent": [dict(r, line=outages.describe(r)) for r in rows[-3:]]}
+
+
+def slack_status(now: float | None = None) -> dict:
+    """The Slack link for /status: `enabled` False when it was switched off
+    (SLACK_ENABLED=0) -- off, not broken, so nothing reports it as down."""
+    if not SLACK_ENABLED:
+        return {"enabled": False, "connected": False, "off": True,
+                "why": "SLACK_ENABLED=0: the dashboard is the interface"}
+    return dict(slack.status(time.time() if now is None else now), enabled=True)
 
 
 def handle_status(payload: dict) -> dict:
@@ -2527,7 +2559,7 @@ def handle_status(payload: dict) -> dict:
     return {"online": True, "threads": threads, "pid": os.getpid(), "booted": BOOTED,
             "code_dir": str(CODE_DIR), "live": live.read(BASE_DIR),
             "outages": outage_summary(),
-            "slack": slack.status(time.time()), "auth": auth,
+            "slack": slack_status(), "auth": auth,
             "revision": revision.state(BASE_DIR, REVISION),
             "daemons": daemons.status(),
             "runner_hold": {"seconds": round(RUNNER_HOLD.remaining()),
@@ -2720,8 +2752,10 @@ def deliver_web_message(payload: dict) -> dict:
             return {"ok": False, "error": "nowhere to start a thread: set "
                                           "SILKWORM_HOME_CHANNEL in .env"}
         try:
-            resp = app.client.chat_postMessage(channel=channel,
-                                               text=webthread.echo(text, names))
+            # The page draws your message from the transcript: not a note.
+            with localslack.quiet():
+                resp = app.client.chat_postMessage(channel=channel,
+                                                   text=webthread.echo(text, names))
         except Exception as e:
             log.exception("could not start a dashboard thread in %s", channel)
             return {"ok": False, "error": f"could not post to Slack: {e}"}
@@ -2749,9 +2783,16 @@ def deliver_web_message(payload: dict) -> dict:
         store.add_file(key, {"name": f["name"], "path": f["path"],
                              "direction": "in", "ts": time.time()})
     replies: list[str] = []
+    # A command's replies come back in this answer while it is waited on, and
+    # the page shows them there; what it says after the wait is a note in the
+    # thread (localslack.Client), so nothing it says is Slack's alone.
+    # Every reply is also a note in the thread (localslack.Client), which is
+    # where the page draws it: kept, Slack or not.
+    waited = [False]
 
     def say(text, thread_ts=thread_ts, **kwargs):
-        replies.append(text)
+        if not waited[0]:
+            replies.append(text)
         app.client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=text, **kwargs)
 
     if new and project:
@@ -2759,11 +2800,13 @@ def deliver_web_message(payload: dict) -> dict:
         # project works -- by the handler `!project` itself is.
         handle_command(f"!project {project}", key, say, thread_ts)
     filed = list(replies)
+    waited[0] = not command          # a prompt's own answer is its turn's
 
     def run():
         try:
             if not new and not command:
-                say(webthread.echo(text, names))
+                with localslack.quiet():          # the page draws your message
+                    say(webthread.echo(text, names))
             event = {"channel": channel, "ts": msg_ts, "thread_ts": thread_ts,
                      "user": "", "text": text, "_web": True, "_web_files": saved,
                      # Who the dashboard vouched sent it, if it could
@@ -2779,6 +2822,7 @@ def deliver_web_message(payload: dict) -> dict:
            "link": slacklinks.thread_link(channel, thread_ts)}
     if command:
         worker.join(WEB_COMMAND_WAIT_S)
+        waited[0] = True
         out["finished"] = not worker.is_alive()
         out["replies"] = list(replies)
     else:
@@ -2857,6 +2901,9 @@ BOARD_POLL_S = 60
 # digest.py. Its once-a-day marker lives here.
 DIGEST_STATE = BASE_DIR / "digest.json"
 DIGEST_AT = os.environ.get("DIGEST_AT", digest.DEFAULT_AT).strip()
+#: How long after boot the digest's first beat waits, for startup recovery to
+#: settle. Only the boot test (tests/test_slack_off.py) sets it lower.
+DIGEST_SETTLE_S = float(os.environ.get("DIGEST_SETTLE_S", "120"))
 # The operator (operator_role.py): its home thread, sweep day and your
 # approvals; the notes it keeps; and when its daily sweep runs ("off" to stop).
 OPERATOR = operator_role.State(BASE_DIR / "operator.json")
@@ -4522,7 +4569,9 @@ def handle_release(payload: dict) -> dict:
             "The thread's history is intact; send your message again to continue._")
     if pending.get("progress_ts"):
         try:
-            app.client.chat_update(channel=channel, ts=pending["progress_ts"], text=note)
+            with localslack.quiet():
+                app.client.chat_update(channel=channel, ts=pending["progress_ts"], text=note)
+            threadnotes.add(BASE_DIR, key, note)      # the placeholder was never one
         except Exception:
             log.exception("finalizing placeholder failed for %s", key)
     else:
@@ -5645,6 +5694,13 @@ def handle_prompt(event: dict, say, client) -> None:
         if not event.get("_web") and store.get(key):
             store.update(key, last_msg_ts=msg_ts)
         return
+    if text.startswith("!") and text.split()[0].lower() != "!approve":
+        # The command itself, in the dashboard's copy of the thread, before
+        # what it answers: a transcript never holds it.
+        try:
+            threadnotes.add(BASE_DIR, key, text, by="you")
+        except Exception:
+            log.exception("could not note the command in %s", key)
     if text.startswith("!") and handle_command(text, key, say, thread_ts):
         # Commands get the same redelivery guard as prompts: a restart-replayed
         # !reset or !takeover would otherwise run a second time. Only for
@@ -5881,8 +5937,9 @@ def handle_prompt(event: dict, say, client) -> None:
         parts = chunk(to_mrkdwn(result.text))
         parts[-1] += footer
         progress.finalize(parts[0])
-        for part in parts[1:]:
-            say(text=part, thread_ts=thread_ts)
+        with localslack.quiet():          # the reply: in the transcript already
+            for part in parts[1:]:
+                say(text=part, thread_ts=thread_ts)
 
         if uploaded:
             log.info("uploaded %d file(s) from outbox for %s", uploaded, key)
@@ -5939,9 +5996,21 @@ def handle_prompt(event: dict, say, client) -> None:
         release_turn(key, task_id, mine[0], turn_id)
 
 
+def _noted(event: dict):
+    """(say, client) for a Slack event, through app.client -- the noting
+    localslack.Client -- rather than the plain WebClient Bolt makes per
+    request, so what the bot says there is the dashboard's too."""
+    channel = event.get("channel")
+
+    def say(text="", thread_ts=None, **kwargs):
+        return app.client.chat_postMessage(channel=channel, thread_ts=thread_ts,
+                                           text=text, **kwargs)
+    return say, app.client
+
+
 @app.event("app_mention")
 def on_mention(event, say, client):
-    handle_prompt(event, say, client)
+    handle_prompt(event, *_noted(event))
 
 
 #: Subtypes that are still a person talking to us. A file upload arrives as a
@@ -5965,7 +6034,7 @@ def should_handle(event: dict) -> bool:
 @app.event("message")
 def on_message(event, say, client):
     if should_handle(event):
-        handle_prompt(event, say, client)
+        handle_prompt(event, *_noted(event))
 
 
 # --- Housekeeping -----------------------------------------------------------------
@@ -6028,13 +6097,42 @@ def install_git_guards(slug: str = "") -> None:
 TASK_POLL_S = 10
 
 
+#: The home "channel" when Slack is off and none is known: a thread key needs
+#: one, and nothing is ever sent to it.
+LOCAL_HOME = "D0LOCAL"
+
+
 def home_channel() -> str:
     """Where a task with no thread of its own should report."""
     if SILKWORM_HOME_CHANNEL:
         return SILKWORM_HOME_CHANNEL
+    # Never the stand-in channel threads got while Slack was off: Slack has no
+    # such channel.
     dms = [k for k, v in sorted(store.all().items(), key=lambda kv: -kv[1].get("updated", 0))
-           if k.startswith("D")]
-    return dms[0].split(":", 1)[0] if dms else ""
+           if k.startswith("D") and not k.startswith(LOCAL_HOME + ":")]
+    if dms:
+        return dms[0].split(":", 1)[0]
+    # Slack off: a new thread still needs a channel for its key, and any will do.
+    return "" if SLACK_ENABLED else LOCAL_HOME
+
+
+def post_home(text: str, title: str, push_msg: dict | None = None) -> str:
+    """Start a thread in the home channel with `text`, as an announcement: on
+    record, so the dashboard lists it (titled `title`, kind "notice"), with its
+    text a note there (localslack.Client), and a phone notification when
+    `push_msg` is given. Its key; "" when there is nowhere to post. Raises
+    what the post raised."""
+    channel = home_channel()
+    if not channel:
+        return ""
+    resp = app.client.chat_postMessage(channel=channel, text=text, unfurl_links=False,
+                                       unfurl_media=False)
+    key = f"{channel}:{resp['ts']}"
+    if not store.get(key):
+        store.update(key, title=" ".join(str(title).split())[:60], kind="notice")
+    if push_msg:
+        PUSH.event(dict(push_msg, url=f"/?thread={key}"))
+    return key
 
 
 def task_thread(task: dict) -> tuple[str, str]:
@@ -6516,9 +6614,13 @@ def execute_task(task: dict) -> None:
             except Exception:
                 log.exception("operator: building the health brief failed")
                 brief = "*Project health:* the brief could not be built (see the bot log)."
-            operator_role.post_sweep(app.client, channel, thread_ts, progress.ts,
-                                     to_mrkdwn(result.text), footer, SLACK_MSG_LIMIT,
-                                     brief=brief)
+            # The reply is the transcript's; the brief, which it is not, is
+            # the dashboard's note.
+            with localslack.quiet():
+                operator_role.post_sweep(app.client, channel, thread_ts, progress.ts,
+                                         to_mrkdwn(result.text), footer, SLACK_MSG_LIMIT,
+                                         brief=brief)
+            threadnotes.add(BASE_DIR, f"{channel}:{thread_ts}", brief)
             task_store.update(tid, session_id=result.session_id,
                               result={"text": result.text[:4000],
                                       **costs.add_run(task_store.get(tid), turn_cost),
@@ -6600,8 +6702,12 @@ def execute_task(task: dict) -> None:
         parts = chunk(to_mrkdwn(result.text + wt_note + verdict))
         parts[-1] += footer
         progress.finalize(parts[0])
-        for part in parts[1:]:
-            app.client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=part)
+        with localslack.quiet():          # the reply: in the transcript already
+            for part in parts[1:]:
+                app.client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=part)
+        # What is not in the transcript -- where it worked, how its checks
+        # went -- is the dashboard's too.
+        threadnotes.add(BASE_DIR, f"{channel}:{thread_ts}", (wt_note + verdict).strip())
         # Added to, not replaced: a task sent back for rework runs again under
         # the same id, and overwriting would report only its last run.
         # Written on every run, None included: a rerun that finishes the job
@@ -6893,15 +6999,14 @@ def announce_red(slug: str, state: dict) -> None:
     if not channel:
         return
     try:
-        resp = app.client.chat_postMessage(
-            channel=channel,
-            text=(f":red_circle: *{basered.line(slug, state)}*\n"
-                  f"_{state.get('base') or 'base'} at `{(state.get('sha') or '')[:8]}` "
-                  "fails its own suite with no task's change on it. Its implementor "
-                  "work is paused, and tasks failing only these tests are held "
-                  "until a later commit passes._"))
+        key = post_home(
+            (f":red_circle: *{basered.line(slug, state)}*\n"
+             f"_{state.get('base') or 'base'} at `{(state.get('sha') or '')[:8]}` "
+             "fails its own suite with no task's change on it. Its implementor "
+             "work is paused, and tasks failing only these tests are held "
+             "until a later commit passes._"), f"{slug}: base failing")
         if state.get("attention"):
-            task_store.update(state["attention"], thread=f"{channel}:{resp['ts']}")
+            task_store.update(state["attention"], thread=key)
     except Exception:
         log.exception("announcing %s's failing base failed", slug)
 
@@ -7007,17 +7112,16 @@ def announce_checkout(slug: str, state: dict) -> None:
         return
     cwd = project_store.scope_for(slug).get("cwd") or "its checkout"
     try:
-        resp = app.client.chat_postMessage(
-            channel=channel,
-            text=(f":warning: *{basered.checkout_line(slug, state)}*\n"
+        key = post_home(
+            (f":warning: *{basered.checkout_line(slug, state)}*\n"
                   f"_{cwd} fails these on {state.get('base') or 'the base'} at "
                   f"`{(state.get('sha') or '')[:8]}` with or without a landing's "
                   "branch, while the same tree passes in a clean worktree -- so it "
                   "is something in the checkout (untracked or live files, .env, "
                   "data/), not a branch. Landings there are held, not refused, "
-                  "and go again once it passes or this is closed._"))
+                  "and go again once it passes or this is closed._"), f"{slug}: checkout failing")
         if state.get("attention"):
-            task_store.update(state["attention"], thread=f"{channel}:{resp['ts']}")
+            task_store.update(state["attention"], thread=key)
     except Exception:
         log.exception("announcing %s's failing checkout failed", slug)
 
@@ -7195,12 +7299,11 @@ def release_base(slug: str, sha: str) -> list[str]:
     channel = home_channel()
     if channel:
         try:
-            app.client.chat_postMessage(
-                channel=channel,
-                text=(f":large_green_circle: *{slug} main is green again*"
-                      + (f" at `{sha[:8]}`" if sha else "")
-                      + (f" — releasing {len(held)} held task"
-                         f"{'s' if len(held) != 1 else ''}." if held else ".")))
+            post_home((f":large_green_circle: *{slug} main is green again*"
+                       + (f" at `{sha[:8]}`" if sha else "")
+                       + (f" — releasing {len(held)} held task"
+                          f"{'s' if len(held) != 1 else ''}." if held else ".")),
+                      f"{slug}: base green again")
         except Exception:
             log.exception("announcing %s's green base failed", slug)
     return release_held(slug)
@@ -8592,7 +8695,12 @@ def run_backfill() -> dict:
     and nothing records that it existed. The Web API still has the thread, so
     read it back and hand anything past the watermark to the ordinary path,
     which already refuses redeliveries.
+
+    Slack off (SLACK_ENABLED=0) there is no Slack history to read: nothing.
     """
+    if not SLACK_ENABLED:
+        return {"ok": True, "replayed": 0, "off": True}
+
     def replies(channel, thread_ts, oldest):
         return backfill.read_thread(app.client, channel, thread_ts, oldest=oldest)
 
@@ -8645,9 +8753,10 @@ def _credential_watcher() -> None:
             msg = credentials.warning(st)
             expiry = st.get("expires_at", 0.0)
             if msg and expiry != _warned_expiry[0]:
-                channel = home_channel()
-                if channel:
-                    app.client.chat_postMessage(channel=channel, text=msg)
+                if post_home(msg, "Claude credentials expiring",
+                             push_msg={"title": "Claude credentials expiring",
+                                       "body": " ".join(msg.split())[:120].strip(" *_`:"),
+                                       "tag": "credentials", "kind": "health"}):
                     _warned_expiry[0] = expiry
                     log.warning("credential warning posted: %s", st.get("mode"))
             elif not msg:
@@ -8821,14 +8930,20 @@ def send_digest(schedule, now: datetime) -> dict:
                          when=now, failing=red, health=health_rows() or (),
                          outages=outages.load(BASE_DIR), unregistered=found)
     try:
-        board_id = BOARD.channel(app.client)
+        # Slack off there is no board channel to keep it out of.
+        board_id = BOARD.channel(app.client) if SLACK_ENABLED else ""
     except Exception:
         board_id = ""
     sent = digest.post(app.client, home_channel(), text,
-                       refuse=(board_id, BOARD.channel_name))
+                       refuse=(board_id, BOARD.channel_name) if SLACK_ENABLED else ())
     if sent.get("ok"):
         schedule.mark(now)
         log.info("posted the daily digest to %s", sent["channel"])
+        # Its own thread in the dashboard, and the phone's notification.
+        key = sent.get("key") or ""
+        if key and not store.get(key):
+            store.update(key, title=f"Daily digest {now:%a %-d %b}", kind="notice")
+        PUSH.event(push.digest_message(text, key))
     else:
         log.warning("daily digest not sent: %s", sent.get("error"))
     return sent
@@ -8846,7 +8961,7 @@ def _digest_scheduler() -> None:
         log.error("daily digest off: DIGEST_AT %s", e)
         return
     schedule = digest.Schedule(DIGEST_STATE, at)
-    time.sleep(120)                     # let startup recovery settle first
+    time.sleep(DIGEST_SETTLE_S)         # let startup recovery settle first
     while True:
         try:
             now = datetime.now()
@@ -8886,9 +9001,10 @@ def announce_health(rec: dict, item: dict, opened: bool) -> None:
                 + (f"\n<{rec['link']}|the run>" if rec.get("link") else ""))
     else:
         text = f":large_green_circle: *{slug} {check} is {rec.get('status')} again*: {rec.get('summary')}"
-    resp = app.client.chat_postMessage(channel=channel, text=text, unfurl_links=False)
-    if opened and item and resp.get("ts"):
-        task_store.update(item["id"], thread=f"{channel}:{resp['ts']}")
+    key = post_home(text, f"{slug} {check} " + ("failing" if opened
+                                                    else f"{rec.get('status')} again"))
+    if opened and item and key:
+        task_store.update(item["id"], thread=key)
 
 
 def run_health() -> list[dict]:
@@ -9327,13 +9443,21 @@ def operator_command(arg: str, key: str) -> str:
 def approve_command(text: str, user: str, event: dict) -> str:
     """`!approve <what> <item>`: lift one operator refusal, once.
 
-    Only a person's own Slack message makes one -- not the web chat, not the
-    bot, and no HTTP route: the operator can reach the bot only through the
-    CLI, and the CLI has nothing that writes these.
+    Only your own message makes one: an allowlisted person's Slack message,
+    or one typed in the dashboard's chat that the dashboard vouched is you
+    (dashboard_owner -- the same word that opens your operator grant), so
+    with Slack off nothing needs a Slack message. Not the bot, not an
+    unvouched web message, and no HTTP route of its own: the operator can
+    reach the bot only through the CLI, and the CLI has nothing that writes
+    these.
     """
     if event.get("_web"):
-        return ":no_entry: Approvals come from your own Slack message, not the web chat."
-    if (not user or user == BOT_USER_ID or event.get("bot_id")
+        owner = dashboard_owner(event)
+        if owner is None:
+            return (":no_entry: Approvals come from your own message: Slack, or the "
+                    "dashboard when it can vouch it is you (VIZ_TAILSCALE_LOGIN).")
+        user = owner["login"]
+    elif (not user or user == BOT_USER_ID or event.get("bot_id")
             or (ALLOWED_USERS and user not in ALLOWED_USERS)):
         return ":no_entry: Only an allowlisted person can approve."
     guard, item, err = operator_role.parse_approve(text)
@@ -9651,15 +9775,18 @@ def run_recovery(wait_s: int | None = None, skip=None) -> dict:
     later would ever deliver its reply -- so restarting during a long turn
     silently swallowed the answer.
     """
+    # A rescued reply is the transcript's words: never a note as well.
     def finalize(channel: str, thread_ts: str, ts: str, text: str) -> None:
         parts = chunk(to_mrkdwn(text))
-        app.client.chat_update(channel=channel, ts=ts, text=parts[0])
-        for part in parts[1:]:
-            app.client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=part)
+        with localslack.quiet():
+            app.client.chat_update(channel=channel, ts=ts, text=parts[0])
+            for part in parts[1:]:
+                app.client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=part)
 
     def say(channel: str, thread_ts: str, text: str) -> None:
-        for part in chunk(to_mrkdwn(text)):
-            app.client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=part)
+        with localslack.quiet():
+            for part in chunk(to_mrkdwn(text)):
+                app.client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=part)
 
     def reactions_for(channel: str, thread_ts: str, msg_ts):
         return ThreadReactions(app.client, channel, thread_ts, msg_ts)
@@ -10073,10 +10200,14 @@ if __name__ == "__main__":
     daemons.start(_worktree_sweeper, "wtsweep")
     daemons.start(_sweeper, "sweeper")
     daemons.start(_watchdog, "watchdog")
-    daemons.start(_backfiller, "backfill", forever=False)
+    if SLACK_ENABLED:
+        # Reads Slack's history for what Socket Mode never delivered.
+        daemons.start(_backfiller, "backfill", forever=False)
     daemons.start(_project_filer, "filer", forever=False)
     daemons.start(_task_scheduler, "tsched")
-    daemons.start(_board_loop, "board")
+    if SLACK_ENABLED:
+        # The board is a Slack channel's message; the dashboard is its own.
+        daemons.start(_board_loop, "board")
     for _i in range(max(1, TASK_WORKERS)):
         daemons.start(_task_worker, f"task{_i}", args=(_i,))
     for _i in range(max(0, REVIEW_WORKERS)):
@@ -10113,9 +10244,14 @@ if __name__ == "__main__":
     # running fix, and this is the only place the answer is written down at the
     # moment it is still true. Everything else asks git, which by then is
     # describing the checkout rather than the process.
+    log.info("slack: %s", "on" if SLACK_ENABLED else "off (SLACK_ENABLED=0)")
     log.info("revision: %s%s on %s%s", REVISION["sha"][:8] or "unknown",
              " (dirty)" if REVISION["dirty"] else "",
              REVISION["branch"] or "detached HEAD", f" · {BASE_DIR}")
+    if not SLACK_ENABLED:
+        log.warning("Slack is off (SLACK_ENABLED=0): no Socket Mode connection, no Slack "
+                    "posts or history reads; the dashboard is the interface")
+        threading.Event().wait()
     if OFFLINE:
         log.warning("SILKWORM_OFFLINE: not connecting to Slack (boot smoke test)")
         threading.Event().wait()

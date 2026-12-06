@@ -804,6 +804,11 @@ def do_push(argv: list, call=None) -> int:
     return EXIT_OK
 
 
+def slack_off(link) -> bool:
+    """The bot's /status says Slack was switched off (SLACK_ENABLED=0)."""
+    return isinstance(link, dict) and link.get("enabled") is False
+
+
 def do_status() -> None:
     mgr = service_manager()
     print(f"{WORM} status")
@@ -816,9 +821,13 @@ def do_status() -> None:
     # through a seventeen-hour Slack outage.
     link = bot.get("slack") or {}
     if bot.get("online"):
-        down = link.get("down_for") or 0
-        check("connected to slack", bool(link.get("connected")),
-              f"down for {int(down // 60)}m — it should self-restart; silkworm logs")
+        if slack_off(link):
+            # Switched off on purpose: off, not broken.
+            print(f"  {Y}·{N} slack: off (SLACK_ENABLED=0) — the dashboard is the interface")
+        else:
+            down = link.get("down_for") or 0
+            check("connected to slack", bool(link.get("connected")),
+                  f"down for {int(down // 60)}m — it should self-restart; silkworm logs")
     # The same cheap probe restart uses: /api/stats takes about two seconds
     # with a real sessions.json, so probing it called a healthy dashboard down.
     check(f"visualizer on http://{viz_host()}:{viz_port()}", viz_serving())
@@ -2953,7 +2962,9 @@ def confirm_deploy(call, head: str, *, confirm_s: float = DEPLOY_CONFIRM_S,
     while True:
         st = call("/status", {}) or {}
         up = bool(st.get("online"))
-        linked = bool((st.get("slack") or {}).get("connected"))
+        link = st.get("slack") or {}
+        # Slack switched off is not a link to wait for.
+        linked = slack_off(link) or bool(link.get("connected"))
         started = (st.get("revision") or {}).get("started") or ""
         if (up and linked and started == head) or clock() >= deadline:
             break
@@ -2965,7 +2976,8 @@ def confirm_deploy(call, head: str, *, confirm_s: float = DEPLOY_CONFIRM_S,
         return check(label, ok, hint)
     ok = need(f"bot reachable on :{bot_port()}", up, "silkworm logs may say why",
               "the bot never answered after the restart")
-    ok &= need("connected to slack", up and linked,
+    ok &= need("connected to slack" if not slack_off(st.get("slack")) else
+               "slack off (SLACK_ENABLED=0)", up and linked,
                f"not connected after {int(confirm_s)}s — silkworm logs",
                f"not connected to Slack after {int(confirm_s)}s" if up else "")
     if not up:
@@ -3287,8 +3299,9 @@ def report_outcome(call, thread: str, text: str, *, outbox: Path,
             res = direct(thread, text) or {}
         except Exception as e:                       # noqa: BLE001
             res = {"slack_error": f"{type(e).__name__}: {e}"}
-        if res.get("slack"):
-            print(f"  {Y}·{N} the bot did not take the message — posted it directly")
+        if res.get("slack") or res.get("noted"):
+            print(f"  {Y}·{N} the bot did not take the message — posted it directly"
+                  + ("" if res.get("slack") else " (a note in the thread: Slack is off)"))
             return "direct"
     try:
         box = outbox / thread.replace(":", "__")

@@ -450,6 +450,13 @@ def post(client, channel: str, text: str, refuse=()) -> dict:
         return {"ok": False, "error": "no home channel (set SILKWORM_HOME_CHANNEL)"}
     if channel.lstrip("#") in {str(r).lstrip("#") for r in refuse if r}:
         return {"ok": False, "error": f"{channel} is the board channel; not posting there"}
-    client.chat_postMessage(channel=channel, text=text, unfurl_links=False,
-                            unfurl_media=False)
-    return {"ok": True, "channel": channel}
+    resp = client.chat_postMessage(channel=channel, text=text, unfurl_links=False,
+                                   unfurl_media=False)
+    ts = ""
+    try:
+        ts = str(resp.get("ts") or "")
+    except AttributeError:
+        pass
+    # The digest is a thread of its own: its key, for the dashboard to list it.
+    return {"ok": True, "channel": channel, "ts": ts,
+            "key": f"{channel}:{ts}" if ts else ""}
