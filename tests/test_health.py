@@ -761,7 +761,7 @@ def test_health_brief_is_one_line_per_project_with_what_is_done_or_decided():
           and sent[0].endswith("_footer_"), str(len(sent[0]) if sent else 0))
     bot = (BASE / "bot.py").read_text()
     check("the sweep posts Silkworm's brief, not the model's paraphrase",
-          "brief = health_brief()" in bot and "brief=brief)" in bot)
+          "brief = health_brief()" in bot and "brief=brief," in bot)
 
 
 def _health_filing(**hs_kw):

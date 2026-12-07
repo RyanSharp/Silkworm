@@ -56,3 +56,13 @@ client = "workspace/asc.mjs"
 # This machine, checked as the pseudo-project "mini".
 [mini]
 disk = "/System/Volumes/Data"
+
+# In-app feedback (feedback.py): what people send from inside an app, shown
+# once each under Needs you in the operator's sweep. One table per project:
+# `app` names it, `ref` is the Supabase project whose public.feedback (joined
+# to profiles for the sender's name) is read as its owner, read-only, through
+# the pooler in ~/.supabase/projects/<ref>.env. Cadence or Fathom plug in the
+# same way once their apps send feedback.
+[feedback.mondays]
+app = "Mondays"
+ref = "twqhvixtqgdpwgmljnvm"

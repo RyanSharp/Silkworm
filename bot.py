@@ -43,6 +43,7 @@ import dedup
 import defer
 import delivery
 import digest
+import feedback
 import drain
 import email_ingest
 import git_guard
@@ -2912,6 +2913,11 @@ OPERATOR_NOTES = BASE_DIR / "operator_notes.md"
 #: (operator_role.Grants): what lets it act on what you said.
 OPERATOR_GRANTS = operator_role.Grants()
 OPERATOR_SWEEP_AT = os.environ.get("OPERATOR_SWEEP_AT", operator_role.DEFAULT_SWEEP_AT).strip()
+# In-app feedback the sweep shows under Needs you (feedback.py): how far each
+# project's has been shown, moved only once a sweep's message has posted; and
+# what this sweep read, by task id, from its turn's start to its post.
+FEEDBACK = feedback.Watermarks(BASE_DIR / feedback.STATE_NAME)
+SWEEP_FEEDBACK: dict = {}
 # Project health checks (health.py): once a day, HEALTH_LEAD before the
 # operator's sweep ("off" to stop), so its brief reads that morning's results;
 # a warning HEALTH_WARN_DAYS old may get a fix proposal. Where the latest
@@ -6616,11 +6622,20 @@ def execute_task(task: dict) -> None:
                 brief = "*Project health:* the brief could not be built (see the bot log)."
             # The reply is the transcript's; the brief, which it is not, is
             # the dashboard's note.
+            # New in-app feedback, listed by Silkworm under Needs you with the
+            # operator's suggestion for each; its watermark moves only once
+            # this message has posted (and, for the dashboard, been noted).
+            reply, fb_block, fb_results = sweep_feedback_block(tid, result.text)
             with localslack.quiet():
-                operator_role.post_sweep(app.client, channel, thread_ts, progress.ts,
-                                         to_mrkdwn(result.text), footer, SLACK_MSG_LIMIT,
-                                         brief=brief)
+                posted = operator_role.post_sweep(app.client, channel, thread_ts,
+                                                  progress.ts, to_mrkdwn(reply), footer,
+                                                  SLACK_MSG_LIMIT, brief=brief,
+                                                  tail=fb_block)
             threadnotes.add(BASE_DIR, f"{channel}:{thread_ts}", brief)
+            noted = (threadnotes.add(BASE_DIR, f"{channel}:{thread_ts}", fb_block)
+                     if fb_block else "")
+            advance_feedback(fb_results, posted == 1 and (noted or not fb_block))
+            SWEEP_FEEDBACK.pop(tid, None)
             task_store.update(tid, session_id=result.session_id,
                               result={"text": result.text[:4000],
                                       **costs.add_run(task_store.get(tid), turn_cost),
@@ -9388,11 +9403,55 @@ def operator_context(now: float | None = None) -> str:
         health_rows=health_rows(), health_actions=health_action)
 
 
+def sweep_feedback(tid: str, fresh: bool = False) -> list:
+    """The new in-app feedback for sweep `tid` (feedback.check), read once per
+    run and kept until its message posts. Never raises: a reader that blew up
+    is a result that says it could not check, not one that says nothing new."""
+    if fresh or tid not in SWEEP_FEEDBACK:
+        try:
+            got = feedback.check(feedback.sources(), FEEDBACK)
+        except Exception as e:
+            log.exception("operator: reading in-app feedback failed")
+            got = [{"project": "feedback", "app": "in-app", "items": [], "more": False,
+                    "error": f"the feedback check failed ({type(e).__name__})"}]
+        SWEEP_FEEDBACK[tid] = got
+    return SWEEP_FEEDBACK[tid]
+
+
+def sweep_feedback_block(tid: str, reply: str) -> tuple[str, str, list]:
+    """The sweep's reply without the operator's FEEDBACK suggestion lines, the
+    "New feedback" block made from them (or ""), sized to the room the
+    sweep's message keeps for it, and the results cut to what it shows."""
+    results = sweep_feedback(tid)
+    rest, said = feedback.split_suggestions(
+        reply, [label for label, _, _ in feedback.numbered(results)])
+    text, shown = feedback.render(results, said)
+    return rest, text, shown
+
+
+def advance_feedback(results, posted: bool) -> list:
+    """Move the feedback watermarks past what a sweep showed -- only when its
+    message posted, so one that did not shows the same items next time."""
+    if not posted:
+        log.warning("operator: the sweep did not post; its feedback shows again next time")
+        return []
+    try:
+        return FEEDBACK.advance(results)
+    except Exception:
+        log.exception("operator: could not move the feedback watermark")
+        return []
+
+
 def operator_note(task: dict | None = None) -> str:
     """The operator's system prompt: its role, then the live state."""
     note = roles.system_prompt(operator_role.ROLE, bin=SILKWORM_BIN)
     if task is not None and operator_role.is_sweep(task):
         note += "\n\n" + operator_role.SWEEP_NOTE
+        # What is new in the apps' feedback, read now, so the operator can
+        # suggest a next step for each; nothing at all when nothing is new.
+        fb = feedback.context(sweep_feedback(task.get("id") or "", fresh=True))
+        if fb:
+            note += "\n\n" + fb
     try:
         note += "\n\n" + operator_context()
     except Exception:

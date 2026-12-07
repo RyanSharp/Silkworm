@@ -31,6 +31,7 @@ live.json
 outages.json
 watchdog.json
 seen.json
+feedback.json
 snooze.json
 mocks/
 # Per-thread notes (threadnotes.py): what the bot posted outside a turn.

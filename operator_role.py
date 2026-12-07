@@ -1868,7 +1868,9 @@ SWEEP_GOAL = (
     "or research findings either way -- accepting, approving, dismissing, "
     "closing or digging on them -- dismissing or cancelling a queued, blocked, "
     "failed or running task that is not your own, releases, publishing, "
-    "trader's live configuration, deleting anything not proven redundant. Those "
+    "trader's live configuration, deleting anything not proven redundant, "
+    "acting on in-app feedback (filing it, replying to its sender, writing to "
+    "an app's database: you only suggest). Those "
     "wait for the user's word -- ask them for it. A landing that changes "
     "trader's live configuration, or publish to turn on, record as a plan "
     "entry (`{bin} ops plan --land <id>`, `--approve <id>`, `--publish "
@@ -1938,13 +1940,21 @@ def _clip_lines(text: str, limit: int) -> str:
     return "\n".join(out)[:limit]
 
 
-def compose_sweep(brief: str, reply: str, limit: int) -> str:
+def compose_sweep(brief: str, reply: str, limit: int, tail: str = "") -> str:
     """The sweep's one message: the health brief, then the operator's reply
-    (what it did, then what needs you), within `limit` chars together.
+    (what it did, then what needs you), then `tail` -- Silkworm's own block
+    under Needs you (new in-app feedback) -- within `limit` chars together.
 
-    The brief gets what the reply does not need, and at least BRIEF_SHARE of
-    the message; past that it is cut by whole lines, and the reply by
-    one_message, which keeps its end -- where the questions are."""
+    `tail` is never cut: its room is kept first (it is sized to fit, and what
+    it shows is what is marked seen). The brief gets what the reply does not
+    need, and at least BRIEF_SHARE of the rest; past that it is cut by whole
+    lines, and the reply by one_message, which keeps its end -- where the
+    questions are."""
+    tail = (tail or "").strip()
+    if tail:
+        tail = tail[:max(0, limit - 600)]
+        body = compose_sweep(brief, reply, limit - len(tail) - 2)
+        return body + "\n\n" + tail
     brief = (brief or "").strip()
     if not brief:
         return one_message(reply, limit)
@@ -1955,7 +1965,8 @@ def compose_sweep(brief: str, reply: str, limit: int) -> str:
 
 
 def post_sweep(client, channel: str, thread_ts: str, progress_ts, text: str,
-               footer: str = "", limit: int = 3800, brief: str = "") -> int:
+               footer: str = "", limit: int = 3800, brief: str = "",
+               tail: str = "") -> int:
     """Post the sweep's report into its thread as exactly one message: the
     health brief (if any), then its reply.
 
@@ -1964,7 +1975,7 @@ def post_sweep(client, channel: str, thread_ts: str, progress_ts, text: str,
     is none, or it could not be edited. Returns how many messages it posted
     or edited: 1, or 0 if Slack refused both.
     """
-    body = compose_sweep(brief, text, max(400, limit - len(footer))) + footer
+    body = compose_sweep(brief, text, max(400, limit - len(footer)), tail=tail) + footer
     if progress_ts:
         try:
             client.chat_update(channel=channel, ts=progress_ts, text=body)

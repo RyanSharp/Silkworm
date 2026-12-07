@@ -449,5 +449,5 @@ def test_review_fixes():
           'threadnotes.add(BASE_DIR, key, text, by="you")' in hp
           and hp.index('by="you"') < hp.index("handle_command(text, key, say, thread_ts)"))
     check("the operator's sweep: its reply quiet, its brief a note",
-          "with localslack.quiet():\n                operator_role.post_sweep(" in src
+          "with localslack.quiet():\n                posted = operator_role.post_sweep(" in src
           and 'threadnotes.add(BASE_DIR, f"{channel}:{thread_ts}", brief)' in src)
