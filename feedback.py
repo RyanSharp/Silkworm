@@ -362,7 +362,14 @@ def render(results, suggestions: dict | None = None,
         if res.get("error"):
             tail.append(f"Couldn't check {res['app']} feedback: "
                         f"{_one_line(res['error'], 200)}")
-    lines, used = ["*New feedback:*"], len("*New feedback:*") + sum(len(t) + 1 for t in tail)
+    def note(res):
+        return f"(more new {res['app']} feedback waits for the next sweep)"
+    # Each project that has anything new may end up with its own "waits" note,
+    # so room for every one of them is set aside before any item goes in.
+    notes = sum(len(note(r)) + 1 for r in results
+                if r.get("items") or r.get("more"))
+    lines = ["*New feedback:*"]
+    used = len(lines[0]) + sum(len(t) + 1 for t in tail) + notes
     shown = {id(r): [] for r in results}
     cut = False
     for label, res, item in numbered(results):
@@ -371,8 +378,7 @@ def render(results, suggestions: dict | None = None,
         line = (f"{label}. {item['sender']} · {res['app']}{ver} · "
                 f"{_when(item['created_at'])} — "
                 f"“{_one_line(item['body'], TEXT_MAX)}” → {_one_line(say, 200)}")
-        # Room for this line and, should anything follow, the "waits" note.
-        if cut or used + len(line) + 1 + 60 > limit:
+        if cut or used + len(line) + 1 > limit:
             cut = True
             continue
         lines.append(line)
@@ -384,7 +390,7 @@ def render(results, suggestions: dict | None = None,
         more = bool(res.get("more")) or len(items) < len(res.get("items") or ())
         out.append({**res, "items": items, "more": more})
         if more:
-            lines.append(f"(more new {res['app']} feedback waits for the next sweep)")
+            lines.append(note(res))
     return "\n".join(lines + tail)[:max(limit, 200)], out
 
 

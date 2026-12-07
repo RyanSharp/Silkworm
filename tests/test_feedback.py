@@ -375,3 +375,23 @@ def test_feedback_lines_are_not_shown_twice_on_the_dashboard():
     pre = pre[:pre.index("uploaded = ")]
     check("so does the thread list's last-reply preview",
           "feedback.split_suggestions(result.text)" in pre and "reply=None if quiet else shown" in pre)
+
+
+def test_feedback_block_keeps_failures_whole_with_several_projects_waiting():
+    F = _fb()
+    print("\nin-app feedback: a 'waits' note per project never pushes out a failure")
+    apps = ["Mondays", "Cadence Planner", "Fathom Logic Puzzles", "Silk Swing Rope Arcade"]
+    res = [{"project": a.lower(), "app": a, "more": False, "error": None,
+            "items": [_item(n, f"2026-12-01T00:00:{n:02d}+00:00", body="z" * 400)
+                      for n in range(1, 5)]} for a in apps]
+    res.append({"project": "saga", "app": "Saga", "more": False, "items": [],
+                "error": "connection refused by the Saga feedback source"})
+    for limit in range(700, 1700, 37):
+        text, shown = F.render(res, {}, limit=limit)
+        check(f"limit {limit}: within room, every project's note and the failure whole",
+              len(text) <= limit
+              and text.endswith("Couldn't check Saga feedback: "
+                                "connection refused by the Saga feedback source")
+              and all(f"(more new {a} feedback waits for the next sweep)" in text
+                      for a, r in zip(apps, shown) if r["more"]),
+              f"{len(text)}\n{text[-300:]}")
