@@ -329,3 +329,49 @@ def test_feedback_config_and_state_file():
         ["git", "check-ignore", "-q", F.STATE_NAME], cwd=BASE).returncode == 0)
     check("no credential in health.toml",
           not _re.search(r"PASSWORD|sb_secret|sbp_", (BASE / "health.toml").read_text()))
+
+
+def test_feedback_lines_are_not_shown_twice_on_the_dashboard():
+    import visualizer as V
+    print("\nin-app feedback: the dashboard shows the note, not the operator's raw FEEDBACK lines")
+    raw = "Swept.\n\n*Needs you:* nothing.\n\n- **FEEDBACK F1:** reply — thank them\nFEEDBACK F2: add to next release"
+    tdir = Path(tempfile.mkdtemp())
+    tr = tdir / "s.jsonl"
+    tr.write_text("\n".join(json.dumps(e) for e in [
+        {"type": "user", "timestamp": "t0", "message": {"content": "FEEDBACK F1: my words"}},
+        {"type": "assistant", "timestamp": "t1",
+         "message": {"content": [{"type": "text", "text": raw}]}},
+        {"type": "assistant", "timestamp": "t2",
+         "message": {"content": [{"type": "text", "text": "FEEDBACK F3: nothing else"},
+                                 {"type": "tool_use", "id": "a", "name": "Bash",
+                                  "input": {"command": "ls"}}]}},
+    ]) + "\n")
+    saved_find = V.find_transcript
+    V.find_transcript = lambda sid: tr
+    try:
+        got = V.load_transcript("s")["messages"]
+    finally:
+        V.find_transcript = saved_find
+    said = got[1]["blocks"][0]["text"]
+    check("the sweep's reply keeps its prose and loses the FEEDBACK lines",
+          "FEEDBACK" not in said and said.startswith("Swept.") and "Needs you" in said, said)
+    check("a text block that was only FEEDBACK lines is dropped, the rest of the message kept",
+          [b["type"] for b in got[2]["blocks"]] == ["tool"], str(got[2]))
+    check("the owner's own words are never touched",
+          got[0]["blocks"][0]["text"] == "FEEDBACK F1: my words", str(got[0]))
+    check("ordinary prose mentioning feedback stays",
+          V._as_shown("assistant", [{"type": "text", "text": "Feedback 2. the form"}])[0]["text"]
+          == "Feedback 2. the form")
+    viz = (BASE / "visualizer.py").read_text()
+    check("search indexes the text as shown", "_as_shown(d[\"type\"], _block_list(" in viz)
+
+    bot = (BASE / "bot.py").read_text()
+    body = bot[bot.index("        if role_name == roles.OPERATOR and operator_role.is_sweep(task):\n"
+                         "            # The sweep promises"):]
+    body = body[:body.index("            return\n")]
+    check("the sweep's task record keeps the reply without its FEEDBACK lines",
+          '"text": reply[:4000]' in body and '"text": result.text' not in body)
+    pre = bot[bot.index("quiet = task.get(\"source\") == \"defer\""):]
+    pre = pre[:pre.index("uploaded = ")]
+    check("so does the thread list's last-reply preview",
+          "feedback.split_suggestions(result.text)" in pre and "reply=None if quiet else shown" in pre)

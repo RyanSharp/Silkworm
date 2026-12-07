@@ -36,6 +36,7 @@ import shutil
 import dashowner
 import delivery
 import envfile
+import feedback
 import jsonstore
 import mocks
 import models
@@ -749,6 +750,25 @@ def _block_list(content) -> list[dict]:
     return blocks
 
 
+def _as_shown(role: str, blocks: list) -> list:
+    """An assistant message's blocks as the page shows them: the operator's
+    sweep suggestion lines ("FEEDBACK F2: reply -- why") are Silkworm's to
+    turn into the "New feedback" note, which the thread already shows, so
+    they are left out here as the Slack post leaves them out. A block that
+    was nothing else is dropped."""
+    if role != "assistant":
+        return blocks
+    out = []
+    for b in blocks:
+        if b["type"] == "text" and feedback.SUGGESTION.search(b["text"]):
+            rest, _ = feedback.split_suggestions(b["text"])
+            if not rest:
+                continue
+            b = {**b, "text": rest}
+        out.append(b)
+    return out
+
+
 #: The input field that best says what a call was about, by tool; any other
 #: tool shows its first short string field.
 TOOL_ARG_KEYS = {"Read": "file_path", "Edit": "file_path", "Write": "file_path",
@@ -988,6 +1008,7 @@ def load_transcript(session_id: str, cursor: int | None = None,
             blocks = [b for b in blocks if b["type"] != "text"]
         # Nor is what the harness says as the user: a line of its own.
         ev, blocks = _as_events(d, blocks, wakes)
+        blocks = _as_shown(d["type"], blocks)
         if ev is not None:
             messages.append({"role": "system", "ts": d.get("timestamp", ""),
                              "blocks": [], "event": ev})
@@ -1290,7 +1311,8 @@ class SearchIndex:
                     msg = d.get("message")
                     if d.get("isMeta") or not isinstance(msg, dict):
                         continue
-                    texts = [b for b in _block_list(msg.get("content")) if b["type"] == "text"]
+                    texts = [b for b in _as_shown(d["type"], _block_list(msg.get("content")))
+                             if b["type"] == "text"]
                     role = d["type"]
                     if role == "user" and texts:
                         # As load_transcript draws it: a notification, a

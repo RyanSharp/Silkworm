@@ -6601,8 +6601,14 @@ def execute_task(task: dict) -> None:
                 # A quiet check-in posts nothing (below), so it is not the
                 # thread's last reply either: the list keeps the one before.
                 quiet = task.get("source") == "defer" and result.text.strip() == defer.QUIET
+                # A sweep's FEEDBACK suggestion lines become its "New
+                # feedback" note (below); the thread list's preview is the
+                # reply without them, as Slack and the dashboard show it.
+                shown = (feedback.split_suggestions(result.text)[0]
+                         if role_name == roles.OPERATOR and operator_role.is_sweep(task)
+                         else result.text)
                 turn_cost = store.add_cost(key, result.cost_usd, result.session_id,
-                                           reply=None if quiet else result.text)
+                                           reply=None if quiet else shown)
                 uploaded = upload_outbox(app.client, outbox, channel, thread_ts, key)
             finally:
                 shutil.rmtree(outbox, ignore_errors=True)
@@ -6637,7 +6643,7 @@ def execute_task(task: dict) -> None:
             advance_feedback(fb_results, posted == 1 and (noted or not fb_block))
             SWEEP_FEEDBACK.pop(tid, None)
             task_store.update(tid, session_id=result.session_id,
-                              result={"text": result.text[:4000],
+                              result={"text": reply[:4000],
                                       **costs.add_run(task_store.get(tid), turn_cost),
                                       "cost_reported_total": result.cost_usd,
                                       "files_uploaded": uploaded})

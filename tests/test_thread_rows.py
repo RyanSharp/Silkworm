@@ -52,11 +52,15 @@ def test_reply_line_is_stored_at_turn_end():
     adds = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
             and n.func.attr == "add_cost"]
     check("every add_cost in bot.py passes the turn's reply",
-          len(adds) >= 2 and all(any(k.arg == "reply" and "result.text" in ast.unparse(k.value)
+          len(adds) >= 2 and all(any(k.arg == "reply" and ("result.text" in ast.unparse(k.value)
+                                                          or ast.unparse(k.value) == "None if quiet else shown")
                                      for k in n.keywords) for n in adds), [ast.unparse(n) for n in adds])
     src = (BASE / "bot.py").read_text()
+    # A sweep's reply is shown without its FEEDBACK suggestion lines
+    # (tests/test_feedback.py); anything else is the reply as it came.
     check("...but a quiet check-in, which posts nothing, is no reply: the list keeps the last one",
-          "reply=None if quiet else result.text" in src
+          "reply=None if quiet else shown" in src
+          and "else result.text)" in src[src.index("shown = (feedback.split_suggestions"):][:300]
           and 'quiet = task.get("source") == "defer" and result.text.strip() == defer.QUIET' in src)
 
 
