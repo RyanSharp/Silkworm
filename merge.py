@@ -64,6 +64,14 @@ BASE_FAILING = "base-failing"
 #: checkout passes, not refused. See basered.py's checkout section.
 CHECKOUT_FAILING = "checkout-failing"
 
+#: Not tried: the task's own work lands only on your approval (roles.awaits_owner),
+#: and this landing was the project's auto-merge, not you.
+OWNER_APPROVAL = "owner-approval"
+
+#: Refused before any git work: the branch carries another task's commits, and
+#: that task has not earned a landing of its own (bot.stacked_refusal).
+STACKED = "stacked"
+
 #: A landing that broke the base and whose reset back then failed: the base
 #: is left on the merged, failing tree. Needs a person, never a hold.
 RESET_FAILED = "reset-failed"

@@ -279,6 +279,80 @@ def existing(repo) -> dict:
     return out
 
 
+def _unlanded_patches(repo, base: str, ref: str) -> dict:
+    """{commit: patch id} for the commits on `ref` that `base` lacks, by
+    content -- `git cherry`'s "+" lines, so work already landed under other
+    hashes does not count. {} if git cannot say."""
+    r = _git(repo, "cherry", base, ref, timeout=60)
+    if r.returncode != 0:
+        return {}
+    shas = [ln[2:].strip() for ln in r.stdout.splitlines() if ln.startswith("+ ")]
+    if not shas:
+        return {}
+    out = {sha: "" for sha in shas}
+    try:
+        shown = subprocess.run(["git", "show", "--no-color", "--format=commit %H", *shas],
+                               cwd=str(repo), capture_output=True, timeout=60)
+        ids = subprocess.run(["git", "patch-id", "--stable"], cwd=str(repo),
+                             input=shown.stdout, capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as e:
+        log.warning("patch ids in %s: %s", repo, e)
+        return out
+    for line in ids.stdout.decode("utf-8", "replace").splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[1] in out:
+            out[parts[1]] = parts[0]
+    return out
+
+
+def stacked_on(repo, branch: str, base: str) -> dict:
+    """Which other task branches `branch` was built on top of, unlanded.
+
+    {other branch name: [short hashes of its commits found in `branch`]}.
+
+    A follow-up cut from its parent's branch rather than the base holds the
+    parent's commits, so landing the follow-up lands the parent -- whatever
+    the parent was waiting on. Matched by commit and by patch id, so a parent
+    rebased since (a refused landing rebases it) is still recognised. Only
+    the parent's commits the base lacks count: work of its that already
+    landed is nobody's concern here.
+    """
+    mine = _unlanded_patches(repo, base, branch)
+    if not mine:
+        return {}
+    my_ids = {pid: sha for sha, pid in mine.items() if pid}
+    found: dict = {}
+    full: dict = {}
+    for name, e in existing(repo).items():
+        if name == branch:
+            continue
+        # Each copy: a remote-only parent counts as much as a local one.
+        # Shared commits only count when this branch is not itself wholly
+        # inside the other: then the other was stacked on *this* one, and what
+        # they share is this branch's work. Otherwise the shared commits are
+        # the other's -- even if it has gained commits since this was cut from
+        # it (a send-back adds them), which is why a partial overlap counts.
+        whole, hits = False, []
+        for ref in e["refs"]:
+            theirs = _unlanded_patches(repo, base, ref)
+            matched = [sha if sha in mine else my_ids.get(pid) if pid else None
+                       for sha, pid in theirs.items()]
+            shared = [h for h in matched if h]
+            if not shared:
+                continue
+            their_ids = {pid for pid in theirs.values() if pid}
+            if all(sha in theirs or (pid and pid in their_ids) for sha, pid in mine.items()):
+                continue                    # stacked on this one, not under it
+            whole = whole or all(matched)
+            hits += [h[:8] for h in shared if h[:8] not in hits]
+        if hits:
+            (full if whole else found)[name] = hits
+    # A branch this one wholly contains is the one it was cut from; siblings
+    # cut from that same branch share its commits too, and naming them would
+    # blame the wrong task. They are named only when no such branch is left.
+    return full or found
+
+
 def retired(repo) -> set:
     """Every (branch, short sha) a human deliberately threw away.
 

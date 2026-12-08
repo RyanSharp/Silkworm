@@ -3048,7 +3048,9 @@ def approve_task(payload: dict) -> dict:
         # Approving says the work is fine. It does not take the step the run
         # left for you, so a task carrying one waits for that instead of
         # closing -- closing it is how tsk_fd122a33d3's release was lost.
-        if not asks:
+        # Unless the step it left was approving this very landing: Approve
+        # is that step, taken, and the landing below is what it asked for.
+        if not asks or roles.landing_ask(asks):
             done = task_store.transition(tid, tasks.DONE, said,
                                          refuse_running=tasks.RUNNING_BUSY)
         else:
@@ -7545,7 +7547,13 @@ def file_followups(task: dict, followups: list[str],
                 f"{finding}\n\n"
                 "Check it is still true before changing anything -- the review "
                 "read the tree as it was then, and main has moved since. If it "
-                "is not, say so and stop.")
+                "is not, say so and stop.\n\n"
+                # Its worktree is cut from the base (worktrees.create); this
+                # keeps the run from rebuilding on the reviewed branch by hand,
+                # which stacked_refusal would then refuse to land.
+                f"Work from the base branch, not from {task['id']}'s branch: "
+                "that task's change is not yet landed and is not this task's "
+                "to carry. If this fix needs it, say so and stop.")
         # Counted per finding rather than once for the batch: a review is the
         # other unattended producer of proposals, so it is held to the same
         # standing limit as the nightly pass -- otherwise a board too deep for
@@ -8047,8 +8055,20 @@ def resolve_review(task: dict, role_name: str, text: str,
         # hand-on of a conflict included (start_landing, rework_finished).
         land_later = verdict["ok"] and bool(ci.parse(
             (project_store.get((parent or {}).get("project") or "") or {}).get("ci_gate")))
+        # Work that lands only on your word is not landed by a review passing:
+        # tsk_eee9de228f, live order-placement code, did exactly that a second
+        # before it parked asking you to approve the landing. It waits in
+        # awaiting_approval instead, where Approve lands it.
+        owner = roles.awaits_owner(task_store.get(parent_id) or parent) \
+            if verdict["ok"] else ""
+        if owner:
+            land_later = False
+            # Through the landing gate, which refuses it (merge.OWNER_APPROVAL)
+            # and writes that refusal on the record, so the board says why.
+            land_and_record(parent_id, channel, thread_ts)
+            stranded = "review passed; it lands only when you Approve it"
         if verdict["ok"]:
-            if not land_later:           # if it is, it starts below
+            if not land_later and not owner:     # if it is, it starts below
                 # Land before completing: if the landing refuses, that is worth
                 # knowing in the same breath as the verdict rather than later.
                 outcome = land_and_record(parent_id, channel, thread_ts)
@@ -8075,6 +8095,10 @@ def resolve_review(task: dict, role_name: str, text: str,
             return False
         if stranded:
             task_state(parent_id, tasks.AWAITING_APPROVAL, stranded[:160])
+            if owner and (task_store.get(parent_id) or {}).get("state") == tasks.AWAITING_APPROVAL:
+                tell_thread(f"{channel}:{thread_ts}",
+                            f":lock: *Not landed:* {owner}. It waits in Needs you; "
+                            f"Approve lands it.")
         elif verdict["ok"]:
             # Reviewed and landed, and still possibly not finished: a run that
             # left you the release waits for it rather than reading as done.
@@ -8178,6 +8202,11 @@ def land_if_ready(task: dict, approved: bool = False) -> dict:
     unreviewed = unreviewed_role(task)
     if unreviewed:
         return never("unreviewed-role", unreviewed)
+    # Work that waits on your word to land is landed by your word alone:
+    # auto-merge is the project speaking for you, and here it may not.
+    owner = "" if approved else roles.awaits_owner(task)
+    if owner:
+        return never(merge.OWNER_APPROVAL, f"{owner}; it lands when you Approve it")
     if not landing_enabled(task) and not approved:
         return never("not-enabled", "this project does not land its own work")
     if not (proj.get("test_cmd") or "").strip():
@@ -8227,6 +8256,12 @@ def land_if_ready(task: dict, approved: bool = False) -> dict:
     if stuck:
         return {"eligible": True, "landed": False, "stage": "restore",
                 "branch": branch, "detail": stuck}
+    # Before any checkout or suite run: what else this branch would land.
+    onto = worktrees.base_ref(cwd, fetch=False, prefer=base, fallback="")
+    stacked = stacked_refusal(task, cwd, onto) if onto else ""
+    if stacked:
+        return {"eligible": True, "landed": False, "stage": merge.STACKED,
+                "branch": branch, "detail": stacked}
 
     here = worktrees.attach(cwd, task["id"], branch)
     if not here:
@@ -9115,6 +9150,64 @@ def filer_role(payload: dict) -> str:
     if operator_role.caller_is_operator(payload, OPERATOR.thread()):
         return operator_role.ROLE
     return str((payload or {}).get("caller_role") or "")
+
+
+def owner_approved(task: dict) -> bool:
+    """Whether you approved this task: Approve, which records `approve via`."""
+    return any(str(e.get("detail") or "").startswith("approve via")
+               for e in (task or {}).get("events") or [])
+
+
+def stacked_refusal(task: dict, repo, base: str) -> str:
+    """Why this branch may not land because of another task's work on it, or "".
+
+    A branch cut from another task's branch rather than the base carries that
+    task's commits, and landing it lands them -- whatever that task was
+    waiting on. trader tsk_671c3ec005, a review follow-up, could have carried
+    tsk_eee9de228f's live order-placement change to main while that task sat
+    in Needs you for exactly that approval. So the carried task must have
+    cleared every gate on its own: finished, passed its review, and not
+    waiting on your word to land (awaits_owner) nor changing live
+    configuration you have not approved -- or you approved it. Work handed on
+    to this task (a conflict rework, a refile) is this task's own.
+
+    Checked whoever asks, Approve included: approving this task is not
+    approving the one it carries, which you may never have seen.
+    """
+    found = branches.stacked_on(repo, branches.name_for(task), base)
+    for name, shas in sorted(found.items()):
+        oid = name[len(worktrees.BRANCH_PREFIX):]
+        other = task_store.get(oid)
+        if other is None:
+            why = "no task record says what it is"
+        elif ((other.get("result") or {}).get("landing") or {}).get("reworked_by") == task["id"]:
+            continue                            # handed to this task: its own work
+        elif float(other.get("created") or 0) > float(task.get("created") or 0):
+            # Filed after this one, so it cannot be what this was cut from:
+            # it was cut from this, and what they share is this task's. Git
+            # alone cannot tell once both have gained commits of their own.
+            continue
+        elif owner_approved(other):
+            continue
+        elif other.get("state") != tasks.DONE:
+            why = (f"is waiting for you ({other.get('state')})"
+                   if other.get("state") in (tasks.NEEDS_INPUT, tasks.AWAITING_APPROVAL)
+                   else f"is {other.get('state')}, not finished")
+        elif not ((other.get("result") or {}).get("review") or {}).get("ok"):
+            why = "never passed a review"
+        elif roles.awaits_owner(other):
+            why = f"lands only on your approval: {roles.awaits_owner(other)}"
+        else:
+            live = task_live_paths(other)
+            if not live:
+                continue
+            why = f"changes live configuration ({', '.join(live[:3])}) you have not approved"
+        n = len(shas)
+        return (f"{branches.name_for(task)} carries {n} commit{'s' if n != 1 else ''} "
+                f"of {name} ({', '.join(shas[:5])}), and {oid} {why}. Landing this "
+                f"would land that too, so nothing was merged. Approve or land {oid} "
+                f"first, or rebuild this branch from the base without its commits.")
+    return ""
 
 
 def task_contained(task: dict) -> tuple[bool, str]:

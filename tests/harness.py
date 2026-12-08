@@ -143,6 +143,9 @@ STAND_INS = {
     # resolve_review starts a CI-gated landing on its own thread; a test with
     # no CI-gated project never gets there.
     "start_landing": lambda: (lambda *a, **k: False),
+    # land_if_ready asks whether the branch carries another task's unapproved
+    # work; a test that cut no branch from another task's has none.
+    "stacked_refusal": lambda: (lambda *a, **k: ""),
     # live_worktree_tasks keeps the checkouts of landings under way; a test
     # that started none has none.
     "_landing_now": lambda: set(),

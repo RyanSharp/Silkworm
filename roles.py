@@ -666,6 +666,57 @@ def over_to_you(asks: dict) -> str:
             + "._")
 
 
+#: A step that asks you to let the work *land*: "Approve landing ...",
+#: "Allow the merge of ...". An approving verb, then the landing within three
+#: words of it -- so "approve deploying the Edge Function after landing" and
+#: "after this lands, run X", which are steps *after* a landing, are not.
+_LANDING_ASK = re.compile(
+    r"\s*(?:please\s+)?(?:review\s+and\s+)?(?:approve|allow|authori[sz]e|okay|ok|sign\s+off\s+on)\b:?"
+    r"(?:\s+(?!after\b|once\b|when\b)\S+){0,3}?\s+(?:landing|land|lands|merge|merging)\b",
+    re.I)
+
+#: "it lands only with the owner's approval": a landing gated on your word,
+#: said in the step's reason or in the task's goal.
+_LANDS_ON_APPROVAL = re.compile(
+    r"\b(?:land|lands|landing|landed|merge|merges|merged|merging)\b"
+    r"(?:\s+(?:it|this|only|be))*\s+"
+    r"(?:with|after|on|once|without|until|unless)\s+"
+    r"(?:(?:the\s+)?(?:owner|user)(?:['\u2019]s|s['\u2019]|s)?|your|you)\s+"
+    r"(?:explicit\s+)?(?:approv\w*|go-ahead|say-so|sign-off|OK)", re.I)
+
+
+def landing_ask(asks: dict | None) -> bool:
+    """Whether a run's needs_user step is "approve this landing".
+
+    Not a release (`release` set), and asking for the landing itself rather
+    than for something to do after it. Such a step is a precondition of the
+    merge, so a review passing must not land the work in the meantime:
+    tsk_eee9de228f, live order-placement code, landed at 15:06:18 and asked
+    for approval to land at 15:06:19.
+    """
+    asks = asks or {}
+    if not asks or asks.get("release"):
+        return False
+    return bool(_LANDING_ASK.match(asks.get("action") or "")
+                or _LANDS_ON_APPROVAL.search(asks.get("why") or ""))
+
+
+def awaits_owner(task: dict) -> str:
+    """Why a task's branch lands only on your word, or "" if it may auto-merge.
+
+    Its run handed you "approve the landing" as its step, or its goal said
+    the work lands only with the owner's approval. Either way auto-merge,
+    which is the project speaking on your behalf, has nothing to say here.
+    """
+    task = task or {}
+    asks = task.get("needs_user")
+    if landing_ask(asks):
+        return f"its run asked you to approve the landing ({asks.get('action', '')[:120]})"
+    if _LANDS_ON_APPROVAL.search(task.get("goal") or ""):
+        return "its goal says it lands only with the owner's approval"
+    return ""
+
+
 def release_is_for(release: str, project: str | None) -> bool:
     """Whether a recorded `!release` argument string releases `project`.
 
