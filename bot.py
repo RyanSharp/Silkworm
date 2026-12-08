@@ -5963,7 +5963,8 @@ def handle_prompt(event: dict, say, client) -> None:
         # The phone's notification for the reply (push.py), which Slack's own
         # used to be. Queued, never awaited: it cannot cost the turn anything.
         PUSH.reply(key, task_id, (store.get(key) or {}).get("title") or "",
-                   project=(store.get(key) or {}).get("project") or "")
+                   project=(store.get(key) or {}).get("project") or "",
+                   thread_kind=(store.get(key) or {}).get("kind") or "")
         refresh_summary(key)
 
     except ClaudeStopped:
@@ -6768,7 +6769,8 @@ def execute_task(task: dict) -> None:
             # One that parked for you has its needs-you notification instead.
             PUSH.reply(key, tid, (store.get(key) or {}).get("title") or "",
                        text=result.text, source=task.get("source"),
-                       project=task.get("project") or "")
+                       project=task.get("project") or "",
+                       thread_kind=(store.get(key) or {}).get("kind") or "")
         refresh_summary(key)
         refresh_brief(task.get("project", ""),
                       f"Task: {task.get('goal', '')[:500]}\n\n"

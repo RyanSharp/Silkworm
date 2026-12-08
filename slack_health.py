@@ -95,4 +95,6 @@ class Health:
         return {"connected": bool(self._samples and self._samples[-1]),
                 "fraction": round(self.fraction(), 3),
                 "ready": self.ready,
-                "down_for": round(now - self.down_since, 1) if self.down_since else 0.0}
+                "down_for": round(now - self.down_since, 1) if self.down_since else 0.0,
+                # Which outage: what a dismissed "not connected" alert is pinned to.
+                "down_since": self.down_since}

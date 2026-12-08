@@ -45,6 +45,7 @@ import procs
 import redaction
 import slacklinks
 import threadnotes
+import dismissals
 import threemf
 import trader_research
 import unread
@@ -455,6 +456,8 @@ def turn_health(entry: dict, live: set, written=last_write) -> dict | None:
         # No child means it can never finish; silent past the bound, it never will.
         "stalled": (not alive) or silent > STALL_AFTER_S,
         "prompt": pending.get("prompt", ""),
+        # Which turn: what a dismissed "stalled" alert is pinned to.
+        "started": started,
     }
 
 
@@ -475,7 +478,11 @@ def cost_anomaly(entry: dict) -> dict | None:
     ratio = last / median
     if ratio < 5:
         return None
-    return {"last": round(last, 4), "median": round(median, 4), "ratio": round(ratio, 1)}
+    # `n`, the turn it is about: what a dismissed cost alert is pinned to.
+    # The list keeps the last 50 turns' costs (store.py), so its length stops
+    # moving; the thread's turn count does not.
+    return {"last": round(last, 4), "median": round(median, 4), "ratio": round(ratio, 1),
+            "n": entry.get("turns") or len(costs)}
 
 
 #: The owner's read state: seen.json beside sessions.json (unread.py).
@@ -494,6 +501,54 @@ def seen_store() -> unread.Seen | None:
         if path not in _seen:
             _seen[path] = unread.Seen(path)
         return _seen[path]
+
+
+#: The alerts the owner dismissed: dismissed.json beside sessions.json (dismissals.py).
+_dismissed_lock = threading.Lock()
+_dismissed: dict = {}
+
+
+def dismissed_store() -> dismissals.Dismissals | None:
+    if not SESSIONS_FILE.exists():
+        return None
+    path = SESSIONS_FILE.with_name(dismissals.NAME)
+    with _dismissed_lock:
+        if path not in _dismissed:
+            _dismissed[path] = dismissals.Dismissals(path)
+        return _dismissed[path]
+
+
+def dismissed_now() -> dict:
+    """{alert id: fingerprint} dismissed; {} when that cannot be read (every
+    alert then shows: unknown is not "put away")."""
+    d = dismissed_store()
+    if d is None:
+        return {}
+    try:
+        return d.active()
+    except Exception as e:
+        print(f"dashboard: dismissed alerts unreadable: {e!r}", file=sys.stderr, flush=True)
+        return {}
+
+
+def dismiss_alert(payload: dict) -> dict:
+    """POST /api/dismiss: {action: "dismiss", id, fp} puts an alert away on
+    every device until its fingerprint changes; {action: "undo", id} brings
+    it back."""
+    d = dismissed_store()
+    if d is None:
+        return {"ok": False, "error": "nowhere to keep it"}
+    aid, fp = payload.get("id"), payload.get("fp", "")
+    if not isinstance(aid, str) or not aid or not isinstance(fp, str):
+        return {"ok": False, "error": "needs the alert's id and fingerprint"}
+    if payload.get("action") == "undo":
+        d.undo(aid)
+        return {"ok": True, "dismissed": dismissed_now()}
+    if payload.get("action", "dismiss") != "dismiss":
+        return {"ok": False, "error": "dismiss or undo"}
+    if not d.dismiss(aid, fp):
+        return {"ok": False, "error": d.error or "could not save"}
+    return {"ok": True, "dismissed": dismissed_now()}
 
 
 def unread_counts(entries: dict) -> dict:
@@ -652,6 +707,9 @@ def load_sessions() -> dict:
     home = operator_home()
     return {"bot_online": bool(status.get("online")), "sessions": out,
             "operator_home": home if home in entries else "",
+            # The alerts put away with their ×, {id: fingerprint}: the page
+            # leaves out each one still showing that same fingerprint.
+            "dismissed": dismissed_now(),
             "slack": status.get("slack") or {},
             # A bot answering here is not a bot running the code on disk: it
             # merges onto its own main and nothing restarts it. A bot that
@@ -2600,6 +2658,9 @@ class Handler(BaseHTTPRequestHandler):
             # A write: behind the same token, tailnet and cross-site checks
             # as every other POST, all above.
             self._json(mark_seen(payload))
+        elif url.path == "/api/dismiss":
+            # The same: a write of the owner's own state, behind every check above.
+            self._json(dismiss_alert(payload))
         elif url.path == "/api/push":
             # A test sends to every subscription before answering.
             answer = bot_call("/push", payload,
@@ -2951,7 +3012,8 @@ PAGE = r"""<!doctype html>
   .arow .ai.acc { color: var(--accent); }
   .arow b { font-weight: var(--fw-semi); min-width: 0; overflow-wrap: anywhere; }
   .arow small { grid-column: 2; min-width: 0; color: var(--muted); font-size: var(--fs-xs); overflow-wrap: anywhere; }
-  .arow button { grid-row: 1 / 3; grid-column: 3; }
+  .arow .aacts { grid-row: 1 / 3; grid-column: 3; display: flex; align-items: center; gap: var(--sp-1); }
+  .arow .ax { padding: 0 var(--sp-2); color: var(--muted); font-size: var(--fs-md); line-height: 1; }
   .events { margin: 0 0 var(--sp-25); }
   .evsum { font-family: var(--mono); font-size: var(--fs-xs); color: var(--muted); cursor: pointer; }
   .ev { display: flex; gap: var(--sp-2); align-items: baseline; font-size: var(--fs-xs);
@@ -3507,11 +3569,14 @@ PAGE = r"""<!doctype html>
   #searchresults .sg .sub { text-transform: none; letter-spacing: 0; }
   /* A deploy landed while this page was open (see "--- updates ---"). */
   #updbar { position: fixed; top: calc(10px + env(safe-area-inset-top)); left: 50%;
-            transform: translateX(-50%); z-index: 60; display: none; cursor: pointer;
-            background: var(--gold); color: var(--bg); border: 0; border-radius: var(--r-pill);
-            padding: var(--sp-2) var(--sp-4); font: inherit; font-weight: var(--fw-semi);
-            min-height: var(--tap, 36px); box-shadow: var(--el-3); white-space: nowrap; }
-  #updbar.on { display: block; }
+            transform: translateX(-50%); z-index: 60; display: none; align-items: center;
+            background: var(--gold); color: var(--bg); border-radius: var(--r-pill);
+            box-shadow: var(--el-3); white-space: nowrap; }
+  #updbar button { background: transparent; color: inherit; border: 0; font: inherit; cursor: pointer;
+                   min-height: var(--tap, 36px); }
+  #updbar .updgo { padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4); font-weight: var(--fw-semi); }
+  #updbar .updx { padding: 0 var(--sp-3); min-width: var(--tap, 36px); font-size: var(--fs-md); }
+  #updbar.on { display: flex; }
   #toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
            background: var(--sunken); border: 1px solid var(--gold); color: var(--ink);
            border-radius: var(--r-md); padding: var(--sp-2) var(--sp-4); font-size: var(--fs-md); display: none; z-index: 30; }
@@ -4583,6 +4648,7 @@ PAGE = r"""<!doctype html>
     #inboxalerts .arow:last-child { border-bottom: 1px solid var(--bad-line); }
     #inboxalerts .arow.warn:last-child { border-bottom-color: var(--warn-line); }
     #inboxalerts .arow button { min-height: 36px; padding: 0 var(--sp-3); font-size: var(--fs-md); }
+    #inboxalerts .arow .ax { min-width: var(--tap); min-height: var(--tap); padding: 0; }
     .arow { grid-template-columns: var(--sp-5) minmax(0, 1fr) auto; }
 
     /* the tab bar: the sections, at the bottom, clear of the home indicator */
@@ -5011,7 +5077,7 @@ PAGE = r"""<!doctype html>
 <div id="taskgrip" class="grip" role="separator" aria-orientation="vertical" aria-label="Resize the task list" title="Drag to resize · double-click to reset" tabindex="0"></div>
 <div id="ctxmenu" role="menu" aria-label="Actions"></div>
 <div id="toast"></div>
-<button id="updbar" type="button" onclick="applyUpdate()">Updated — tap to reload</button>
+<div id="updbar" role="status"><button class="updgo" type="button" onclick="applyUpdate()">Updated — tap to reload</button><button class="updx" type="button" onclick="dismissUpdate()" aria-label="Dismiss" title="Not now: reload later">×</button></div>
 <div id="fxlayer" aria-hidden="true"></div>
 <div id="ptr" aria-hidden="true"><i></i></div>
 <div id="moresheet" role="dialog" aria-label="More" onclick="if(event.target.id==='moresheet')closeMoreSheet()">
@@ -5682,6 +5748,9 @@ function toast(msg, ms, opts) {
   t.style.display = opts.undo ? "flex" : "block";
   if (moving() && t.classList) { void t.offsetWidth; t.classList.add("show"); unstick(t); }
   toast.timer = setTimeout(() => hideToast(t), ms || 2500);
+  // Tapped: gone now rather than when its time is up. Not one with an Undo:
+  // a stray tap would take the Undo's window away.
+  t.onclick = opts.undo ? null : () => hideToast(t);
 }
 function hideToast(t) {
   clearTimeout(toast.timer);
@@ -5885,6 +5954,7 @@ function showUnreadTotal(sessions) {
   const n = unreadConversations(sessions) + needsYouCount();
   const title = (n ? `(${n}) ` : "") + BASE_TITLE;
   if (document.title !== title) document.title = title;
+  settleNotifications();
   if (n === badgeShown) return n;
   badgeShown = n;
   const nav = typeof navigator !== "undefined" ? navigator : null;
@@ -5894,6 +5964,47 @@ function showUnreadTotal(sessions) {
     else if (!n && nav && nav.setAppBadge) Promise.resolve(nav.setAppBadge(0)).catch(() => {});
   } catch (e) { /* no badge here: the title still says it */ }
   return n;
+}
+// The phone's notifications, cleared as what they were about is dealt with,
+// so the notification centre never holds what the dashboard has already
+// shown: a thread's (tag thread-<key>) once it is read here or anywhere
+// (seen.json); a task's (task-<id>) once it is off Needs you; everything
+// else -- a landing refused, a deploy, the digest, a health failure (on Needs
+// you, with its own Later), the quiet-hours summary -- once this page has
+// been on screen, where all of it is. Run on each poll while the page shows.
+// Only as of what was read after the notification came (its timestamp): a
+// list or inbox read before it cannot say it was dealt with. The rest wait
+// for the page to have the owner's focus, not just to be on screen.
+function notificationSettled(tag, at) {
+  tag = String(tag || "");
+  at = Number(at) || Date.now();
+  if (tag.startsWith("thread-")) {
+    if (!lastSessions || listAt < at) return false;
+    const s = lastSessions.find(x => x.key === tag.slice(7));
+    return !!s && !(unreadOf(s) > 0);
+  }
+  if (tag.startsWith("task-")) {
+    if (!inboxData || needInboxAt < at) return false;
+    const id = tag.slice(5);
+    return !inboxItems(inboxData).some(it => it.id === id && notGone(it));
+  }
+  return typeof document.hasFocus !== "function" || document.hasFocus();
+}
+let settlingNotes = false;
+async function settleNotifications() {
+  if (settlingNotes || !visible()) return 0;
+  const nav = typeof navigator !== "undefined" ? navigator : null;
+  if (!nav || !nav.serviceWorker || !nav.serviceWorker.getRegistration) return 0;
+  settlingNotes = true;
+  let closed = 0;
+  try {
+    const reg = await nav.serviceWorker.getRegistration();
+    if (!reg || !reg.getNotifications) return 0;
+    for (const n of await reg.getNotifications())
+      if (notificationSettled(n.tag, n.timestamp)) { n.close(); closed++; }
+  } catch (e) { /* none to close here */ }
+  finally { settlingNotes = false; }
+  return closed;
 }
 // Read: the open thread, shown at its bottom, on a page someone is looking
 // at. Says so to the mini with the newest message drawn (by the transcript's
@@ -6098,7 +6209,7 @@ async function loadList() {
   freshAges(data);
   document.getElementById("botdot").className = data.bot_online ? "on" : "";
   document.getElementById("botdot").title = data.bot_online ? "bot online" : "bot offline";
-  renderAlerts(data.sessions, data.slack, data.revision);
+  renderAlerts(data.sessions, data.slack, data.revision, data.dismissed);
   refreshTaskBadge();
   lastSessions = data.sessions;
   operatorHome = data.operator_home || "";
@@ -8153,7 +8264,9 @@ function alertParts(sessions, slack, revision) {
   const rows = [];
   if (stale) {
     const behind = revision.state === "stale", n = revision.behind || 0;
-    rows.push({kind: "deploy", sev: behind ? "bad" : "warn", icon: "⚠",
+    // Pinned to what main is now: a dismissed one comes back when more lands.
+    rows.push({kind: "deploy", id: "deploy", fp: `${revision.state}:${revision.head || ""}:${revision.started || ""}`,
+      sev: behind ? "bad" : "warn", icon: "⚠",
       title: behind ? `Running code is ${n ? `${n} commit${n === 1 ? "" : "s"} ` : ""}behind main`
                     : "Running revision unknown",
       sub: (behind && revision.started && revision.head
@@ -8161,16 +8274,23 @@ function alertParts(sessions, slack, revision) {
         : revision.message || "running revision unknown") + " · deploys once nothing is running",
       act: {label: "Deploy…", cls: "act", run: "deploy", arg: ""}});
   }
-  if (down) rows.push({kind: "slack", sev: "bad", icon: "⚠",
+  if (down) rows.push({kind: "slack", id: "slack", fp: String(slack.down_since || "down"), sev: "bad", icon: "⚠",
     title: "Not connected to Slack" + (slack.down_for ? " · " + dur(slack.down_for) : ""),
     sub: "restarting itself", act: null});
-  for (const s of stalled) rows.push({kind: "stalled", sev: "warn", icon: "⏸",
+  for (const s of stalled) rows.push({kind: "stalled", id: "stalled:" + s.key, fp: s.turn.started || "",
+    sev: "warn", icon: "⏸",
     title: s.title || s.key, sub: `${(s.kind || "thread") === "task" ? "task run · " : ""}stalled · silent ${dur(silence(s.turn))}`,
     act: {label: "Open", cls: "ghost", run: "open", arg: s.key}});
-  for (const s of pricey) rows.push({kind: "cost", sev: "warn", icon: "$", acc: true,
+  for (const s of pricey) rows.push({kind: "cost", id: "cost:" + s.key, fp: String(s.cost_flag.n || s.cost_flag.last),
+    sev: "warn", icon: "$", acc: true,
     title: `${s.title || s.key} · ${s.cost_flag.ratio}× usual`, sub: `cost per turn ${s.cost_flag.ratio}× its usual`,
     act: {label: "Spend", cls: "ghost", run: "spend", arg: s.key}});
-  return rows;
+  // Put away with its × (on any device: dismissed.json, on the mini) and still
+  // the same occurrence: left out. A new one -- more on main, another turn
+  // stalled or costly -- has a new fingerprint and shows; one that cleared
+  // is simply not here.
+  const away = alertsAway();
+  return rows.filter(r => !(r.id in away && away[r.id] === r.fp));
 }
 // The line's words: the first alert's own, then the rest counted by kind.
 function alertSummary(rows) {
@@ -8183,9 +8303,10 @@ function alertSummary(rows) {
   return said.length ? `<b>${esc(said[0])}</b>${said.slice(1).map(p => " · " + esc(p)).join("")}` : "";
 }
 function alertRowsHtml(rows) {
-  return rows.map(a => `<div class="arow ${a.sev}" data-alert="${a.kind}"><span class="ai ${a.acc ? "acc" : a.sev}" aria-hidden="true">${
-    a.icon}</span><b>${esc(a.title)}</b><small>${esc(a.sub)}</small>${a.act
-    ? `<button class="${a.act.cls}" onclick="alertAct('${a.act.run}', '${esc(a.act.arg)}')">${esc(a.act.label)}</button>` : ""}</div>`).join("");
+  return rows.map(a => `<div class="arow ${a.sev}" data-alert="${a.kind}" data-aid="${esc(a.id || "")}"><span class="ai ${a.acc ? "acc" : a.sev}" aria-hidden="true">${
+    a.icon}</span><b>${esc(a.title)}</b><small>${esc(a.sub)}</small><span class="aacts">${a.act
+    ? `<button class="${a.act.cls}" onclick="alertAct('${a.act.run}', '${esc(a.act.arg)}')">${esc(a.act.label)}</button>` : ""}${
+    a.id ? `<button class="ghost ax" data-aid="${esc(a.id)}" data-fp="${esc(a.fp || "")}" onclick="dismissAlert(this)" title="Dismiss until it changes" aria-label="Dismiss">×</button>` : ""}</span></div>`).join("");
 }
 function alertLine(rows, open) {
   if (!rows.length) return "";
@@ -8195,7 +8316,26 @@ function alertLine(rows, open) {
     alertSummary(rows)}</span><span class="achev" aria-hidden="true">›</span></button><div class="alist" id="alist"${
     open ? "" : " hidden"}>${alertRowsHtml(rows)}</div>`;
 }
-function renderAlerts(sessions, slack, revision) {
+// {alert id: fingerprint} put away, as /api/sessions last said (dismissals.py).
+let dismissedAlerts = {};
+// A × or Undo pressed here: id -> {fp (null for Undo), until}. It wins over
+// the mini's map until its POST is answered and a poll after that has had
+// time to carry it -- a poll already on its way when it was pressed would
+// otherwise bring the row back (or take it away again) for a few seconds.
+const alertPending = new Map();
+const ALERT_PENDING_MS = 8000;
+function alertsAway() {
+  const out = {...dismissedAlerts}, now = Date.now();
+  for (const [id, p] of alertPending) {
+    if (p.until && now > p.until) { alertPending.delete(id); continue; }
+    if (p.fp === null) delete out[id]; else out[id] = p.fp;
+  }
+  return out;
+}
+let alertInputs = null;
+function renderAlerts(sessions, slack, revision, dismissed) {
+  if (dismissed && typeof dismissed === "object") dismissedAlerts = dismissed;
+  alertInputs = [sessions, slack, revision];
   const had = alertList.length;
   alertList = alertParts(sessions, slack, revision);
   // All gone: the next ones arrive shut. (Asked open before the first read --
@@ -8220,6 +8360,47 @@ function drawAlerts() {
     }
     alertsMore(rows);
   }
+}
+// ×: away at once here, and on every device once the mini has it -- until
+// the alert changes (its fingerprint) or clears. Undo brings it back.
+async function dismissAlert(el) {
+  const id = el.dataset.aid, fp = el.dataset.fp || "";
+  const mine = {fp, until: 0};
+  alertPending.set(id, mine);
+  if (alertInputs) renderAlerts(...alertInputs);
+  let r = null;
+  try {
+    r = await (await fetch("/api/dismiss", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({action: "dismiss", id, fp})})).json();
+  } catch (e) { r = null; }
+  if (r && r.ok && r.dismissed && typeof r.dismissed === "object") dismissedAlerts = r.dismissed;
+  if (alertPending.get(id) === mine) mine.until = Date.now() + ALERT_PENDING_MS;
+  if (!r || !r.ok) {
+    if (alertPending.get(id) === mine) alertPending.delete(id);
+    const back = {...dismissedAlerts}; delete back[id]; dismissedAlerts = back;
+    if (alertInputs) renderAlerts(...alertInputs);
+    toast("Not dismissed: " + ((r && r.error) || "the dashboard did not answer"), 4000, {bad: true});
+    return false;
+  }
+  toast("Dismissed until it changes", UNDO_MS, {undo: () => undismissAlert(id)});
+  return true;
+}
+async function undismissAlert(id) {
+  const mine = {fp: null, until: 0};
+  alertPending.set(id, mine);
+  if (alertInputs) renderAlerts(...alertInputs);
+  let r = null;
+  try {
+    r = await (await fetch("/api/dismiss", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({action: "undo", id, fp: ""})})).json();
+  } catch (e) { r = null; }
+  if (r && r.ok && r.dismissed && typeof r.dismissed === "object") dismissedAlerts = r.dismissed;
+  if (alertPending.get(id) === mine) {
+    if (r && r.ok) mine.until = Date.now() + ALERT_PENDING_MS;
+    else alertPending.delete(id);
+  }
+  if (alertInputs) renderAlerts(...alertInputs);
+  if (!r || !r.ok) toast("Not brought back: " + ((r && r.error) || "the dashboard did not answer"), 4000, {bad: true});
 }
 function alertsMore(el) {
   el.classList.toggle("more", el.scrollHeight - el.scrollTop - el.clientHeight > 4);
@@ -13462,6 +13643,14 @@ if (typeof location !== "undefined"
 // anything, else behind a banner -- and a draft in the composer comes along.
 const PAGE_BUILD = "__BUILD__";
 const UPDATED_TO = "silkworm-updated-to", DRAFT_KEY = "silkworm-draft";
+const UPDATE_DISMISSED = "silkworm-update-dismissed";
+// The banner's ×: away until a newer build is served, or the page is reloaded.
+function dismissUpdate() {
+  const s = store();
+  if (s && servedBuild) s.setItem(UPDATE_DISMISSED, servedBuild);
+  const bar = document.getElementById("updbar");
+  if (bar) bar.classList.remove("on");
+}
 // Nobody touched the page for this long: reloading it takes nothing from them.
 const UPDATE_IDLE_MS = 20000;
 // How long a reload waits after noticing, so whatever brought the app back --
@@ -13512,6 +13701,11 @@ function noticeBuild(b) {
   const again = s && s.getItem(UPDATED_TO) === b;
   const bar = document.getElementById("updbar");
   const idle = () => !midTask() && !draftText() && Date.now() - lastTouch >= UPDATE_IDLE_MS;
+  // Dismissed (×) for this build on this device: the next build asks again.
+  // Kept here (this tab's sessionStorage, as UPDATED_TO), not on the mini: it
+  // is this page that is out of date. Like the banner itself, a dismissed
+  // build is not reloaded onto by itself; a manual reload or the next build does.
+  if (s && s.getItem(UPDATE_DISMISSED) === b) { bar.classList.remove("on"); return; }
   if (again || bar.classList.contains("on") || !idle()) { bar.classList.add("on"); return; }
   if (!first) return;          // already waiting to reload for this build
   setTimeout(() => {

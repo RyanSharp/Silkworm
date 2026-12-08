@@ -2120,7 +2120,7 @@ def test_push_settings_suppress_by_project_and_kind():
     m_health = push.health_message({"project": "saga", "check": "ci", "summary": "main is red",
                                     "fingerprint": "f1"}, {"id": "tsk_h"})
     m_land = push.landing_message({"id": "tsk_l", "project": "cadence", "title": "Land me"},
-                                  {"landed": True, "stage": "landed", "head": "abc"})
+                                  {"landed": False, "stage": "rebase", "head": "abc"})
     m_deploy = push.deploy_message(":rocket: Deployed: the bot is running `abc`.\nLog: x", "", "D1:2.2")
     check("each message knows its kind and project",
           [(m["kind"], m["project"]) for m in (m_need, m_reply, m_health, m_land, m_deploy)]

@@ -574,6 +574,8 @@ def needs_you(rec: dict | None) -> dict | None:
     state = rec.get("state")
     if state not in NEEDS_YOU or not rec.get("id"):
         return None
+    if not actionable(rec):
+        return None
     label = NEEDS_YOU[state]
     project = rec.get("project") or ""
     health = rec.get("source") == "health"
@@ -585,6 +587,28 @@ def needs_you(rec: dict | None) -> dict | None:
             "task": rec["id"], "state": state,
             "kind": "health" if health else "needs_you", "project": project,
             "signals": _ref_signals(rec.get("source_ref")) if health else []}
+
+
+def actionable(rec: dict, lookup=None) -> bool:
+    """Whether a task in a needs-you state is the owner's to move now. Not one
+    approved and held while its base (or checkout) fails its tests, nor one
+    waiting on other tasks still open: Needs you lists those under FYI, and
+    they move without the owner. Its own notification comes once it is free
+    -- or never, if it lands by itself.
+
+    `blocked_on` outlives what it named (a finished review stays listed, so
+    the task is not reviewed twice): only a blocker `lookup` finds still open
+    counts, as inbox._open_blockers counts them. Without a lookup, none does."""
+    held = rec.get("held_base") or rec.get("held_checkout")
+    if isinstance(held, dict) and held.get("approved"):
+        return False
+    if lookup is None:
+        return True
+    for b in rec.get("blocked_on") or ():
+        other = lookup(b) or {}
+        if other and other.get("state") not in tasks.TERMINAL:
+            return False
+    return True
 
 
 def _ref_signals(ref) -> list[str]:
@@ -639,9 +663,14 @@ def landing_message(task: dict, outcome: dict) -> dict | None:
     Not for one still under way, nor a project that does not land."""
     task, outcome = task or {}, outcome or {}
     stage = outcome.get("stage") or ""
-    if not task.get("id") or stage in ("not-enabled", "in-progress"):
+    if not task.get("id") or stage in QUIET_LANDINGS:
         return None
     landed = bool(outcome.get("landed"))
+    if landed:
+        # Landed is the outcome asked for: nothing to do. It is in the task's
+        # thread and the digest; 37 of the 48 landing pushes in the week to
+        # 2026-12-07 said only this.
+        return None
     project = task.get("project") or ""
     head = "Landed" if landed else f"Landing refused ({stage or 'unknown'})"
     return {"title": _line(f"{head} · {project}" if project else head, TITLE_MAX),
@@ -650,7 +679,15 @@ def landing_message(task: dict, outcome: dict) -> dict | None:
             "tag": f"land-{task['id']}",
             # The same refusal again (a retry refused alike) is not news.
             "dedupe": f"land:{task['id']}:{outcome.get('head') or ''}:{stage}:{landed}",
+            # Read again after the settle: a refusal the bot sends back by
+            # itself (a first rebase conflict) has moved the task on.
+            "settle_task": task["id"], "settle_state": task.get("state") or "",
             "kind": "results", "project": project}
+
+
+#: Landings that end with nothing for the owner to do: not a landing project,
+#: one still going, or one whose work was already on its base.
+QUIET_LANDINGS = ("not-enabled", "in-progress", "nothing-to-land")
 
 
 def deploy_message(text: str, project: str = "", key: str = "") -> dict | None:
@@ -694,7 +731,7 @@ def summary_message(held: list[dict]) -> dict | None:
 
 
 def reply_message(key: str, task_id: str, title: str = "", text: str = "",
-                  source: str = "", project: str = "") -> dict | None:
+                  source: str = "", project: str = "", thread_kind: str = "") -> dict | None:
     """The notification a finished reply in thread `key` sends, or None.
 
     Never for a scheduled check that found nothing (defer.QUIET): a watch
@@ -706,6 +743,10 @@ def reply_message(key: str, task_id: str, title: str = "", text: str = "",
         return None
     if source == tasks.WAKE_SOURCE and (text or "").strip() == defer.QUIET:
         return None
+    if thread_kind == "task":
+        # A task run's thread: its narration, not a conversation. What it
+        # needs from the owner comes as its needs-you notification.
+        return None
     return {"title": "Silkworm replied",
             "body": _line(title or "in your conversation", BODY_MAX),
             "url": f"/?thread={key}",
@@ -714,10 +755,22 @@ def reply_message(key: str, task_id: str, title: str = "", text: str = "",
             "kind": "reply", "project": project or ""}
 
 
+def tag_for(msg: dict) -> str:
+    """The notification's tag: one per item, so a newer notification about
+    the same thing replaces the older on the phone instead of piling up. Its
+    own when it has one, else one made from where it opens."""
+    tag = str(msg.get("tag") or "").strip()
+    if tag:
+        return tag[:64]
+    return "url-" + hashlib.sha1(str(msg.get("url") or "/").encode()).hexdigest()[:12]
+
+
 def wire(msg: dict) -> bytes:
-    """What the service worker receives: only what it shows and opens."""
-    return json.dumps({k: msg[k] for k in ("title", "body", "url", "tag") if k in msg},
-                      separators=(",", ":")).encode()
+    """What the service worker receives: only what it shows and opens. Every
+    one carries a tag (tag_for)."""
+    out = {k: msg[k] for k in ("title", "body", "url") if k in msg}
+    out["tag"] = tag_for(msg)
+    return json.dumps(out, separators=(",", ":")).encode()
 
 
 # --- sending -----------------------------------------------------------------------
@@ -768,9 +821,9 @@ class Notifier:
             log.exception("push: could not queue a notification for a task move")
 
     def reply(self, key: str, task_id: str, title: str = "", text: str = "",
-              source: str = "", project: str = "") -> None:
+              source: str = "", project: str = "", thread_kind: str = "") -> None:
         try:
-            msg = reply_message(key, task_id, title, text, source, project)
+            msg = reply_message(key, task_id, title, text, source, project, thread_kind)
             if msg:
                 self._enqueue(msg)
         except Exception:
@@ -781,7 +834,7 @@ class Notifier:
         deploy_message. Never raises."""
         try:
             if msg:
-                self._enqueue(dict(msg))
+                self._enqueue(dict(msg, at=msg.get("at") or time.time()))
         except Exception:
             log.exception("push: could not queue a notification")
 
@@ -831,12 +884,14 @@ class Notifier:
     def deliver(self, msg: dict) -> dict:
         """Send one notification to every subscription. Returns counts."""
         out = {"sent": 0, "pruned": 0, "failed": 0, "skipped": ""}
-        if msg.get("task") and self.current is not None:
+        tid = msg.get("task") or msg.get("settle_task")
+        if tid and self.current is not None:
             wait = (msg.get("at") or 0) + self.settle - time.time()
             if wait > 0:
                 time.sleep(wait)
-            now = self.current(msg["task"]) or {}
-            if now.get("state") != msg.get("state"):
+            now = self.current(tid) or {}
+            want = msg.get("state") if msg.get("task") else msg.get("settle_state")
+            if now.get("state") != want or (msg.get("task") and not actionable(now, self.current)):
                 out["skipped"] = "moved on"
                 return out
         settings = self.store.settings()

@@ -221,7 +221,7 @@ def test_revision_drift():
 
     viz = (BASE / "visualizer.py").read_text()
     check("the dashboard passes it to the alert bar",
-          "renderAlerts(data.sessions, data.slack, data.revision)" in viz)
+          "renderAlerts(data.sessions, data.slack, data.revision, data.dismissed)" in viz)
     check("and alerts on anything that is not current",
           'revision.state !== "current"' in viz)
 

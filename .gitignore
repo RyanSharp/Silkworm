@@ -36,3 +36,4 @@ snooze.json
 mocks/
 # Per-thread notes (threadnotes.py): what the bot posted outside a turn.
 notes/
+dismissed.json
