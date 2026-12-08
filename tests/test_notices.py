@@ -325,6 +325,18 @@ const REV = head => ({state: "stale", behind: 2, head, started: "0ea27a9c11"});
   N.setInbox({sections: [{name: "decide", items: []}]});
   await N.settleNotifications();
   out.allDealt = notes.filter(n => !n.closed).map(n => n.tag);
+  // Later: the task leaves the sections for `snoozed` -- off Needs you, so its
+  // notification goes, though the inbox still carries the item.
+  const snz = note("task-tsk_s");
+  const sItem = {id: "tsk_s", kind: "approval", state: "awaiting_approval"};
+  N.setInbox({sections: [{name: "decide", items: [sItem]}], snoozed: []});
+  N.setRead(Date.now());
+  await N.settleNotifications();
+  out.snoozeBefore = snz.closed;
+  N.setInbox({sections: [{name: "decide", items: []}], snoozed: [Object.assign({snooze: {until: "change"}}, sItem)]});
+  N.setRead(Date.now());
+  await N.settleNotifications();
+  out.snoozeAfter = snz.closed;
   // The badge clears when nothing is left, through the same path.
   N.setNeed(2); N.showUnreadTotal([{key: "C1:2.0", kind: "thread", unread: 0}]);
   N.setNeed(0); N.showUnreadTotal([{key: "C1:2.0", kind: "thread", unread: 0}]);
@@ -425,6 +437,8 @@ def test_notifications_clear_when_what_they_were_about_is_dealt_with():
           "deploy" in o["unfocused"], str(o["unfocused"]))
     check("an unread thread's and a task still on Needs you stay until dealt with -- then go",
           o["allDealt"] == ["thread-C9:9.9"], str(o["allDealt"]))
+    check("a task's notification stays while it is on Needs you, and closes once Later moves it to snoozed",
+          o["snoozeBefore"] is False and o["snoozeAfter"] is True, f'{o["snoozeBefore"]} {o["snoozeAfter"]}')
     check("the app badge is set, and cleared when nothing is left", 2 in o["badges"]
           and o["badges"][-1] == "clear" and o["badges"].index(2) < len(o["badges"]) - 1, str(o["badges"]))
 
