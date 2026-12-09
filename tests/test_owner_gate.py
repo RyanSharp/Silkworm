@@ -523,3 +523,32 @@ def test_review_follow_ups_start_from_the_base():
     create = create[create.index("def create("):create.index("def attach(")]
     check("an isolated task's worktree is cut from base_ref, never from another branch",
           'base = base_ref(repo, fetch, prefer=base)' in create)
+
+
+def test_a_follow_up_carrying_live_order_code_is_refused_whatever_the_goal_says():
+    """trader's order-placement code is on LIVE_CONFIG: a parent that changed
+    LiveRunner is refused by which files it changed, even when neither its
+    goal nor a needs_user step asked for your approval."""
+    import tasks as T
+    repo, g = _repo()
+    g("checkout", "-q", "-b", "silkworm/tsk_par")
+    (repo / "trader" / "runner").mkdir(parents=True)
+    _commit(repo, g, "trader/runner/live.py", "class LiveRunner: moc = True\n")
+    g("checkout", "-q", "-b", "silkworm/tsk_kid")
+    _commit(repo, g, "early.py", "early closes\n")
+    g("checkout", "-q", "main")
+    store = T.TaskStore(Path(tempfile.mkdtemp()) / "t.json")
+    scope = {"cwd": str(repo)}
+    store.create("Send closing orders as MOC", id="tsk_par", project="trader",
+                 role="implementor", scope=scope)
+    store.transition("tsk_par", T.RUNNING)
+    store.transition("tsk_par", T.DONE, "Review passed")
+    store.update("tsk_par", result={"review": {"ok": True, "summary": "fine"}})
+    store.create("From review: early closes", id="tsk_kid", project="trader",
+                 role="implementor", scope=scope)
+    store.update("tsk_kid", verified=True)
+    attached = []
+    r = _gate(store, attached)(store.get("tsk_kid"))
+    check("a follow-up carrying an unapproved LiveRunner change is refused",
+          r.get("stage") == "stacked" and not attached
+          and "trader/runner/live.py" in r.get("detail", ""), repr(r))

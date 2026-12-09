@@ -1258,7 +1258,8 @@ on anything not `done`; start a release; switch publish on (it
 cannot push either); change trader's settings, or land a trader branch that
 touches its live configuration (`scripts/paper_trade.py`, `trader/config.py`,
 `trader/research/deployed_universe.py`, `data/research/liquid_universe.json`,
-`ops/`, `.env`); or drop a branch it has not proven redundant. Each refusal
+`ops/`, `.env`, and the code that places live orders: `trader/runner/`,
+`trader/brokers/`, `trader/risk/`, `scripts/clear_pending_orders.py`); or drop a branch it has not proven redundant. Each refusal
 names the approval that lifts it. You give one with your own Slack message:
 
 ```text

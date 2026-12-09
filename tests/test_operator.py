@@ -96,6 +96,38 @@ def test_operator_contained_detects_rebased_equivalents():
           O.live_paths_touched(repo, "silkworm/nope", "main", ("ops/",)) == ["ops/"])
 
 
+def test_trader_live_order_code_counts_as_live_configuration():
+    import operator_role as O
+    print("\ntrader's order-placement code is live configuration, renames included")
+    repo = Path(tempfile.mkdtemp()) / "trader"
+    repo.mkdir()
+    (repo / "trader" / "runner").mkdir(parents=True)
+    (repo / "trader" / "brokers").mkdir()
+    (repo / "trader" / "runner" / "live.py").write_text("class LiveRunner:\n    pass\n" * 20)
+    (repo / "trader" / "brokers" / "ibkr.py").write_text("def place(): pass\n")
+    (repo / "trader" / "research").mkdir()
+    (repo / "trader" / "research" / "lab.py").write_text("x = 1\n")
+    _op_git(repo, "init", "-q", "-b", "main")
+    _op_git(repo, "add", "-A"); _op_git(repo, "commit", "-qm", "base")
+    live = O.LIVE_CONFIG["trader"]
+    for branch, change, expect in (
+            ("silkworm/tsk_run", lambda: (repo / "trader/runner/live.py").write_text("moc\n"),
+             ["trader/runner/live.py"]),
+            ("silkworm/tsk_brk", lambda: (repo / "trader/brokers/ibkr.py").write_text("x\n"),
+             ["trader/brokers/ibkr.py"]),
+            ("silkworm/tsk_lab", lambda: (repo / "trader/research/lab.py").write_text("y\n"),
+             []),
+            ("silkworm/tsk_mv", lambda: _op_git(repo, "mv", "trader/runner/live.py",
+                                                "trader/live.py"),
+             ["trader/runner/live.py"])):
+        _op_git(repo, "checkout", "-qb", branch, "main")
+        change()
+        _op_git(repo, "commit", "-qam", branch)
+        hit = O.live_paths_touched(repo, branch, "main", live)
+        check(f"{branch}: live paths {expect}", hit == expect, str(hit))
+    _op_git(repo, "checkout", "-q", "main")
+
+
 def test_operator_accept_is_refused_until_approved_once():
     import tasks as T
     print("\nthe operator: accepting a proposal is refused, until you approve that one, once")

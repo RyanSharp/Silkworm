@@ -144,11 +144,18 @@ GRANT_VAR = "SILKWORM_USER_GRANT"
 DECIDED_BY = "user via operator"
 
 #: Per project, the paths that are its live configuration: a branch touching
-#: one of these is not the operator's to land. Prefixes end in "/".
+#: one of these is not the operator's to land, and a branch carrying one
+#: lands only on your approval. Prefixes end in "/". For trader that is its
+#: settings and also the code that places live orders -- the runners
+#: (LiveRunner, PaperRunner), the broker adapters that submit them, the risk
+#: manager that sizes and halts them, and the script that cancels them -- so
+#: the gate rests on which files changed, not on how a goal is worded.
 LIVE_CONFIG = {
     "trader": ("scripts/paper_trade.py", "trader/config.py",
                "trader/research/deployed_universe.py",
-               "data/research/liquid_universe.json", "ops/", ".env"),
+               "data/research/liquid_universe.json", "ops/", ".env",
+               "trader/runner/", "trader/brokers/", "trader/risk/",
+               "scripts/clear_pending_orders.py"),
 }
 
 #: /projects actions that only read.
@@ -1600,7 +1607,9 @@ def live_paths_touched(repo, branch: str, base: str, prefixes) -> list[str]:
         return []
     # base...branch: what the branch changed since it forked, in one call, so
     # there is one way for git to fail and it fails closed.
-    code, out = _git(repo, "diff", "--name-only", f"{base}...{branch}")
+    # --no-renames: a file moved out of a live path counts by its old name
+    # too, or a rename would carry it past the check.
+    code, out = _git(repo, "diff", "--name-only", "--no-renames", f"{base}...{branch}")
     if code:
         return list(prefixes)
     hit = []
