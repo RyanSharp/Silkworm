@@ -9158,6 +9158,69 @@ def owner_approved(task: dict) -> bool:
                for e in (task or {}).get("events") or [])
 
 
+def run_windows(task: dict, now: float | None = None) -> list:
+    """[(start, end)] of each time this task ran, from its events.
+
+    A run starts at a `running` event and ends at the next change of state;
+    one still under way ends now. Events other than state changes (priority,
+    edited, linked, decided) do not end a run."""
+    now = time.time() if now is None else now
+    out, start = [], None
+    for e in (task or {}).get("events") or []:
+        kind, at = e.get("kind"), e.get("at")
+        if kind not in tasks.STATES or not isinstance(at, (int, float)):
+            continue
+        if kind == tasks.RUNNING:
+            if start is None:
+                start = float(at)
+        elif start is not None:
+            out.append((start, float(at)))
+            start = None
+    if start is not None:
+        out.append((start, now))
+    return out
+
+
+# Git keeps author times to the second, and a commit can be written in the
+# moment before the run's own events are stamped; a little slack either side.
+RUN_SLACK = 5.0
+
+
+def written_here(task: dict, other: dict, times: list) -> bool:
+    """Whether the changes `task`'s branch shares with `other`'s are its own.
+
+    Git cannot say which of two overlapping branches was cut from the other
+    once both have gained commits of their own -- but each shared change keeps
+    when it was first written (branches.shared_written), and each task records
+    when it was filed and when it ran. A change is this task's if it was
+    written before the other task existed -- a follow-up is always filed after
+    the commits it was cut from -- or written during this task's run and not
+    during the other's. Anything else is the other's, carried here by a
+    cherry-pick, a checkout or a branch cut from it, and goes through its
+    gates: a change written while both ran, a change git cannot date, one
+    written outside every run.
+
+    Not which task was filed first: a task filed earlier can run later, pick
+    up a newer task's unlanded work, and would otherwise carry it past every
+    gate that newer task was held at."""
+    if not times:
+        return False
+    born = float(other.get("created") or 0)
+    mine, theirs = run_windows(task), run_windows(other)
+
+    def inside(t, windows):
+        return any(a - RUN_SLACK <= t <= b + RUN_SLACK for a, b in windows)
+
+    for t in times:
+        if t is None:
+            return False
+        if born and t < born - RUN_SLACK:
+            continue
+        if not inside(t, mine) or inside(t, theirs):
+            return False
+    return True
+
+
 def stacked_refusal(task: dict, repo, base: str) -> str:
     """Why this branch may not land because of another task's work on it, or "".
 
@@ -9169,7 +9232,9 @@ def stacked_refusal(task: dict, repo, base: str) -> str:
     cleared every gate on its own: finished, passed its review, and not
     waiting on your word to land (awaits_owner) nor changing live
     configuration you have not approved -- or you approved it. Work handed on
-    to this task (a conflict rework, a refile) is this task's own.
+    to this task (a conflict rework) is this task's own, and so is work its
+    own runs wrote that the other took (written_here) -- decided by when the
+    shared changes were written, not by which task was filed first.
 
     Checked whoever asks, Approve included: approving this task is not
     approving the one it carries, which you may never have seen.
@@ -9182,11 +9247,6 @@ def stacked_refusal(task: dict, repo, base: str) -> str:
             why = "no task record says what it is"
         elif ((other.get("result") or {}).get("landing") or {}).get("reworked_by") == task["id"]:
             continue                            # handed to this task: its own work
-        elif float(other.get("created") or 0) > float(task.get("created") or 0):
-            # Filed after this one, so it cannot be what this was cut from:
-            # it was cut from this, and what they share is this task's. Git
-            # alone cannot tell once both have gained commits of their own.
-            continue
         elif owner_approved(other):
             continue
         elif other.get("state") != tasks.DONE:
@@ -9202,6 +9262,12 @@ def stacked_refusal(task: dict, repo, base: str) -> str:
             if not live:
                 continue
             why = f"changes live configuration ({', '.join(live[:3])}) you have not approved"
+        if other is not None and written_here(task, other, branches.shared_written(
+                repo, base, branches.name_for(task), name)):
+            # Its own runs wrote what they share: the other was cut from this
+            # one (or took its work), and carries nothing of its own here.
+            # Asked last, as it is the one check that costs git calls.
+            continue
         n = len(shas)
         return (f"{branches.name_for(task)} carries {n} commit{'s' if n != 1 else ''} "
                 f"of {name} ({', '.join(shas[:5])}), and {oid} {why}. Landing this "

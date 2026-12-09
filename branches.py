@@ -305,6 +305,48 @@ def _unlanded_patches(repo, base: str, ref: str) -> dict:
     return out
 
 
+def shared_written(repo, base: str, branch: str, other: str) -> list:
+    """When each change `branch` shares with the branch named `other` was
+    first written: one author time (epoch seconds) per shared change, None
+    where git cannot say.
+
+    The earliest copy on either side, every copy of `other` included: a change
+    copied by re-committing it (a checkout of its files, a squash, a cherry-pick
+    without its commit) gets a new author time on the copy, but the original
+    keeps the time it was written -- which is what says whose run wrote it.
+    Author time, not commit time: a rebase rewrites the commit time and keeps
+    the author time. Matched as stacked_on matches, by commit and patch id."""
+    refs = [other]
+    e = existing(repo).get(other)
+    if e:
+        refs = list(dict.fromkeys(e["refs"])) or refs
+    mine = _unlanded_patches(repo, base, branch)
+    groups: dict = {}                       # one entry per shared change
+    for ref in refs:
+        for sha, pid in _unlanded_patches(repo, base, ref).items():
+            if sha in mine:
+                key = sha
+            elif pid and pid in mine.values():
+                key = next(m for m, p in mine.items() if p == pid)
+            else:
+                continue
+            groups.setdefault(key, {key}).add(sha)
+    every = sorted({s for g in groups.values() for s in g})
+    when: dict = {}
+    if every:
+        r = _git(repo, "show", "-s", "--format=%H %at", *every, timeout=60)
+        if r.returncode == 0:
+            for line in r.stdout.splitlines():
+                parts = line.split()
+                if len(parts) == 2 and parts[1].isdigit():
+                    when[parts[0]] = float(parts[1])
+    out = []
+    for g in groups.values():
+        times = [when.get(s) for s in g]
+        out.append(None if None in times else min(times))
+    return out
+
+
 def stacked_on(repo, branch: str, base: str) -> dict:
     """Which other task branches `branch` was built on top of, unlanded.
 

@@ -62,10 +62,33 @@ def _repo():
     return repo, g
 
 
-def _commit(repo, g, name, text):
+def _commit(repo, g, name, text, at=None):
+    """A commit, written at `at` (epoch seconds) when given, as a run would
+    have written it then."""
     (repo / name).write_text(text)
-    g("add", "-A"); g("commit", "-q", "-m", name)
+    g("add", "-A")
+    if at is None:
+        g("commit", "-q", "-m", name)
+    else:
+        r = subprocess.run(["git", "commit", "-q", "-m", name], cwd=repo, text=True,
+                           capture_output=True,
+                           env={**os.environ, "GIT_AUTHOR_DATE": f"@{int(at)} +0000",
+                                "GIT_COMMITTER_DATE": f"@{int(at)} +0000"})
+        assert r.returncode == 0, r.stderr
     return g("rev-parse", "HEAD")
+
+
+# A fixed clock for when each task ran and when each commit was written.
+T0 = 1_000_000_000
+
+
+def _ran(store, tid, *windows, then="needs_input"):
+    """Replace a task's events with runs over these (start, end) offsets."""
+    events = []
+    for a, b in windows:
+        events += [{"at": T0 + a, "kind": "running", "detail": ""},
+                   {"at": T0 + b, "kind": then, "detail": ""}]
+    store.update(tid, events=events)
 
 
 def test_a_branch_cut_from_another_tasks_branch_is_seen_carrying_it():
@@ -107,7 +130,7 @@ def test_a_branch_cut_from_another_tasks_branch_is_seen_carrying_it():
           found == {"silkworm/tsk_par": [par[:8]]}, str(found))
     # The reverse now overlaps as well (each has a commit the other lacks);
     # git cannot say whose the shared one is, and stacked_refusal breaks the
-    # tie by which task came first -- see the gate test.
+    # tie by whose run wrote it (written_here) -- see the gate tests.
     check("the overlap is visible from the parent's side too",
           list(B.stacked_on(repo, "silkworm/tsk_par", "main")) == ["silkworm/tsk_kid"])
 
@@ -156,7 +179,7 @@ def _gate(store, attached):
     ns = {"project_store": Projects(), "worktrees": Worktrees(), "merge": M,
           "branches": B, "tasks": T, "task_store": store, "log": LOG}
     lift({"land_if_ready", "landing_enabled", "stacked_refusal", "owner_approved",
-          "task_live_paths"}, ns=ns,
+          "task_live_paths", "written_here", "run_windows", "RUN_SLACK"}, ns=ns, time=time,
          absent=tuple(n for n in LANDING_ROUTES if n != "task_store"))
     return ns["land_if_ready"]
 
@@ -165,9 +188,9 @@ def test_landing_refuses_a_follow_up_stacked_on_unapproved_work():
     import tasks as T
     repo, g = _repo()
     g("checkout", "-q", "-b", "silkworm/tsk_par")
-    par = _commit(repo, g, "moc.py", "market on close\n")
+    par = _commit(repo, g, "moc.py", "market on close\n", at=T0 + 100)
     g("checkout", "-q", "-b", "silkworm/tsk_kid")
-    _commit(repo, g, "early.py", "early closes\n")
+    _commit(repo, g, "early.py", "early closes\n", at=T0 + 300)
     g("checkout", "-q", "main")
 
     store = T.TaskStore(Path(tempfile.mkdtemp()) / "t.json")
@@ -179,10 +202,13 @@ def test_landing_refuses_a_follow_up_stacked_on_unapproved_work():
     store.transition("tsk_par", T.NEEDS_INPUT, "yours to do: approve landing")
     store.update("tsk_par", needs_user=ASK, verified=True,
                  result={"review": {"ok": True, "summary": "fine"}})
+    _ran(store, "tsk_par", (0, 200))
+    store.update("tsk_par", created=T0 - 100)
     kid = store.create("From review: early closes", id="tsk_kid", project="p",
                        role="implementor", scope=scope, source="review",
                        source_ref=parent["id"])
-    store.update("tsk_kid", verified=True)
+    store.update("tsk_kid", verified=True, created=T0 + 220)
+    _ran(store, "tsk_kid", (250, 400), then="done")
     attached = []
     land = _gate(store, attached)
 
@@ -232,9 +258,11 @@ def test_landing_refuses_a_follow_up_stacked_on_unapproved_work():
     store2.transition("tsk_par", T.RUNNING)
     store2.transition("tsk_par", T.DONE, "Review passed")
     store2.update("tsk_par", result={"review": {"ok": True, "summary": "fine"}})
+    _ran(store2, "tsk_par", (0, 200), then="done")
+    store2.update("tsk_par", created=T0 - 100)
     store2.create("From review: x", id="tsk_kid", project="p", role="implementor",
                   scope=scope)
-    store2.update("tsk_kid", verified=True)
+    store2.update("tsk_kid", verified=True, created=T0 + 220)
     attached.clear()
     r = _gate(store2, attached)(store2.get("tsk_kid"))
     check("a reviewed, finished parent nobody had to approve is no bar",
@@ -250,6 +278,162 @@ def test_landing_refuses_a_follow_up_stacked_on_unapproved_work():
     r = _gate(store2, attached)(store2.get("tsk_kid"))
     check("work handed on to this task is not someone else's",
           r.get("stage") == "attach", repr(r))
+
+
+def test_an_older_task_picking_up_newer_unapproved_work_is_refused():
+    """Filed first is not written first. tsk_old is filed, waits in the queue;
+    tsk_new is filed later, runs, and parks waiting on your approval; then
+    tsk_old runs and cherry-picks tsk_new's unlanded commit. Landing tsk_old
+    would land tsk_new's change, so it is refused -- which the old rule,
+    'a task filed after this one cannot be what it carries', let through."""
+    import tasks as T
+    repo, g = _repo()
+    g("checkout", "-q", "-b", "silkworm/tsk_new")
+    new = _commit(repo, g, "moc.py", "market on close\n", at=T0 + 100)
+    g("checkout", "-q", "main")
+    g("checkout", "-q", "-b", "silkworm/tsk_old")
+    r = subprocess.run(["git", "cherry-pick", new], cwd=repo, capture_output=True, text=True,
+                       env={**os.environ, "GIT_COMMITTER_DATE": f"@{T0 + 500} +0000"})
+    assert r.returncode == 0, r.stderr
+    _commit(repo, g, "mine.py", "old's own\n", at=T0 + 510)
+    g("checkout", "-q", "main")
+
+    store = T.TaskStore(Path(tempfile.mkdtemp()) / "t.json")
+    scope = {"cwd": str(repo)}
+    store.create("refactor the scheduler", id="tsk_old", project="p",
+                 role="implementor", scope=scope)
+    store.create("Make LiveRunner send MOC orders; it lands only with the owner's "
+                 "approval.", id="tsk_new", project="p", role="implementor", scope=scope)
+    store.update("tsk_old", created=T0 - 1000, verified=True)
+    store.update("tsk_new", created=T0 - 10, needs_user=ASK, verified=True,
+                 result={"review": {"ok": True, "summary": "fine"}})
+    store.transition("tsk_new", T.RUNNING)
+    store.transition("tsk_new", T.NEEDS_INPUT, "yours to do: approve landing")
+    _ran(store, "tsk_new", (0, 200))
+    _ran(store, "tsk_old", (450, 600), then="done")
+    attached = []
+    land = _gate(store, attached)
+
+    r = land(store.get("tsk_old"))
+    check("the older task carrying the newer one's unapproved commit is refused",
+          r.get("stage") == "stacked" and not attached and "tsk_new" in r.get("detail", ""),
+          repr(r))
+    r = land(store.get("tsk_old"), approved=True)
+    check("approving it does not approve the newer task's change",
+          r.get("stage") == "stacked" and not attached, repr(r))
+    r = land(store.get("tsk_new"), approved=True)
+    check("the newer task lands on your Approve, its own commit being its own",
+          r.get("stage") == "attach" and attached == ["silkworm/tsk_new"], repr(r))
+
+
+def test_whose_shared_commits_are_is_read_from_when_they_were_written():
+    store = __import__("tasks").TaskStore(Path(tempfile.mkdtemp()) / "t.json")
+    store.create("a", id="tsk_a", project="p", role="implementor")
+    store.create("b", id="tsk_b", project="p", role="implementor")
+    store.update("tsk_a", created=T0 - 100)
+    store.update("tsk_b", created=T0 - 50)
+    ns = {"tasks": __import__("tasks")}
+    lift({"written_here", "run_windows", "RUN_SLACK"}, ns=ns, time=time)
+    here, windows = ns["written_here"], ns["run_windows"]
+    _ran(store, "tsk_a", (0, 100), (300, 400))
+    a = store.get("tsk_a")
+    store.update("tsk_a", events=a["events"] + [{"at": T0 + 350, "kind": "priority"}])
+    check("a run is ended only by a change of state, not other events",
+          windows(store.get("tsk_a")) == [(T0, T0 + 100), (T0 + 300, T0 + 400)],
+          str(windows(store.get("tsk_a"))))
+    store.update("tsk_b", events=[{"at": T0 + 500, "kind": "running"}])
+    check("a run still under way lasts until now",
+          windows(store.get("tsk_b"), now=T0 + 900) == [(T0 + 500, T0 + 900)])
+    _ran(store, "tsk_b", (150, 250))
+    a, b = store.get("tsk_a"), store.get("tsk_b")
+    check("written in my run, not theirs: mine", here(a, b, [T0 + 50]))
+    check("written in a later run of mine: still mine", here(a, b, [T0 + 350]))
+    check("written in theirs: theirs", not here(a, b, [T0 + 200]))
+    check("one of several written in theirs: not all mine",
+          not here(a, b, [T0 + 50, T0 + 200]))
+    check("written outside every run: claimed by nobody", not here(a, b, [T0 + 280]))
+    check("no change dated: not claimed", not here(a, b, []))
+    check("a change git could not date: not claimed", not here(a, b, [T0 + 50, None]))
+    check("written before the other task was filed: mine, whatever the events say",
+          here(b, a, [T0 - 500]) and here({"events": []}, a, [T0 - 500]))
+    check("but not when written after it was filed and outside my runs",
+          not here({"events": []}, a, [T0 + 50]))
+    _ran(store, "tsk_b", (50, 250))
+    a, b = store.get("tsk_a"), store.get("tsk_b")
+    check("written while both ran: claimed by neither, so the gate decides",
+          not here(a, b, [T0 + 60]) and not here(b, a, [T0 + 60]))
+
+
+def _two(store, scope, *, old_created, new_created):
+    """tsk_new, waiting on your approval to land; tsk_old, an ordinary task."""
+    import tasks as T
+    store.create("refactor the scheduler", id="tsk_old", project="p",
+                 role="implementor", scope=scope)
+    store.create("Make LiveRunner send MOC orders; it lands only with the owner's "
+                 "approval.", id="tsk_new", project="p", role="implementor", scope=scope)
+    store.update("tsk_old", created=old_created, verified=True)
+    store.update("tsk_new", created=new_created, needs_user=ASK, verified=True,
+                 result={"review": {"ok": True, "summary": "fine"}})
+    store.transition("tsk_new", T.RUNNING)
+    store.transition("tsk_new", T.NEEDS_INPUT, "yours to do: approve landing")
+
+
+def test_copies_and_overlaps_do_not_carry_work_past_the_gate():
+    import tasks as T
+    # A copy made by re-committing the other's files carries a new author
+    # time; the original keeps the time it was written, and that is what counts.
+    repo, g = _repo()
+    g("checkout", "-q", "-b", "silkworm/tsk_new")
+    _commit(repo, g, "moc.py", "market on close\n", at=T0 + 100)
+    g("checkout", "-q", "main")
+    g("checkout", "-q", "-b", "silkworm/tsk_old")
+    g("checkout", "silkworm/tsk_new", "--", "moc.py")
+    _commit(repo, g, "moc.py", "market on close\n", at=T0 + 520)  # same change, new time
+    _commit(repo, g, "mine.py", "old's own\n", at=T0 + 530)
+    g("checkout", "-q", "main")
+    store = T.TaskStore(Path(tempfile.mkdtemp()) / "t.json")
+    _two(store, {"cwd": str(repo)}, old_created=T0 - 1000, new_created=T0 - 10)
+    _ran(store, "tsk_new", (0, 200))
+    _ran(store, "tsk_old", (450, 600), then="done")
+    attached = []
+    r = _gate(store, attached)(store.get("tsk_old"))
+    check("a re-committed copy of another task's unapproved change is refused",
+          r.get("stage") == "stacked" and "tsk_new" in r.get("detail", "") and not attached,
+          repr(r))
+
+    # Both running at once: the change cannot be placed, so the gate decides.
+    _ran(store, "tsk_new", (0, 600))
+    _ran(store, "tsk_old", (0, 600), then="done")
+    r = _gate(store, attached)(store.get("tsk_old"))
+    check("a change written while both ran is not claimed by the task filed first",
+          r.get("stage") == "stacked" and not attached, repr(r))
+
+
+def test_a_parent_whose_events_are_gone_still_lands_past_its_follow_up():
+    """A follow-up is filed after the commits it was cut from, so the parent's
+    claim does not rest on its run events -- a compaction or the 50-event cap
+    can lose them, and a parent refused for its own follow-up would wait on a
+    task that cannot land without it."""
+    import tasks as T
+    repo, g = _repo()
+    g("checkout", "-q", "-b", "silkworm/tsk_par")
+    _commit(repo, g, "moc.py", "market on close\n", at=T0 + 100)
+    g("checkout", "-q", "-b", "silkworm/tsk_kid")
+    _commit(repo, g, "early.py", "early closes\n", at=T0 + 300)
+    g("checkout", "-q", "silkworm/tsk_par")
+    _commit(repo, g, "rework.py", "rework\n", at=T0 + 400)
+    g("checkout", "-q", "main")
+    store = T.TaskStore(Path(tempfile.mkdtemp()) / "t.json")
+    scope = {"cwd": str(repo)}
+    store.create("p", id="tsk_par", project="p", role="implementor", scope=scope)
+    store.create("From review: early closes", id="tsk_kid", project="p",
+                 role="implementor", scope=scope)
+    store.update("tsk_par", created=T0 - 100, verified=True, events=[])
+    store.update("tsk_kid", created=T0 + 250, verified=True)
+    attached = []
+    r = _gate(store, attached)(store.get("tsk_par"), approved=True)
+    check("the parent lands on your Approve though its run events are gone",
+          r.get("stage") == "attach" and attached == ["silkworm/tsk_par"], repr(r))
 
 
 def test_auto_merge_never_lands_work_that_waits_on_your_approval():
