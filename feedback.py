@@ -345,6 +345,61 @@ def split_suggestions(reply: str, labels=None) -> tuple[str, dict]:
     return rest, got
 
 
+# --- device names, for the sweep block only -----------------------------------------------
+
+#: Apple machine identifiers to marketing names, iPhone 12 through the iPhone
+#: 17 family. Source: Adam Wolf's Apple device identifier list,
+#: https://gist.github.com/adamawolf/3048717 (checked 2026-12-10, last active
+#: 2026-12-08), with Apple's own "mini" casing. iPhone19,x is left out: only
+#: conflicting reader comments name it so far, so those codes show raw.
+IPHONE_NAMES = {
+    "iPhone13,1": "iPhone 12 mini", "iPhone13,2": "iPhone 12",
+    "iPhone13,3": "iPhone 12 Pro", "iPhone13,4": "iPhone 12 Pro Max",
+    "iPhone14,2": "iPhone 13 Pro", "iPhone14,3": "iPhone 13 Pro Max",
+    "iPhone14,4": "iPhone 13 mini", "iPhone14,5": "iPhone 13",
+    "iPhone14,6": "iPhone SE (3rd generation)",
+    "iPhone14,7": "iPhone 14", "iPhone14,8": "iPhone 14 Plus",
+    "iPhone15,2": "iPhone 14 Pro", "iPhone15,3": "iPhone 14 Pro Max",
+    "iPhone15,4": "iPhone 15", "iPhone15,5": "iPhone 15 Plus",
+    "iPhone16,1": "iPhone 15 Pro", "iPhone16,2": "iPhone 15 Pro Max",
+    "iPhone17,1": "iPhone 16 Pro", "iPhone17,2": "iPhone 16 Pro Max",
+    "iPhone17,3": "iPhone 16", "iPhone17,4": "iPhone 16 Plus",
+    "iPhone17,5": "iPhone 16e",
+    "iPhone18,1": "iPhone 17 Pro", "iPhone18,2": "iPhone 17 Pro Max",
+    "iPhone18,3": "iPhone 17", "iPhone18,4": "iPhone Air",
+    "iPhone18,5": "iPhone 17e",
+}
+_IPHONE_CODE = re.compile(r"iPhone\d+,\d+")
+_SEP = " · "
+
+
+def readable_version(app_version) -> str:
+    """The app's version string with an iPhone machine identifier shown as its
+    name, the raw code kept in brackets ("iPhone 17 Pro Max [iPhone18,2]");
+    an unknown code stays as it is. Anything else -- Android, or a string
+    not in the app's "<version> · <device> · <OS>" shape -- passes through."""
+    if not isinstance(app_version, str):
+        return ""
+    parts = app_version.split(_SEP)
+    for i, part in enumerate(parts):
+        code = part.strip()
+        if _IPHONE_CODE.fullmatch(code) and code in IPHONE_NAMES:
+            parts[i] = f"{IPHONE_NAMES[code]} [{code}]"
+    return _SEP.join(parts)
+
+
+def platform(app_version) -> str:
+    """"iPhone" or "Android" as the version string says, else ""."""
+    if not isinstance(app_version, str):
+        return ""
+    parts = [p.strip() for p in app_version.split(_SEP)]
+    if any(_IPHONE_CODE.fullmatch(p) or p.startswith("iOS ") for p in parts):
+        return "iPhone"
+    if any(p.startswith("Android") for p in parts):
+        return "Android"
+    return ""
+
+
 def render(results, suggestions: dict | None = None,
            limit: int = BLOCK_MAX) -> tuple[str, list]:
     """The "New feedback" block under Needs you, within `limit` chars, and
@@ -373,7 +428,9 @@ def render(results, suggestions: dict | None = None,
     shown = {id(r): [] for r in results}
     cut = False
     for label, res, item in numbered(results):
-        ver = f" {item['app_version']}" if item["app_version"] else ""
+        tag = platform(item["app_version"])
+        ver = readable_version(item["app_version"])
+        ver = f" · {tag} · {ver}" if tag else (f" {ver}" if ver else "")
         say = suggestions.get(label) or "(no suggestion given)"
         line = (f"{label}. {item['sender']} · {res['app']}{ver} · "
                 f"{_when(item['created_at'])} — "

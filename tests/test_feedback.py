@@ -129,7 +129,7 @@ def test_feedback_block_carries_the_operators_suggestions():
     lines = blk.splitlines()
     check("a New feedback block, one line per item, with sender, app version, time",
           lines[0] == "*New feedback:*" and lines[1].startswith(
-              "F1. Stephanie Song · Mondays 1.0 (32) · iPhone16,1 · iOS 26.7.1 · Oct ")
+              "F1. Stephanie Song · Mondays · iPhone · 1.0 (32) · iPhone 15 Pro [iPhone16,1] · iOS 26.7.1 · Oct ")
           and "→ reply — it's a test" in lines[1], blk)
     check("long text cut sanely", len(lines[2]) < 600 and "…" in lines[2], str(len(lines[2])))
     check("an item with no suggestion still shows",
@@ -395,3 +395,49 @@ def test_feedback_block_keeps_failures_whole_with_several_projects_waiting():
               and all(f"(more new {a} feedback waits for the next sweep)" in text
                       for a, r in zip(apps, shown) if r["more"]),
               f"{len(text)}\n{text[-300:]}")
+
+
+def test_feedback_shows_device_names():
+    F = _fb()
+    print("\nin-app feedback: iPhone codes shown by name, raw code kept")
+    ios = "1.2.1 (49) · iPhone18,2 · iOS 27.2.1"
+    check("a known code gets its name, raw code in brackets",
+          F.readable_version(ios) == "1.2.1 (49) · iPhone 17 Pro Max [iPhone18,2] · iOS 27.2.1",
+          F.readable_version(ios))
+    check("and is tagged iPhone", F.platform(ios) == "iPhone")
+    for code, name in (("iPhone13,1", "iPhone 12 mini"), ("iPhone14,6", "iPhone SE (3rd generation)"),
+                       ("iPhone17,5", "iPhone 16e"), ("iPhone18,4", "iPhone Air")):
+        check(f"{code} is {name}", F.IPHONE_NAMES.get(code) == name)
+    check("iPhone 12 through the 17 family are all named",
+          {"iPhone 12", "iPhone 13", "iPhone 14", "iPhone 15", "iPhone 16", "iPhone 17"}
+          <= set(F.IPHONE_NAMES.values()))
+    unknown = "2.0 (60) · iPhone19,2 · iOS 28.0"
+    check("an unknown code is shown raw, alone",
+          F.readable_version(unknown) == unknown and F.platform(unknown) == "iPhone")
+    android = "1.0 (1) · Google Pixel 8 · Android 16 (API 36)"
+    check("Android passes through unchanged, tagged Android",
+          F.readable_version(android) == android and F.platform(android) == "Android")
+    for bad in ("", "1.2.1", "1.2.1 (49)·iPhone18,2", "iPhone18", "iPhone18,2x · iOS",
+                "iPhone18,2,3", None, 42):
+        got = F.readable_version(bad)
+        check(f"malformed {bad!r} passes through", got == (bad if isinstance(bad, str) else ""),
+              repr(got))
+    check("no platform for a string that names none",
+          F.platform("1.2.1") == "" and F.platform(None) == "" and F.platform("iPad14,1") == "")
+    check("a bare code on its own is still named",
+          F.readable_version("iPhone18,2") == "iPhone 17 Pro Max [iPhone18,2]"
+          and F.platform("iPhone18,2") == "iPhone")
+    res = [{"project": "mondays", "app": "Mondays", "more": False, "error": None,
+            "items": [_item(1, "2026-12-01T10:00:00+00:00", ver=ios),
+                      _item(2, "2026-12-01T11:00:00+00:00", ver=android),
+                      _item(3, "2026-12-01T12:00:00+00:00", ver="1.2.1"),
+                      _item(4, "2026-12-01T13:00:00+00:00", ver="")]}]
+    blk = F.block(res).splitlines()
+    check("the block shows the name and the platform",
+          blk[1].startswith("F1. Andrew · Mondays · iPhone · 1.2.1 (49) · "
+                            "iPhone 17 Pro Max [iPhone18,2] · iOS 27.2.1 · "), blk[1])
+    check("Android in the block unchanged",
+          blk[2].startswith(f"F2. Andrew · Mondays · Android · {android} · "), blk[2])
+    check("no tag when none can be told", blk[3].startswith("F3. Andrew · Mondays 1.2.1 · "), blk[3])
+    check("no version, nothing added", blk[4].startswith("F4. Andrew · Mondays · "), blk[4])
+    check("what is stored is untouched", res[0]["items"][0]["app_version"] == ios)
