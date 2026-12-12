@@ -176,6 +176,15 @@ def _repo_create_lock(repo):
         return _create_locks.setdefault(str(Path(repo).resolve()), threading.Lock())
 
 
+def not_a_base(name: str) -> bool:
+    """Whether `name` is a task's branch, which nothing is ever cut from."""
+    name = (name or "").strip()
+    for prefix in ("refs/heads/", "refs/remotes/origin/", "origin/"):
+        if name.startswith(prefix):
+            name = name[len(prefix):]
+    return name.startswith(BRANCH_PREFIX)
+
+
 def create(repo, task_id: str, fetch: bool = True, base: str = "") -> Path | None:
     """A fresh worktree for this task, or None if one could not be made.
 
@@ -190,6 +199,15 @@ def create(repo, task_id: str, fetch: bool = True, base: str = "") -> Path | Non
         return path
     ROOT.mkdir(parents=True, exist_ok=True)
     branch = f"{BRANCH_PREFIX}{task_id}"
+    if not_a_base(base):
+        # Never another task's branch, whoever asks. A branch cut from one
+        # carries its unlanded commits, and landing it is refused as stacked
+        # -- three trader tasks stranded that way on 2026-12-12. A task that
+        # needs another's code waits for it to land (deps.py); its own branch
+        # is reattached by attach(), never created from.
+        log.warning("not cutting %s from task branch %r; using the project's base",
+                    branch, base)
+        base = ""
     with _repo_create_lock(repo):
         base = base_ref(repo, fetch, prefer=base)
         r = _git(repo, "worktree", "add", "-b", branch, str(path), base)

@@ -178,7 +178,8 @@ def _gate(store, attached):
 
     ns = {"project_store": Projects(), "worktrees": Worktrees(), "merge": M,
           "branches": B, "tasks": T, "task_store": store, "log": LOG}
-    lift({"land_if_ready", "landing_enabled", "stacked_refusal", "owner_approved",
+    lift({"land_if_ready", "landing_enabled", "stacked_refusal", "stacked_check",
+          "IN_FLIGHT", "owner_approved",
           "task_live_paths", "written_here", "run_windows", "RUN_SLACK"}, ns=ns, time=time,
          absent=tuple(n for n in LANDING_ROUTES if n != "task_store"))
     return ns["land_if_ready"]

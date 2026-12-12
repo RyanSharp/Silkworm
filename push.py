@@ -687,7 +687,10 @@ def landing_message(task: dict, outcome: dict) -> dict | None:
 
 #: Landings that end with nothing for the owner to do: not a landing project,
 #: one still going, or one whose work was already on its base.
-QUIET_LANDINGS = ("not-enabled", "in-progress", "nothing-to-land")
+QUIET_LANDINGS = ("not-enabled", "in-progress", "nothing-to-land",
+                  # Held for a task it carries, and landed by itself once that
+                  # task lands (bot.release_held_stacked): nothing to do yet.
+                  "stacked-held")
 
 
 def deploy_message(text: str, project: str = "", key: str = "") -> dict | None:

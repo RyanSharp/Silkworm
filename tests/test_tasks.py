@@ -3777,7 +3777,12 @@ def test_taking_the_step_from_the_board():
           not r["ok"] and st.get(d)["state"] == T.NEEDS_INPUT, str(r))
 
     # Not while the branch it approved is still landing, or was refused.
-    for stage, eligible, landed in (("in-progress", False, False), ("rebase", True, False)):
+    # Held is not landed either: for the base, the checkout, or a task it
+    # carries (stacked-held, which needs_a_person calls nobody's to act on).
+    for stage, eligible, landed in (("in-progress", False, False), ("rebase", True, False),
+                                    ("base-failing", True, False),
+                                    ("checkout-failing", True, False),
+                                    ("stacked-held", True, False)):
         e = parked(rel)
         st.update(e, result={"landing": {"stage": stage, "eligible": eligible,
                                          "landed": landed}})

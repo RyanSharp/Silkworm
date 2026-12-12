@@ -40,6 +40,7 @@ import costs
 import credentials
 import daemons
 import dedup
+import deps
 import defer
 import delivery
 import digest
@@ -3174,11 +3175,14 @@ def take_step(action: str, payload: dict) -> dict:
                                       f"this task's project ({task.get('project') or 'none'}); "
                                       "run it yourself if you mean it, then mark this Done"}
     # Approving parks a task with a step here and starts its landing. Shipping
-    # the base while that branch is mid-landing, or after it was refused,
-    # would release without the work and then close the task as if it had.
+    # the base while that branch is mid-landing, held, or after it was
+    # refused, would release without the work and then close the task as if
+    # it had. Held includes STACKED_HELD -- waiting for a task it carries to
+    # land -- which needs_a_person rightly calls nothing for a person to do,
+    # and is still not landed.
     landing = (task.get("result") or {}).get("landing") or {}
     if (landing.get("stage") in (LANDING_UNDERWAY, merge.BASE_FAILING,
-                                 merge.CHECKOUT_FAILING)
+                                 merge.CHECKOUT_FAILING, merge.STACKED_HELD)
             or merge.needs_a_person(landing)):
         return {"ok": False, "error": f"its branch has not landed ({landing.get('stage')}); "
                                       "land it first -- mark this Done, then Land it "
@@ -3573,6 +3577,10 @@ def held_reason(task: dict) -> str:
     The same rule hold_unsupervised applies at claim time, asked up front, so
     a form can say so before the task is filed rather than after it has sat
     in Needs you."""
+    waiting = deps.outstanding(task, task_store.get)
+    if waiting:
+        return (f"it waits for {', '.join(waiting)} to land, and starts from the "
+                "base once that work is there")
     if task.get("role") != "implementor":
         return ""
     why = projects.unready(project_store.get(task.get("project") or ""))
@@ -3580,6 +3588,104 @@ def held_reason(task: dict) -> str:
         return ""
     return (f"{task.get('project') or 'a task with no project'} {why}: the runner "
             "would move it to Needs you instead of running it")
+
+
+def filing_waits(goal: str, project: str, after, self_id: str = ""
+                 ) -> tuple[list[str], str, list[str]]:
+    """(waits_for, error, hint) for work being filed.
+
+    `after` is the filer saying, in so many words, that this needs those
+    tasks' code (`task --after <id>`): each must be one whose work can land
+    (deps.refusal), and one already landed is simply not waited for. The
+    task stays queued, unclaimed, until each has landed, and its branch is
+    then cut from a base that has them -- never from their branches.
+
+    Not inferred from the goal: "land tsk_x" or "rebase tsk_x's branch" names
+    a task without needing its code, and would wait for ever on itself. A
+    goal that names unlanded work and passes no --after gets `hint` back
+    instead, so the filer can say which it meant."""
+    if isinstance(after, str):
+        after = [a for a in re.split(r"[\s,]+", after) if a]
+    waits = []
+    for tid in after or []:
+        tid = tid.strip()
+        dep = task_store.get(tid)
+        why = deps.refusal(tid, dep, project, self_id)
+        if why:
+            return [], f"--after {tid}: {why}", []
+        if not deps.landed(deps.current(dep, task_store.get)) and tid not in waits:
+            waits.append(tid)
+    loop = deps.cycle(self_id, waits, task_store.get)
+    if loop:
+        return [], (f"--after {loop}: {loop} already waits for {self_id} to land, "
+                    "so neither would ever start"), []
+    hint = [t for t in deps.mentioned(goal, task_store.get, project, self_id)
+            if t not in waits and t not in (after or [])]
+    return waits, "", hint
+
+
+def wait_for_task(payload: dict) -> dict:
+    """A running task saying it needs another task's unlanded code
+    (`silkworm wait-for <id>`, from inside its own run).
+
+    Recorded now; acted on when the turn ends (park_for_deps): the task goes
+    back to the queue, its branch set aside, and is not claimed again until
+    that work has landed -- then it starts from the base, which has it. Only
+    the running task itself, on its own thread: nothing else may hold work
+    back this way.
+    """
+    tid = (payload.get("id") or "").strip()
+    rec = task_store.get(tid)
+    if not rec:
+        return {"ok": False, "error": "wait-for only works from inside a task's own run"}
+    if rec.get("state") != tasks.RUNNING:
+        return {"ok": False, "error": f"{tid} is {rec.get('state')}, not running"}
+    if payload.get("thread") and rec.get("thread") and payload["thread"] != rec["thread"]:
+        return {"ok": False, "error": "that is not this thread's task"}
+    if not roles.needs_review(rec.get("role") or "assistant"):
+        return {"ok": False, "error": f"a {rec.get('role')} task builds nothing that "
+                                      "lands, so it has nothing to wait for"}
+    waits, err, _hint = filing_waits("", rec.get("project") or "",
+                                     payload.get("deps") or [], self_id=tid)
+    if err:
+        return {"ok": False, "error": err.replace("--after ", "")}
+    if not waits:
+        return {"ok": False, "error": "that work has already landed: it is on the "
+                                      "base, so fetch and rebase onto the base instead"}
+    merged = list(dict.fromkeys(list(rec.get("waits_for") or []) + waits))
+    task_store.update(tid, waits_for=merged)
+    log.info("task %s will wait for %s to land", tid, ", ".join(waits))
+    return {"ok": True, "id": tid, "waits_for": merged}
+
+
+def park_for_deps(task: dict, worktree, waiting: list, text: str, cost_fields: dict,
+                  session_id: str) -> str:
+    """Put a run that asked to wait (wait_for_task) back in the queue.
+
+    Its branch is set aside -- tagged under discarded/, so nothing is lost --
+    rather than kept: the next run must start from the base once the work it
+    waits for is there, and attach() would otherwise hand it this branch
+    again. Returns the line for the thread.
+    """
+    tid = task["id"]
+    note = ""
+    if worktree:
+        repo = worktrees.main_repo(worktree)
+        removed, why = worktrees.release(worktree, delete_empty_branch=True)
+        branch = worktrees.BRANCH_PREFIX + tid
+        if removed and repo and discard.tip(repo, branch):
+            _deleted, tag, _n = discard.drop(repo, branch, remote=False)
+            if tag:
+                note = f" Its branch was set aside as `{tag}`."
+        elif not removed:
+            note = f" Its checkout was {why}; clear it before it runs again."
+    task_store.update(tid, session_id=session_id,
+                      result={"text": text[:4000], **cost_fields})
+    task_store.transition(tid, tasks.QUEUED,
+                          f"waits for {', '.join(waiting)} to land"[:200],
+                          fields={"checkpoint": None})
+    return (f":hourglass_flowing_sand: _Waiting for {', '.join(waiting)} to land; "
+            f"this task starts again from the base once it has.{note}_")
 
 
 def edit_task(payload: dict) -> dict:
@@ -4005,6 +4111,13 @@ def handle_tasks(payload: dict, _decided: dict | None = None) -> dict:
             if err:
                 return {"ok": False, "error": err}
             proj = (payload.get("project") or "").strip()
+            waits = []
+            if payload.get("after"):
+                waits, err, _hint = filing_waits(
+                    goal, project_store.slug_for(proj) if proj else "",
+                    payload.get("after"))
+                if err:
+                    return {"ok": False, "error": err}
             if proj:
                 proj = project_store.ensure(proj)["slug"]
                 # Give a repo-less project a home; running there is what makes
@@ -4041,6 +4154,7 @@ def handle_tasks(payload: dict, _decided: dict | None = None) -> dict:
                                   isolate=True,
                                   thread=payload.get("thread", ""),
                                   filed_by=filer_role(payload),
+                                  waits_for=waits,
                                   scope=scope)
             # Filed anyway -- it is a real request -- but said, so it does not
             # look queued and then quietly turn up in Needs you.
@@ -4049,6 +4163,8 @@ def handle_tasks(payload: dict, _decided: dict | None = None) -> dict:
             return {"ok": False, "error": str(e)}
     if action == "edit":
         return edit_task(payload)
+    if action == "wait-for":
+        return wait_for_task(payload)
     if action == "contained":
         # Read-only: whether a task's branch is already on its base, by
         # content -- what an operator must show before it drops one.
@@ -4925,6 +5041,10 @@ def handle_file_task(payload: dict) -> dict:
     if err:
         held(err)
         return {"ok": False, "error": err}
+    waits, err, hint = filing_waits(goal, slug, payload.get("after") or [])
+    if err:
+        held(err)
+        return {"ok": False, "error": err}
 
     # Created only once the filing is going to happen. Naming a project makes
     # its record and its home directory on disk, and doing that above the
@@ -4956,6 +5076,7 @@ def handle_file_task(payload: dict) -> dict:
         # starts fresh, so it gets its own checkout.
         isolate=True,
         scope=scope,
+        waits_for=waits,
         **({"parent": parent["id"], "root": parent.get("root") or parent["id"],
             "source_ref": parent["id"]} if parent else
            {"parent": fixing["id"], "root": fixing.get("root") or fixing["id"]}
@@ -4991,6 +5112,8 @@ def handle_file_task(payload: dict) -> dict:
             **({"fixes": fixing["id"]} if fixing else {}),
             "role": role, "cwd": scope.get("cwd", ""),
             "requested_by_user": requested is not None,
+            **({"waits_for": waits} if waits else {}),
+            **({"names_unlanded": hint} if hint else {}),
             **({"decided_via": requested["source"]} if requested is not None else {}),
             "remaining": scoping.limit_for(propose, from_research) - _filed_this_turn[key]}
 
@@ -6486,6 +6609,9 @@ def execute_task(task: dict) -> None:
         # Likewise for a landing held for its checkout: this run's branch is
         # not the one that was held, and must not be landed half-done.
         task_store.update(tid, held_checkout=None)
+    if task.get("held_stacked"):
+        # And for one held for a task it carried: this run is new work.
+        task_store.update(tid, held_stacked=None)
     stale = rerun_clears(task)
     if stale:
         # A run following a failed verification is new work, verified and
@@ -6601,6 +6727,9 @@ def execute_task(task: dict) -> None:
     learn_block = render_block(learnings.applicable(str(cwd)))
     if learn_block:
         system_note += "\n\n" + learn_block
+    waited = deps.wait_note(task, task_store.get)
+    if waited:
+        system_note += "\n\n" + waited
 
     # Whether the turn got as far as a tool call. One that died before that --
     # a quota message, typically, three seconds in -- never started the work,
@@ -6787,6 +6916,33 @@ def execute_task(task: dict) -> None:
             else:
                 progress.finalize(defer.STOPPED)
                 task_state(tid, tasks.NEEDS_INPUT, "watch ended without scheduling")
+            return
+
+        # The run asked to wait for another task's work (`wait-for`): it
+        # goes back to the queue rather than on to verification, and starts
+        # again from the base once that work has landed (deps.py).
+        # Whenever the run newly asked, even if that work landed meanwhile:
+        # told to stop without committing, the run did, and carrying on to
+        # verification would review a turn left unfinished on purpose. It
+        # simply starts again from the base, which now has the work.
+        now = task_store.get(tid) or {}
+        asked = [t for t in now.get("waits_for") or []
+                 if t not in (task.get("waits_for") or [])]
+        waiting = ([] if borrowed else
+                   list(dict.fromkeys(asked + deps.outstanding(now, task_store.get))))
+        if waiting:
+            line = park_for_deps(task, worktree, waiting, result.text,
+                                 costs.add_run(task_store.get(tid), turn_cost)
+                                 | {"cost_reported_total": result.cost_usd},
+                                 result.session_id)
+            worktree = None                      # released (or named) already
+            parts = chunk(to_mrkdwn(result.text + "\n\n" + line))
+            progress.finalize(parts[0])
+            with localslack.quiet():
+                for part in parts[1:]:
+                    app.client.chat_postMessage(channel=channel, thread_ts=thread_ts,
+                                                text=part)
+            threadnotes.add(BASE_DIR, f"{channel}:{thread_ts}", line)
             return
 
         # Verify before the checkout is released: it is the only place the work
@@ -7308,6 +7464,85 @@ def release_held_checkout(slug: str) -> list[str]:
     return released
 
 
+def carried_now(tid: str) -> dict | None:
+    """The task that now holds `tid`'s work: itself, or whichever catch-up
+    rework took its branch over (rework_finished), followed to the end."""
+    return deps.current(task_store.get(tid), task_store.get)
+
+
+#: One release pass at a time: the scheduler's beat and a landing finishing
+#: would otherwise both read a hold before either cleared it, and start it twice.
+_stacked_release = threading.Lock()
+
+
+def release_held_stacked(landed_id: str = "") -> list[str]:
+    with _stacked_release:
+        return _release_held_stacked(landed_id)
+
+
+def _release_held_stacked(landed_id: str = "") -> list[str]:
+    """Land again every landing held for a carried task (merge.STACKED_HELD)
+    whose carried task has since landed, approved exactly as before.
+
+    Called as a landing succeeds, with that task's id, and on the scheduler's
+    beat with none, which catches whatever a restart or a hand-landing left.
+    A carried task that was cancelled or is gone will never land: the hold
+    is turned into the ordinary stacked refusal, which says what to do. One
+    still on its way, or waiting on you, keeps the hold -- approving or
+    landing it is what releases this.
+
+    The approval is kept only if the task it named landed its own work. One
+    whose branch went to a catch-up rework landed *rewritten* commits, and the
+    held branch's older copies of them no longer match by content: what the
+    rebase leaves of them is nobody's work by the stacked check, and would
+    land under an approval given to something else. That goes again as an
+    unapproved landing -- the project's auto-merge, if it has one, else Land.
+    """
+    released = []
+    for tid, rec in task_store.all().items():
+        hs = rec.get("held_stacked") or {}
+        if not hs:
+            continue
+        if landed_id and hs.get("on") != landed_id and (
+                (carried_now(hs.get("on") or "") or {}).get("id") != landed_id):
+            continue
+        landing = (rec.get("result") or {}).get("landing") or {}
+        try:
+            if (landing.get("stage") != merge.STACKED_HELD
+                    or rec.get("state") == tasks.CANCELLED):
+                task_store.update(tid, held_stacked=None)       # moved on since
+                continue
+            other = carried_now(hs.get("on") or "")
+            if other is not None and not deps.landed(other) \
+                    and other.get("state") != tasks.CANCELLED:
+                continue                                        # still to come
+            task_store.update(tid, held_stacked=None)
+            if other is None or other.get("state") == tasks.CANCELLED:
+                record_landing(rec, {
+                    "eligible": True, "landed": False, "stage": merge.STACKED,
+                    "branch": branches.name_for(rec),
+                    "detail": (f"{branches.name_for(rec)} carries work of "
+                               f"{hs.get('on')}, which "
+                               + ("is gone" if other is None else "was cancelled")
+                               + " and will never land. Rebuild this branch from "
+                               "the base without its commits, or Drop it.")})
+                continue
+            keep = bool(hs.get("approved")) and other.get("id") == hs.get("on")
+            if not start_landing(tid, approved=keep):
+                record_landing(rec, {
+                    "eligible": True, "landed": False, "stage": "held-released",
+                    "branch": branches.name_for(rec),
+                    "detail": (f"{hs.get('on')} has landed"
+                               + ("" if keep or not hs.get("approved") else
+                                  f" (rewritten, as {other.get('id')})")
+                               + ", but this landing could not be restarted; "
+                               "Land it from its card")})
+            released.append(tid)
+        except Exception:
+            log.exception("could not release %s's stacked hold", tid)
+    return released
+
+
 #: How often a failing checkout's suite is run again to see whether it passes.
 #: A whole suite in the person's own checkout, so far apart, and skipped while
 #: anything else holds that checkout.
@@ -7671,7 +7906,9 @@ def file_followups(task: dict, followups: list[str],
                 # which stacked_refusal would then refuse to land.
                 f"Work from the base branch, not from {task['id']}'s branch: "
                 "that task's change is not yet landed and is not this task's "
-                "to carry. If this fix needs it, say so and stop.")
+                "to carry. If this fix needs it, run `silkworm wait-for "
+                f"{task['id']}` and stop without committing: this task then "
+                "waits for that work to land and starts again from the base.")
         # Counted per finding rather than once for the batch: a review is the
         # other unattended producer of proposals, so it is held to the same
         # standing limit as the nightly pass -- otherwise a board too deep for
@@ -8376,7 +8613,22 @@ def land_if_ready(task: dict, approved: bool = False) -> dict:
                 "branch": branch, "detail": stuck}
     # Before any checkout or suite run: what else this branch would land.
     onto = worktrees.base_ref(cwd, fetch=False, prefer=base, fallback="")
-    stacked = stacked_refusal(task, cwd, onto) if onto else ""
+    stacked, carried, carried_state = (stacked_check(task, cwd, onto) if onto
+                                       else ("", "", ""))
+    if stacked and carried and carried_state in IN_FLIGHT:
+        # Refused only for carrying work that is still on its way: held, with
+        # the approval it came with, and landed by itself once that work has
+        # (release_held_stacked) -- rebased onto the base, where the carried
+        # commits then already are. On 2026-12-12 three approvals failed here
+        # outright while the task they carried was simply still queued.
+        task_store.update(task["id"], held_stacked={
+            "on": carried, "approved": bool(approved), "at": time.time()})
+        return {"eligible": True, "landed": False, "stage": merge.STACKED_HELD,
+                "branch": branch,
+                "detail": (f"{branch} carries work of {carried}, which is "
+                           f"{carried_state}; this lands by itself, rebased onto "
+                           f"the base, once {carried} lands"
+                           + (" -- your approval is kept" if approved else ""))}
     if stacked:
         return {"eligible": True, "landed": False, "stage": merge.STACKED,
                 "branch": branch, "detail": stacked}
@@ -8574,6 +8826,13 @@ def land_and_record(task_id: str, channel: str = "", thread_ts: str = "",
         record_landing(task, outcome)
     except Exception:
         log.exception("recording the landing of %s failed", task_id)
+    if outcome.get("landed"):
+        # Landings held for carrying this task's work can go now -- after the
+        # record says it landed, which is what release_held_stacked reads.
+        try:
+            release_held_stacked(task_id)
+        except Exception:
+            log.exception("releasing landings held on %s failed", task_id)
     # The phone hears how it went, Slack thread or not. Queued; never raises.
     PUSH.event(push.landing_message(task_store.get(task_id) or task, outcome))
     if channel and outcome.get("stage") != "not-enabled":
@@ -9340,6 +9599,16 @@ def written_here(task: dict, other: dict, times: list) -> bool:
 
 
 def stacked_refusal(task: dict, repo, base: str) -> str:
+    """Why this branch may not land because of another task's work on it, or ""."""
+    return stacked_check(task, repo, base)[0]
+
+
+#: A carried task in one of these is still on its way to landing by itself, so
+#: a landing refused only for carrying it is held, not failed (merge.STACKED_HELD).
+IN_FLIGHT = (tasks.QUEUED, tasks.RUNNING, tasks.BLOCKED)
+
+
+def stacked_check(task: dict, repo, base: str) -> tuple[str, str, str]:
     """Why this branch may not land because of another task's work on it, or "".
 
     A branch cut from another task's branch rather than the base carries that
@@ -9356,6 +9625,9 @@ def stacked_refusal(task: dict, repo, base: str) -> str:
 
     Checked whoever asks, Approve included: approving this task is not
     approving the one it carries, which you may never have seen.
+
+    Returns (why, the carried task's id, its state): ("", "", "") if nothing
+    stands in the way.
     """
     found = branches.stacked_on(repo, branches.name_for(task), base)
     for name, shas in sorted(found.items()):
@@ -9387,11 +9659,12 @@ def stacked_refusal(task: dict, repo, base: str) -> str:
             # Asked last, as it is the one check that costs git calls.
             continue
         n = len(shas)
-        return (f"{branches.name_for(task)} carries {n} commit{'s' if n != 1 else ''} "
-                f"of {name} ({', '.join(shas[:5])}), and {oid} {why}. Landing this "
-                f"would land that too, so nothing was merged. Approve or land {oid} "
-                f"first, or rebuild this branch from the base without its commits.")
-    return ""
+        return ((f"{branches.name_for(task)} carries {n} commit{'s' if n != 1 else ''} "
+                 f"of {name} ({', '.join(shas[:5])}), and {oid} {why}. Landing this "
+                 f"would land that too, so nothing was merged. Approve or land {oid} "
+                 f"first, or rebuild this branch from the base without its commits."),
+                oid, (other or {}).get("state") or "")
+    return "", "", ""
 
 
 def task_contained(task: dict) -> tuple[bool, str]:
@@ -9965,6 +10238,10 @@ def _task_scheduler() -> None:
             probe_failing_bases()
             # And a failing checkout for the moment it passes, or is closed.
             probe_failing_checkouts()
+            # A landing held for a task it carries, once that task has landed
+            # -- by its own landing (which releases it at once), by hand, or
+            # across a restart.
+            release_held_stacked()
             # Anything waiting on a task that ended is waiting for nothing.
             # Released here as well as when the blocker ends, so a task
             # stranded by a crash in between still reaches the board.

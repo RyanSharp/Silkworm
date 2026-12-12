@@ -41,6 +41,7 @@ LIST_LIMIT = 5
 #: Landing stages that are not refusals even when merge.needs_a_person would
 #: say so: still going (bot.LANDING_UNDERWAY), or dropped on purpose.
 NOT_REFUSALS = ("in-progress", "dropped", merge.BASE_FAILING, merge.CHECKOUT_FAILING,
+                merge.STACKED_HELD,
                 # Waiting for GitHub CI: still going, and said on its own line.
                 ci.WAITING)
 

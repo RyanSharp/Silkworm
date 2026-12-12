@@ -13,6 +13,7 @@
     silkworm tasks show <id>        one task: title, state, goal and what came of it (read-only)
     silkworm email                  scan Gmail now and propose tasks
     silkworm defer <delay> <goal>   schedule a later turn (from inside a turn)
+    silkworm wait-for <task id>     this run needs that task's unlanded code (from inside a run)
     silkworm task <goal>            file scoped work as a task (from inside a turn)
     silkworm mock publish <file-or-dir> --title <t> [--project P]
                                     share a working mock in the dashboard's Playground
@@ -1166,14 +1167,16 @@ def do_file_task(argv) -> None:
         print("no thread — `task` only works from inside a Silkworm turn")
         raise SystemExit(1)
     project, role, goal, propose, check = "", "", [], False, ""
-    requested, notes, fixes = False, "", ""
+    requested, notes, fixes, after = False, "", "", []
     usage = ('usage: silkworm task [--propose] [--project <slug>] '
              '[--role implementor|assistant|researcher] '
              '[--health <project>/<check>] '
              '[--requested-by-user --notes "<the user\'s request>"] '
              '[--fixes <base-red item id>|base] '
+             '[--after <task id>]... '
              '[--by <name>] "<goal>"')
-    valued = ("--notes", "--project", "--role", "--health", "--by", "--fixes")
+    valued = ("--notes", "--project", "--role", "--health", "--by", "--fixes",
+              "--after")
     i = 0
     while i < len(argv):
         a = argv[i]
@@ -1199,6 +1202,10 @@ def do_file_task(argv) -> None:
                 check = v
             elif a == "--fixes":
                 fixes = v
+            elif a == "--after":
+                # Needs that task's unlanded code: it waits, queued, until
+                # that work lands, then starts from the base (deps.py).
+                after.append(v.strip())
             # --by is taken because every other action takes it and the
             # operator is told to pass it; who filed a task is recorded from
             # the run itself (bot.filer_role), not from this. Before it was
@@ -1226,6 +1233,7 @@ def do_file_task(argv) -> None:
                                 # What it fixes: a failing base's item, so the
                                 # runner lets it past that base's hold.
                                 **({"fixes": fixes.strip()} if fixes.strip() else {}),
+                                **({"after": after} if after else {}),
                                 "project": project, "role": role or "implementor",
                                 # What this run *is*, from the environment the
                                 # bot set up for it, not from anything the turn
@@ -1246,12 +1254,40 @@ def do_file_task(argv) -> None:
     if not r.get("ok"):
         print(f"not filed: {r.get('error') or 'the bot did not answer'}")
         raise SystemExit(1)
+    if r.get("names_unlanded"):
+        # Named but not waited for: fine if it only talks about that task,
+        # wrong if it needs its code.
+        print(f"note: the goal names {', '.join(r['names_unlanded'])}, whose work has "
+              "not landed. If this task needs that code, it should have been filed "
+              "with --after <id>; it will start from the base without it.")
     print(f"filed {r['id']} ({r.get('state', 'queued')}) as {r['role']}"
           + (" on the user's request" if r.get("requested_by_user") else "")
           + (f" ({r['decided_via']})" if r.get("decided_via") else "")
           + (f" under {r['project']}" if r.get("project") else "")
           + (f", the fix for {r['fixes']}" if r.get("fixes") else "")
+          + (f", waiting for {', '.join(r['waits_for'])} to land" if r.get("waits_for") else "")
           + f" in {r.get('cwd') or '?'} ({r['remaining']} more allowed this turn)")
+
+
+def do_wait_for(argv) -> int:
+    """From inside an implementor's run: this task needs another task's
+    unlanded code. It ends this turn back in the queue and starts again from
+    the base once that work has landed -- instead of copying the commits,
+    which would be refused at landing as stacked."""
+    tid = os.environ.get("SILKWORM_TASK_ID", "")
+    ids = [a.strip() for a in argv if a.strip()]
+    if not tid or not ids:
+        print("usage: silkworm wait-for <task id>... (only from inside a task's own run)")
+        return 2
+    r = bot_call("/tasks", {"action": "wait-for", "id": tid, "deps": ids,
+                            "thread": os.environ.get("SILKWORM_THREAD", "")})
+    if not r.get("ok"):
+        print(f"not waiting: {r.get('error') or 'the bot did not answer'}")
+        return 1
+    print(f"{tid} will wait for {', '.join(r['waits_for'])} to land. End your turn "
+          "now without committing; it starts again from the base once that work "
+          "is there.")
+    return 0
 
 
 def do_defer(argv) -> None:
@@ -3482,6 +3518,8 @@ def main() -> None:
                   "silkworm status says whether the wake lane is alive")
     elif cmd == "task":
         do_file_task(args[1:])   # args[0] is the subcommand
+    elif cmd == "wait-for":
+        raise SystemExit(do_wait_for(args[1:]))   # args[0] is the subcommand
     elif cmd == "defer":
         do_defer(args[1:])          # args[0] is the subcommand itself
     elif cmd == "mock":

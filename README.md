@@ -985,9 +985,30 @@ The stages, and what each means:
 | `ci-timeout` | CI had not finished after 45 minutes, or `gh` could not be reached (its last error is quoted). **Retryable**: the pushed branch is kept, so Land picks up the same runs |
 | `branch-moved` | The task's branch moved while CI ran, so what passed is not what would merge |
 | `ci-config` | The gate cannot be evaluated: origin is not on GitHub, a workflow can't be read, a named one doesn't exist, or one runs on the base but not on `silkworm/<task-id>` |
+| `stacked` | The branch carries another task's unlanded commits, and that task has not earned a landing of its own (waiting on you, never reviewed, cancelled). Nothing was merged |
+| `stacked-held` | Not a refusal: the branch carries commits of a task that is still queued, running or under review. The landing is kept, with your approval if you gave it, and goes again by itself, rebased onto the base, once that task lands |
 
 A rebase changes the branch itself. If a landing refuses after step 2, the
 branch you find has already been rebased onto the base.
+
+### Work that needs another task's unlanded code
+
+Every task's branch is cut from the project's base, never from another task's
+branch, even when it is filed from that task's thread or as its follow-up. A
+task that needs another's code before it has landed **waits for it**:
+
+- filed with `silkworm task --after <task id> "<goal>"` (or `after` in the
+  dashboard's create), it stays queued and is not started until that task has
+  landed (or its catch-up rework has);
+- an implementor that finds out mid-run runs `silkworm wait-for <task id>` and
+  ends its turn without committing. It goes back to the queue, its branch set
+  aside under `discarded/`, and starts again from the base once that work is
+  there.
+
+Only implementor work can be waited for: a research or assistant branch never
+lands. A cancelled or deleted dependency ends the wait, and the run is told it
+did not come. On 2026-12-12 three trader tasks were instead built by copying
+each other's unlanded commits, and every landing was refused as `stacked`.
 
 A task that was **never a candidate** is different. Its project has a test
 command but the tests never passed, or it has no checkout. That task completes

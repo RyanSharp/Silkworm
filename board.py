@@ -780,6 +780,9 @@ def landing_words(l: dict) -> str:
         return "Done; its work was already on the base, so there was nothing to land."
     if stage in LANDING_UNDERWAY:
         return f"Done; {LANDING_UNDERWAY[stage]}."
+    if stage == merge.STACKED_HELD:
+        return ("Done; its landing is held until the work it carries lands, "
+                "then goes by itself.")
     if l.get("reworked_by"):
         return (f"Done, but not landed ({stage}): handed to {l['reworked_by']} "
                 "to catch up with the base.")

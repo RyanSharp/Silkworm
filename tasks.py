@@ -19,6 +19,7 @@ import time
 import uuid
 from pathlib import Path
 
+import deps
 import jsonstore
 import roles
 
@@ -367,6 +368,11 @@ FIELDS: dict[str, tuple] = {
     "parent":      (None,  "task that spawned this one"),
     "root":        (None,  "top-level task this belongs to"),
     "blocked_on":  (list,  "task ids that must finish first"),
+    # Not blocked_on: that one is the review gate, and a blocker ending moves
+    # the waiter to awaiting_approval. These are tasks whose *code* this one
+    # needs; it stays queued, unclaimed, until each has landed (deps.py), and
+    # then starts from the base with that code already on it.
+    "waits_for":   (list,  "task ids whose work must land before this one starts"),
     "result":      (None,  "{text, artifacts, cost} once finished"),
     # What the task left behind in git. The worktree is released when the turn
     # ends and took the only trace of it with it -- the branch outlives the
@@ -417,6 +423,10 @@ FIELDS: dict[str, tuple] = {
     # which fails tests the identical tree passes elsewhere (basered.py,
     # checkout section). Landed again once the checkout passes.
     "held_checkout":   (None,  "landing held while the checkout fails tests its base passes: {sha, approved, at}"),
+    # A landing refused only because the branch carries a task still queued,
+    # running or under review: kept, approval and all, and tried again once
+    # that task lands (bot.release_held_stacked). Not a failure.
+    "held_stacked":    (None,  "landing held until a carried task lands: {on, approved, at}"),
     "verify_attempts": (0,     "times it was sent back for failing tests"),
     "commit_attempts": (0,     "times it was sent back for leaving its work uncommitted"),
     # Each once at most, and only on projects that take unsupervised work:
@@ -1322,6 +1332,11 @@ class TaskStore:
                 if r.get("thread") and r.get("thread") in skip_threads:
                     return False
                 if r.get("thread") and r.get("thread") in threads:
+                    return False
+                # Waiting for another task's work to land: started now, it
+                # would build without that code, or copy it and be refused
+                # at landing as stacked (deps.py).
+                if r.get("waits_for") and deps.outstanding(r, self._data.get):
                     return False
                 return r.get("parent") not in ids and r.get("id") not in parents
 

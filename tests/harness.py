@@ -94,7 +94,7 @@ SHARED_HELPERS = ("send_back", "review_addendum", "task_base", "unmerged_survey"
                   "user_grant", "record_user_decision", "outage_summary",
                   "dashboard_owner", "grant_starter", "plan_guard_refused", "release_lift",
                   "recommend_task", "_switched_note", "stale_review",
-                  "reverify_on_land")
+                  "reverify_on_land", "filing_waits", "park_for_deps")
 
 
 #: What a lifted function gets for a bot.py global that is not a module and
@@ -146,6 +146,11 @@ STAND_INS = {
     # land_if_ready asks whether the branch carries another task's unapproved
     # work; a test that cut no branch from another task's has none.
     "stacked_refusal": lambda: (lambda *a, **k: ""),
+    "stacked_check": lambda: (lambda *a, **k: ("", "", "")),
+    # land_and_record releases landings held for the task that just landed;
+    # a test that held none has none to release.
+    "release_held_stacked": lambda: (lambda *a, **k: []),
+    "IN_FLIGHT": lambda: ("queued", "running", "blocked"),
     # live_worktree_tasks keeps the checkouts of landings under way; a test
     # that started none has none.
     "_landing_now": lambda: set(),
@@ -168,7 +173,7 @@ TASK_ROUTES = ("CLAUDE_CWD", "HEALTH_WARN_DAYS", "_spend", "_with_costs", "appro
                "board_release", "board_release_tags", "board_survey", "board_survey_now", "decide_findings", "land_or_drop", "operator_refused",
                "refile_to_land", "link_base_fix", "snooze_item",
                "project_store", "run_email_ingest", "stop_task", "task_changes", "task_contained",
-               "tell_thread", "tidy_checkout")
+               "tell_thread", "tidy_checkout", "wait_for_task")
 PROJECT_ROUTES = ("GITHUB_OWNER", "install_git_guards", "operator_refused",
                   "retire_project", "set_ideate_lenses", "task_store", "unregistered_repos")
 LANDING_ROUTES = ("LANDING_UNDERWAY", "hold_landing_for_base", "hold_landing_for_checkout",
@@ -513,7 +518,7 @@ def _bot_func(name, **namespace):
     from unittest.mock import MagicMock
     # Pure arithmetic over records, with nothing to stub: a mock here would
     # only turn a cost into an object the store cannot serialise.
-    real = {r: __import__(r) for r in ("costs", "dedup", "delivery")}
+    real = {r: __import__(r) for r in ("costs", "dedup", "delivery", "deps")}
     mod = types.ModuleType(f"bot_{name}")
     mod.__dict__.update(namespace)
     # The shared helpers lifted alongside it read globals of their own

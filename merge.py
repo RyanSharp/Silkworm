@@ -72,6 +72,12 @@ OWNER_APPROVAL = "owner-approval"
 #: that task has not earned a landing of its own (bot.stacked_refusal).
 STACKED = "stacked"
 
+#: Not refused but held: the only reason was a carried task that is still
+#: queued, running or under review. The landing is kept -- approved, if it was
+#: -- and goes again by itself, rebased onto the base, once that task lands
+#: (bot.release_held_stacked). Nothing for a person to do meanwhile.
+STACKED_HELD = "stacked-held"
+
 #: A landing that broke the base and whose reset back then failed: the base
 #: is left on the merged, failing tree. Needs a person, never a hold.
 RESET_FAILED = "reset-failed"
@@ -831,7 +837,8 @@ def needs_a_person(outcome: dict) -> bool:
     return (bool(outcome.get("eligible")) and not outcome.get("landed")
             # Held for the base, or for the checkout, each with its own one
             # item for the project: see basered.py.
-            and outcome.get("stage") not in (BASE_FAILING, CHECKOUT_FAILING))
+            and outcome.get("stage") not in (BASE_FAILING, CHECKOUT_FAILING,
+                                             STACKED_HELD))
 
 
 def summary(result: dict, branch: str) -> str:
@@ -856,7 +863,7 @@ def summary(result: dict, branch: str) -> str:
         return (f":hourglass: _Not landed (CI timed out). Branch `{branch}` is "
                 f"waiting; Land again to resume._\n```\n"
                 f"{result.get('detail', '')[-800:]}\n```")
-    if result.get("stage") in (BASE_FAILING, CHECKOUT_FAILING):
+    if result.get("stage") in (BASE_FAILING, CHECKOUT_FAILING, STACKED_HELD):
         return f":pause_button: _Landing held: {result.get('detail', '')[-600:]}_"
     if not result.get("eligible", True):
         # Never reached git, so there is no branch waiting and no output to

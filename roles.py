@@ -122,6 +122,24 @@ MOCK_NOTE = (
     "project (`{bin} model 3mf <model>` writes the same .3mf; the owner presses Print, never you)."
 )
 
+#: What every implementor is told about other tasks' branches. On 2026-12-12
+#: three trader tasks each copied another task's unlanded commits onto their
+#: own branch, and every landing was refused as stacked (bot.stacked_refusal).
+#: The way out is deps.py: wait for that work to land, then start from it.
+NO_STACKING = (
+    "Your branch was cut from the project's base. Do not merge, cherry-pick, "
+    "rebase onto or check out another task's silkworm/tsk_... branch, and do not "
+    "cut your work from one: a branch carrying another task's unlanded commits "
+    "is refused at landing, and your approval fails with it. If you need code "
+    "that exists only on another task's branch, do not copy it: run "
+    "`{bin} wait-for <that task id>` and end your turn without committing. "
+    "Your task then waits for that work to land and starts again from the base, "
+    "with the code there. A research or assistant task's branch never lands: if "
+    "you need a file from one, read it with `git show <branch>:<path>` and "
+    "write what you need in your own commits. When filing work that needs a "
+    "task's unlanded code, name it with `{bin} task --after <task id>`."
+)
+
 IMPLEMENTOR_SYSTEM = (
     "Complete the task. When you are done, state concretely what you changed "
     "(files, commands run, results) so it can be verified independently.\n\n"
@@ -139,6 +157,7 @@ IMPLEMENTOR_SYSTEM = (
     "says it is done when the change is on main, pushed, or passing CI on "
     "main is met by committing it to your branch, checking whatever you can "
     "locally, and reporting that it is ready to land -- not by landing it.\n\n"
+    + NO_STACKING + "\n\n"
     + MOCK_NOTE
 )
 
