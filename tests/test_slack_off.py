@@ -38,7 +38,11 @@ if "--session-id" in args:
 if "--resume" in args:
     sid = args[args.index("--resume") + 1]
 system = args[args.index("--append-system-prompt") + 1] if "--append-system-prompt" in args else ""
-sys.stdin.read()
+# As the real CLI reads its input: all of stdin as the prompt, or with
+# --input-format stream-json (a conversation's turn) one JSON line per
+# message, stdin staying open until the bot closes it after the result.
+streaming = "--input-format" in args and args[args.index("--input-format") + 1] == "stream-json"
+first = sys.stdin.readline() if streaming else sys.stdin.read()
 print(json.dumps({"type": "system", "subtype": "init", "session_id": sid}), flush=True)
 m = re.search(r"copy it into (\S+) and", system)
 if m:
@@ -48,6 +52,8 @@ if m:
     (out / "result.txt").write_text("the delivered file\n")
 print(json.dumps({"type": "result", "result": "the fake reply", "session_id": sid,
                   "total_cost_usd": 0.001, "duration_ms": 5, "num_turns": 1}), flush=True)
+if streaming:
+    sys.stdin.read()                # until the bot closes the input
 '''
 
 

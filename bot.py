@@ -94,7 +94,7 @@ import turncost
 import verify
 import worktrees
 from approvals import ApprovalManager, describe_tool
-from claude_runner import ClaudeError, ClaudeStopped, ClaudeTimeout, run_turn
+from claude_runner import ClaudeError, ClaudeStopped, ClaudeTimeout, Injection, run_turn
 from learnings import TYPES as LEARNING_TYPES, LearningStore, render_block
 from localserver import LocalServer
 from store import SessionStore
@@ -5665,6 +5665,82 @@ home.register(app, BOARD)
 server.start()
 
 
+#: What a message the running turn took says in Slack, in place of its own
+#: reply: the turn's reply answers it.
+INJECTED_LINE = ":inbox_tray: _Sent into the running turn — answered in its reply._"
+
+
+def inject_into_turn(key: str, prompt: str, task_id: str, on_written=None,
+                     on_taken=None) -> bool:
+    """Hand `prompt` to the turn running in thread `key` now, instead of
+    queueing it behind that turn. True when the turn took it: the message is
+    in its session and its reply answers it, and `task_id` -- the message's
+    own task -- is closed, recorded against that turn, so nothing ever runs
+    it again. False when it was not taken, and the caller queues it as
+    before: no turn running, one that cannot take messages (a wake-up, a
+    queued task's run, the operator's, one a restart orphaned), or one that
+    ended before it took it.
+
+    Exactly once: written only while the run will still read it
+    (RunHandle.inject), and taken is the CLI's own echo of it. Taken is not
+    yet answered: the message counts as delivered only once the run has
+    replied (RunHandle.ok). A run that took it and then failed, timed out or
+    was stopped answered nothing, and the message goes back to the queue --
+    the session holds it, but sending it again is the one way it is answered,
+    and it is answered once. A message
+    written but never echoed is looked for in the transcript before it is
+    sent again -- a run stopped just as it took one -- and recorded on the
+    task as written into the session, so a restart that hands the task to
+    the runner checks the session before it runs it (execute_task)."""
+    handle = RUNNING.get(key)
+    into = getattr(handle, "conversation_task", "")
+    if not into or not getattr(handle, "interactive", False):
+        return False
+    inj = handle.inject(prompt)
+    if inj is None:
+        return False
+    sid = (((store.get(key) or {}).get("pending") or {}).get("session_id")
+           or (task_store.get(into) or {}).get("session_id") or "")
+    task_store.update(task_id, injected={"into": into, "session_id": sid,
+                                         "at": inj.at, "prompt": prompt})
+    try:
+        on_written and on_written()     # as a turn's start: the watermark
+    except Exception:
+        log.exception("inject_into_turn: on_written failed for %s", task_id)
+    state = inj.wait()
+    if state != Injection.TAKEN and sid:
+        # Stopped or killed just as the CLI took it: the session may hold it
+        # all the same, and then it is not sent again.
+        if delivery.find(harvester.find_transcript(sid), prompt, inj.at):
+            state = Injection.TAKEN
+    if state == Injection.TAKEN:
+        try:
+            on_taken and on_taken()
+        except Exception:
+            log.exception("inject_into_turn: on_taken failed for %s", task_id)
+        handle.ended.wait()
+        if not handle.ok:
+            state = "unanswered"
+    if state != Injection.TAKEN:
+        task_store.update(task_id, injected=None)
+        log.info("thread=%s: the running turn did not answer %s (%s); queueing it",
+                 key, task_id, state)
+        return False
+    task_store.update(task_id, session_id=sid or None,
+                      result={"text": "Sent into the running turn.",
+                              "injected_into": into})
+    task_state(task_id, tasks.RUNNING)
+    task_state(task_id, tasks.DONE)
+    try:
+        took = list((task_store.get(into) or {}).get("absorbed") or [])
+        took.append({"task": task_id, "at": inj.at})
+        task_store.update(into, absorbed=took[-50:])
+    except Exception:
+        log.exception("could not record %s against turn %s", task_id, into)
+    log.info("thread=%s: %s sent into running turn %s", key, task_id, into)
+    return True
+
+
 def handle_prompt(event: dict, say, client) -> None:
     channel = event["channel"]
     msg_ts = event["ts"]
@@ -5763,6 +5839,9 @@ def handle_prompt(event: dict, say, client) -> None:
                              "size": meta.get("size")})
     attached += web_files
     prompt += webthread.attachment_note(attached)
+    # The message alone, as a turn already running in this thread takes it:
+    # that turn has the thread's context already.
+    own = (text or "(see the attached files)") + webthread.attachment_note(attached)
 
     # Stable per-thread outbox path: this string ends up in --append-system-prompt,
     # and prompt caching is a byte-exact prefix match — a path that changes every
@@ -5814,6 +5893,19 @@ def handle_prompt(event: dict, say, client) -> None:
     turn_id = uuid.uuid4().hex        # names this turn's recovery marker
     sent: dict = {}                   # what reached the CLI; see note_delivery
     lock = _thread_lock(key)
+    # A turn already running in this thread that can take more input takes
+    # this message now, mid-turn, rather than answering it after (!commands
+    # never come here: they were handled above).
+    if lock.locked() and not text.startswith("!"):
+        def written() -> None:
+            if not event.get("_web"):       # web prompts have a synthetic ts
+                store.update(key, last_msg_ts=msg_ts)
+        def taken() -> None:
+            progress.update(":inbox_tray: _Sent into the running turn…_", force=True)
+        if inject_into_turn(key, own, task_id, on_written=written, on_taken=taken):
+            progress.finalize(INJECTED_LINE)
+            reactions.done()
+            return
     if lock.locked():
         progress.update(":hourglass_flowing_sand: _Queued behind an earlier message in this thread…_")
 
@@ -5855,6 +5947,9 @@ def handle_prompt(event: dict, say, client) -> None:
 
             def on_start(handle) -> None:
                 mine[0] = handle
+                # Says this is your conversation's turn, which may take a
+                # message you send while it runs (inject_into_turn).
+                handle.conversation_task = task_id
                 RUNNING[key] = handle
                 RUNNING_TASKS[task_id] = handle
 
@@ -5871,6 +5966,10 @@ def handle_prompt(event: dict, say, client) -> None:
                 timeout=CLAUDE_TIMEOUT, idle_timeout=CLAUDE_IDLE_TIMEOUT,
                 on_init=on_init, on_activity=on_activity, on_start=on_start,
                 new_session_id=running_sid,
+                # Your messages sent while it runs go into it. Not the
+                # operator's: its grant is opened for the message that started
+                # the turn, and a later one must not run under it.
+                interactive=role_name != roles.OPERATOR,
             )
             # The outbox dir is shared by every turn in this thread, so its
             # whole lifecycle (create -> upload -> remove) stays inside the lock.
@@ -6356,7 +6455,11 @@ def execute_task(task: dict) -> None:
         log.warning("task %s: interrupted session %s has no transcript on disk; "
                     "starting it fresh", tid, resume_sid[:8])
         lost_sid, resume_sid = resume_sid, ""
-    if resume_sid and procs.session_alive(resume_sid):
+    # A message written into a running turn just before a restart: that
+    # turn's child may still be alive, and may take it yet. Not looked for in
+    # its session until the child is gone (below, under the lock).
+    wait_sid = resume_sid or (task.get("injected") or {}).get("session_id") or ""
+    if wait_sid and procs.session_alive(wait_sid):
         # The restart did not kill its child: children run in their own
         # session, and outlive the bot. Resuming now would put a second
         # process on the same session in the same checkout while the first is
@@ -6365,7 +6468,7 @@ def execute_task(task: dict) -> None:
         # start either: those are capped, and a long turn would run the cap
         # out and fail a task that was never even tried.
         log.info("task %s: interrupted session %s is still running; "
-                 "resuming once it exits", tid, resume_sid[:8])
+                 "resuming once it exits", tid, wait_sid[:8])
         try:
             task_store.update(tid, attempts=max(0, (task.get("attempts") or 1) - 1),
                               retry_at=time.time() + RESUME_WAIT_S)
@@ -6533,6 +6636,21 @@ def execute_task(task: dict) -> None:
                 # nudged. Read under the thread's lock, so no turn can carry
                 # it between the look and the run.
                 got = (task_store.get(tid) or {}).get("delivered") or {}
+                # Written into a running turn, then orphaned by a restart
+                # before it was known whether the turn took it: if the
+                # session holds it, it is that turn's, not this run's.
+                inj = task.get("injected") or {}
+                if not got and inj.get("session_id"):
+                    hit = delivery.find(harvester.find_transcript(inj["session_id"]),
+                                        inj.get("prompt") or "", inj.get("at") or 0)
+                    if hit:
+                        got = {"session_id": inj["session_id"], **hit, "cause": ""}
+                        task_store.update(tid, delivered=got)
+                        # It is that session's message, answered there or not
+                        # yet: carried, or nudged on it -- never sent fresh
+                        # into another (the thread may record no session yet,
+                        # when the turn it went into started one).
+                        session_id = inj["session_id"]
                 if got and session_id and got.get("session_id") == session_id:
                     was = delivery.carried(harvester.find_transcript(session_id),
                                            got.get("uuid") or "")

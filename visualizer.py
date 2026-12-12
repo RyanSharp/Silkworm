@@ -856,14 +856,34 @@ def tool_arg(name: str, args) -> str:
     return v if len(v) <= 80 else v[:79] + "…"
 
 
+def _as_message(d: dict) -> dict | None:
+    """A transcript entry the chat shows, or None. A message the owner sent
+    into a running turn is written as an attachment (delivery.midturn_text),
+    not a user entry: it comes out as the user's, marked `midturn` so the
+    page can say it went into the turn that was running."""
+    kind = d.get("type")
+    if kind in ("user", "assistant"):
+        return d
+    if kind == "attachment":
+        said = delivery.midturn_text(d)
+        if said and said.strip():
+            return {"type": "user", "uuid": d.get("uuid", ""), "midturn": True,
+                    "timestamp": d.get("timestamp")
+                    or (d.get("attachment") or {}).get("timestamp", ""),
+                    "message": {"role": "user", "content": said}}
+    return None
+
+
 def iter_entries(path: Path):
     for line in path.read_text().splitlines():
         try:
             d = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if d.get("type") in ("user", "assistant"):
-            yield d
+        if isinstance(d, dict):
+            m = _as_message(d)
+            if m is not None:
+                yield m
 
 
 def _complete_lines(path: Path, start: int) -> tuple[list, int, bool]:
@@ -887,8 +907,10 @@ def _entries_of(lines):
             d = json.loads(raw)
         except (json.JSONDecodeError, UnicodeDecodeError):
             continue
-        if isinstance(d, dict) and d.get("type") in ("user", "assistant"):
-            yield d
+        if isinstance(d, dict):
+            m = _as_message(d)
+            if m is not None:
+                yield m
 
 
 # --- what the harness says as the user ---
@@ -1074,6 +1096,8 @@ def load_transcript(session_id: str, cursor: int | None = None,
         if not blocks:
             continue
         item = {"role": d["type"], "ts": d.get("timestamp", ""), "blocks": blocks}
+        if d.get("midturn"):
+            item["midturn"] = True      # sent into the turn that was running
         usage = msg.get("usage")
         if d["type"] == "assistant" and isinstance(usage, dict):
             item["usage"] = {
@@ -1363,7 +1387,8 @@ class SearchIndex:
         for raw in lines:
             # Most of a transcript is tool calls and their output: no text
             # block, no string content, no json.loads.
-            if b'"text"' not in raw and not _STRING_CONTENT.search(raw):
+            if (b'"text"' not in raw and not _STRING_CONTENT.search(raw)
+                    and b'"queued_command"' not in raw):
                 continue
             try:
                 for d in _entries_of((raw,)):
@@ -6377,6 +6402,9 @@ function renderList(shown) {
 // server hands back), and new messages are appended: the whole transcript used
 // to be fetched and redrawn every four seconds, closing every open <details>.
 let tview = {key: null, sid: "", cursor: 0, busy: false, live: null};
+// What the chat says of a message a running turn took mid-turn (the bot's
+// inject_into_turn; load_transcript marks it `midturn`).
+const MIDTURN_LABEL = "sent into the running turn";
 function messageHtml(m) {
   let inner = "";
   for (const b of m.blocks) {
@@ -6389,7 +6417,8 @@ function messageHtml(m) {
       inner += `<details><summary class="result">↳ result</summary><pre>${esc(b.text)}</pre></details>`;
   }
   const when = m.ts ? new Date(m.ts).toLocaleTimeString() : "";
-  return `<div class="msg ${m.role}"><div class="who">${m.role} · ${when}</div>${inner}${usageLine(m)}</div>`;
+  const mid = m.midturn ? ` · ${MIDTURN_LABEL}` : "";
+  return `<div class="msg ${m.role}"><div class="who">${m.role} · ${when}${mid}</div>${inner}${usageLine(m)}</div>`;
 }
 function usageLine(m) {
   if (!m.usage) return "";
@@ -6446,7 +6475,8 @@ function chatItems(messages) {
       if (b.type === "text") {
         const text = m.role === "user" ? b.text.replace(ATTACH_NOTE, "") : b.text;
         if (!bubble) {
-          bubble = said = {kind: "bubble", id: `${i}.${j}`, role: m.role, text, raw: b.text, ts: m.ts};
+          bubble = said = {kind: "bubble", id: `${i}.${j}`, role: m.role, text, raw: b.text, ts: m.ts,
+                           midturn: !!m.midturn};
           items.push(bubble);
         } else { bubble.text += "\n\n" + text; bubble.raw += "\n\n" + b.text; }
         return;
@@ -6908,8 +6938,10 @@ function chatHtml(it) {
     const meta = it.usage
       ? `<details class="cstat"><summary>${when} · ⓘ</summary>${usageLine(it)}</details>`
       : `<span>${when}</span>`;
-    return `<div class="cmsg ${it.role}">${it.text.trim() ? `<div class="bubble">${md(it.text)}</div>` : ""}` +
-           attachRow(it.files) + `<div class="cmeta">${meta}</div></div>`;
+    // A message you sent while a turn was running, which that turn took.
+    const mid = it.midturn ? `<span class="cmid">${MIDTURN_LABEL} · </span>` : "";
+    return `<div class="cmsg ${it.role}${it.midturn ? " midturn" : ""}">${it.text.trim() ? `<div class="bubble">${md(it.text)}</div>` : ""}` +
+           attachRow(it.files) + `<div class="cmeta">${mid}${meta}</div></div>`;
   }
   return `<button class="ctl">${toolsLineHtml(it, false)}</button>`;
 }

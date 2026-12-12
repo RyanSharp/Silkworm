@@ -10,6 +10,7 @@ import logging
 import os
 import signal
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -17,6 +18,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 log = logging.getLogger("silkworm.runner")
+
+
+#: How long after a result a message written into the run may go untaken
+#: before the input is closed regardless (RunHandle.close_input). The CLI
+#: takes one at once, as the next turn starts.
+ECHO_GRACE_S = 30.0
 
 
 class ClaudeError(Exception):
@@ -44,12 +51,120 @@ class TurnResult:
     num_turns: int = 0
 
 
+class Injection:
+    """A message written into a running turn (RunHandle.inject).
+
+    `state` is PENDING until the CLI says it took the message (`TAKEN`: its
+    --replay-user-messages echo arrived, so the session holds it and the run
+    answers it) or the run ended without taking it (`DROPPED`: the caller
+    sends it the ordinary way, as a turn of its own). Exactly one of those,
+    once; `done` is set when it is decided.
+    """
+    PENDING, TAKEN, DROPPED = "pending", "taken", "dropped"
+
+    def __init__(self, text: str):
+        self.text = text
+        self.at = time.time()
+        self.state = Injection.PENDING
+        self.done = threading.Event()
+
+    def _settle(self, state: str) -> None:
+        if self.state == Injection.PENDING:
+            self.state = state
+            self.done.set()
+
+    def wait(self, timeout: float | None = None) -> str:
+        self.done.wait(timeout)
+        return self.state
+
+
 @dataclass
 class RunHandle:
-    """Lets another thread stop a running turn."""
+    """Lets another thread stop a running turn -- and, for a turn started
+    `interactive`, hand it another message while it runs (inject)."""
     proc: subprocess.Popen
     stopped: bool = field(default=False)
     _lock: threading.Lock = field(default_factory=threading.Lock)
+    #: Whether this run reads more messages from stdin (stream-json input).
+    interactive: bool = field(default=False)
+    #: Messages written and not yet taken, oldest first.
+    _waiting: list = field(default_factory=list)
+    #: Input closed: nothing more can be written. Set once, under _lock.
+    _closed: bool = field(default=False)
+    #: Held for writing to or closing stdin, and for nothing else: a write
+    #: blocked on a full pipe must never stop the reader settling messages
+    #: (it takes only _lock), or the CLI, blocked writing to a reader that
+    #: waits on that lock, never drains its stdin.
+    _io: threading.Lock = field(default_factory=threading.Lock)
+    #: Set as run_turn returns or raises; `ok` says whether everything the
+    #: run took was answered -- a message taken by a run that then failed,
+    #: or whose own further turn failed, was not (bot.inject_into_turn).
+    ended: threading.Event = field(default_factory=threading.Event)
+    ok: bool = field(default=False)
+
+    def inject(self, text: str) -> "Injection | None":
+        """Write `text` into the running turn as a new user message. None when
+        it cannot take one -- not an interactive run, or its input is already
+        closed (the turn is finishing, or over) -- and the caller queues the
+        message as before. Under the same lock as close_input, so a message is
+        either written before the input closes, and then answered by this
+        run, or refused; never written into a run that will not read it."""
+        if not self.interactive or not (text or "").strip():
+            return None
+        with self._lock:
+            if self._closed or self.stopped or self._exited():
+                return None
+            inj = Injection(text)
+            # Waiting before it is written: from here a clean close_input
+            # refuses, so the input stays open for it.
+            self._waiting.append(inj)
+        with self._io:
+            try:
+                if self._closed:        # a forced close got in first
+                    raise ValueError("input closed")
+                _write_message(self.proc.stdin, text)
+            except (OSError, ValueError):
+                with self._lock:
+                    if inj in self._waiting:
+                        self._waiting.remove(inj)
+                    gone = inj.state == Injection.PENDING
+                    inj._settle(Injection.DROPPED)
+                # Never written: the caller sends it the ordinary way.
+                return None if gone else inj
+        return inj
+
+    def _taken(self, text: str) -> bool:
+        """The CLI echoed a message back: it took it. Settles the oldest
+        waiting message with exactly that text."""
+        with self._lock:
+            for inj in self._waiting:
+                if inj.text.strip() == (text or "").strip():
+                    self._waiting.remove(inj)
+                    inj._settle(Injection.TAKEN)
+                    return True
+        return False
+
+    def close_input(self, force: bool = False) -> bool:
+        """Close stdin -- the run ends once it has answered what it holds.
+        Unless `force`, only when nothing written is still waiting to be
+        taken: such a message will be answered by a further turn of this run,
+        so its input must stay open until then. Returns whether it closed.
+        With `force`, everything still waiting is dropped back to the caller."""
+        with self._lock:
+            if self._waiting and not force:
+                return False
+            first = not self._closed
+            self._closed = True
+            for inj in self._waiting:
+                inj._settle(Injection.DROPPED)
+            self._waiting.clear()
+        if first:
+            with self._io:
+                try:
+                    self.proc.stdin.close()
+                except Exception:
+                    pass
+        return True
 
     def stop(self, grace: float = 5.0) -> None:
         """Stop the turn, escalating to SIGKILL if SIGTERM is ignored.
@@ -59,8 +174,7 @@ class RunHandle:
         every later message in that thread queues behind it indefinitely. The
         escalation is what guarantees the turn actually ends.
         """
-        with self._lock:
-            self.stopped = True
+        self.stopped = True             # no lock: a stop must never wait
         if not self._signal(signal.SIGTERM):
             return
         deadline = time.time() + grace
@@ -86,6 +200,27 @@ class RunHandle:
             return False
 
 
+def _write_message(stream, text: str) -> None:
+    """One user message, as --input-format stream-json reads it."""
+    stream.write(json.dumps({"type": "user",
+                             "message": {"role": "user", "content": text}}) + "\n")
+    stream.flush()
+
+
+def _replay_text(event: dict) -> str | None:
+    """The text of a user message the CLI echoed back (--replay-user-messages)
+    as it took it; None for anything else, a tool result included."""
+    if event.get("type") != "user" or not event.get("isReplay"):
+        return None
+    content = (event.get("message") or {}).get("content")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(b.get("text", "") for b in content
+                       if isinstance(b, dict) and b.get("type") == "text")
+    return None
+
+
 def run_turn(
     prompt: str,
     *,
@@ -105,8 +240,14 @@ def run_turn(
     on_start=None,     # fn(RunHandle)
     clock=time.monotonic,  # what "now" is to the deadlines; tests drive it
     poll: float | None = None,  # seconds between watchdog checks; None = derive
+    interactive: bool = False,  # keep stdin open: RunHandle.inject works
 ) -> TurnResult:
     cmd = [binary, "-p", "--output-format", "stream-json", "--verbose"]
+    if interactive:
+        # Messages arrive on stdin as JSON lines for as long as it is open,
+        # and the CLI echoes each one back as it takes it: that echo is how a
+        # message injected mid-turn is known to be in the session.
+        cmd += ["--input-format", "stream-json", "--replay-user-messages"]
     cmd += permission_args
     if model:
         cmd += ["--model", model]
@@ -142,7 +283,7 @@ def run_turn(
             raise ClaudeError(f"working directory no longer exists: {cwd}")
         raise ClaudeError(f"`{binary}` not found — is Claude Code installed and on PATH?")
 
-    handle = RunHandle(proc)
+    handle = RunHandle(proc, interactive=interactive)
     if on_start:
         on_start(handle)
 
@@ -177,9 +318,20 @@ def run_turn(
 
     result = TurnResult()
     saw_result = False
+    texts: list[str] = []
+    first_echoed = False
+    failed_after = ""       # a further turn's error, after an answer was had
     try:
-        proc.stdin.write(prompt)
-        proc.stdin.close()
+        if interactive:
+            # The turn's own prompt. stdin stays open: a message written
+            # while the run works goes into this turn (claude folds it in at
+            # its next step) or, arriving as the answer is being written, a
+            # further turn of the same run, with its own result.
+            with handle._lock:
+                _write_message(proc.stdin, prompt)
+        else:
+            proc.stdin.write(prompt)
+            proc.stdin.close()
 
         for line in proc.stdout:
             # Any output at all counts as being alive -- including lines we do
@@ -195,6 +347,15 @@ def run_turn(
                 continue
             etype = event.get("type")
 
+            if interactive and etype == "user" and event.get("isReplay"):
+                said = _replay_text(event)
+                if said is not None:
+                    if not first_echoed and said.strip() == prompt.strip():
+                        first_echoed = True
+                    else:
+                        handle._taken(said)
+                continue
+
             if etype == "system" and event.get("subtype") == "init":
                 result.session_id = event.get("session_id")
                 if on_init and result.session_id:
@@ -207,18 +368,46 @@ def run_turn(
 
             elif etype == "result":
                 saw_result = True
-                result.text = event.get("result") or ""
+                said = event.get("result") or ""
+                if said.strip() and not event.get("is_error"):
+                    texts.append(said)
+                result.text = "\n\n".join(texts)
                 result.session_id = event.get("session_id") or result.session_id
-                result.cost_usd = event.get("total_cost_usd") or 0.0
-                result.duration_ms = event.get("duration_ms") or 0
-                result.num_turns = event.get("num_turns") or 0
+                # The session's running total (turncost.py): the last one.
+                result.cost_usd = event.get("total_cost_usd") or result.cost_usd
+                result.duration_ms += event.get("duration_ms") or 0
+                result.num_turns += event.get("num_turns") or 0
                 if event.get("is_error"):
-                    raise ClaudeError(result.text or "Claude reported an error.")
+                    if not (interactive and texts):
+                        raise ClaudeError(said or "Claude reported an error.")
+                    # A further turn -- for a message sent in -- failed, after
+                    # the turn's own answer: that answer stands, and the
+                    # message it failed on goes back to be sent again.
+                    failed_after = said or "Claude reported an error."
+                    result.text = "\n\n".join(texts)
+                    handle.close_input(force=True)
+                    continue
+                if interactive and not handle.close_input():
+                    # Done -- unless a message written meanwhile has not been
+                    # taken yet: the run answers it as a further turn, and
+                    # another result follows. The closing and the writing
+                    # share a lock, so nothing slips in after this. The CLI
+                    # takes such a message at once; one it never says it took
+                    # must not hold the input open until the idle limit kills
+                    # a turn that has finished.
+                    t = threading.Timer(ECHO_GRACE_S, handle.close_input, kwargs={"force": True})
+                    t.daemon = True
+                    t.start()
 
         stderr = proc.stderr.read()
         proc.wait()
     finally:
         finished.set()
+        # Whatever was written and never taken goes back to its sender, to
+        # be sent the ordinary way. A no-op for a run that closed cleanly.
+        handle.close_input(force=True)
+        if sys.exc_info()[0] is not None:
+            handle.ended.set()          # leaving on an error: nothing answered
         # Stopping the watchdog removes the child's only deadline, so if we are
         # leaving while it is still alive (any error path out of the read loop)
         # it would run forever with nobody reading it. Never abandon a child.
@@ -230,6 +419,11 @@ def run_turn(
             proc.stderr.close()
         except Exception:
             pass
+
+    # Every way out from here: `ok` first, then `ended`, so whoever waits on
+    # `ended` reads the outcome (bot.inject_into_turn).
+    handle.ok = bool(saw_result and not handle.stopped and not failed_after)
+    handle.ended.set()
 
     if handle.stopped:
         if idle_killed.is_set():

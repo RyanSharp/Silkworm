@@ -882,7 +882,7 @@ def _web_bot(tmp: Path):
             self.ts = f"p-{thread_ts}"
             posted.append({"channel": channel, "thread_ts": thread_ts, "text": "Starting Claude"})
 
-        def update(self, text):
+        def update(self, text, force=False):
             posted.append({"update": text})
 
         finalize = update
@@ -912,8 +912,16 @@ def _web_bot(tmp: Path):
     shared = dict(store=st, task_store=ts, tasks=T, webthread=webthread, RUNNING=running,
                   RUNNING_TASKS={}, app=app, Path=Path, UPLOADS_ROOT=tmp / "uploads",
                   OUTBOX_ROOT=tmp / "outbox", CLAUDE_CWD=tmp / "scratch")
+    # The real hand-off of a message into a running turn: it acts only when
+    # the thread's RUNNING entry is a conversation's interactive run.
+    from claude_runner import Injection
+    inject = _bot_func("inject_into_turn", **shared, Injection=Injection,
+                       delivery=__import__("delivery"),
+                       harvester=types.SimpleNamespace(find_transcript=lambda s: None),
+                       task_state=_task_state_for(ts), log=logging.getLogger("t"))
     prompt_fn = _bot_func(
-        "handle_prompt", **shared,
+        "handle_prompt", **shared, inject_into_turn=inject,
+        INJECTED_LINE=":inbox_tray: sent into the running turn",
         _dedup=lambda c, t: False, _already_handled=lambda k, t: False, ALLOWED_USERS=set(),
         MENTION_RE=_re.compile(r"<@\w+>"), handle_command=cmd["handle_command"],
         resolve_cwd=lambda client, ch: tmp / "scratch",

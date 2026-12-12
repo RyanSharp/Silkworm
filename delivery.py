@@ -80,9 +80,32 @@ def _when(entry: dict) -> float | None:
         return None
 
 
+def midturn_text(entry: dict) -> str | None:
+    """The text of a message the owner sent into a running turn, which the CLI
+    stores not as a user entry but as an attachment (a `queued_command` whose
+    commandMode is "prompt"); None for any other entry -- a background job's
+    notification travels the same way, with commandMode "task-notification",
+    and is not the owner's."""
+    if entry.get("type") != "attachment" or entry.get("isSidechain"):
+        return None
+    att = entry.get("attachment")
+    if not isinstance(att, dict) or att.get("type") != "queued_command":
+        return None
+    if att.get("commandMode") != "prompt":
+        return None
+    said = att.get("prompt")
+    if isinstance(said, list):
+        said = "\n".join(c.get("text", "") for c in said
+                         if isinstance(c, dict) and c.get("type") == "text")
+    return said if isinstance(said, str) else None
+
+
 def _text(entry: dict) -> str | None:
     """A user entry's prompt text, or None if it is not a prompt at all (a
-    tool result, a meta note, a sidechain)."""
+    tool result, a meta note, a sidechain). A message sent into a running
+    turn is a prompt too (midturn_text)."""
+    if entry.get("type") == "attachment":
+        return midturn_text(entry)
     if entry.get("type") != "user" or entry.get("isMeta") or entry.get("isSidechain"):
         return None
     content = (entry.get("message") or {}).get("content")
