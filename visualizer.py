@@ -47,6 +47,7 @@ import slacklinks
 import threadnotes
 import dismissals
 import threemf
+import trader_companies
 import trader_research
 import unread
 
@@ -2497,6 +2498,12 @@ class Handler(BaseHTTPRequestHandler):
                 self._cached(trader_research.entry(trader_cwd(), qs["entry"][0], time.time))
             else:
                 self._cached(trader_research.library(trader_cwd(), time.time))
+        elif url.path == "/api/trader/companies":
+            # The Companies tab: trader's company profiles, read only (GET only).
+            if "ticker" in qs:
+                self._cached(trader_companies.company(trader_cwd(), qs["ticker"][0], time.time))
+            else:
+                self._cached(trader_companies.index(trader_cwd(), time.time))
         elif url.path == "/api/trader/report":
             self._cached(trader_research.report(trader_cwd(), qs.get("name", [""])[0]))
         elif url.path == "/api/trader/asset":
@@ -3836,6 +3843,31 @@ PAGE = r"""<!doctype html>
   .tr-chart .dot { fill: var(--chart-1); }
   .tr-chart .hit { fill: transparent; }
   .tr-chart .hit:hover { fill: var(--fill-2); }
+  /* the Trader's Companies tab: trader's company profiles */
+  .cp-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .cp-states { display: flex; flex-direction: column; gap: var(--sp-1); align-items: flex-end; }
+  .cp-top h3 { margin: var(--sp-1) 0; font-size: var(--fs-xl); overflow-wrap: anywhere; }
+  .cp-top .sub { overflow-wrap: anywhere; }
+  .cp-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(170px, 100%), 1fr)); gap: var(--sp-2); margin: var(--sp-3) 0; }
+  .cp-tile { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--sp-2) var(--sp-25); min-width: 0; }
+  .cp-tile .tr-big { font-size: var(--fs-xl); }
+  .cp-tile .sub { font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
+  .cp-why { display: block; font-size: var(--fs-xs); font-weight: normal; }
+  .cp-grid { margin-top: var(--sp-2); }
+  .cp-sum { line-height: 1.55; }
+  .cp-ref { background: none; border: 0; padding: 0 var(--sp-05); color: var(--info); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
+  .cp-para { font-size: var(--fs-sm); color: var(--muted); }
+  .cp-hit td { background: var(--accent-soft); }
+  .cp-neg { color: var(--bad); }
+  .cp-hold { margin-top: var(--sp-2) !important; }
+  .cp-unknown, .cp-gaps { margin: 0; padding-left: var(--sp-4); }
+  .cp-unknown li, .cp-gaps li { margin: var(--sp-05) 0; overflow-wrap: anywhere; }
+  .cp-foot { margin-top: var(--sp-3); }
+  .tr-card table.cp-val { margin-top: var(--sp-2); }
+  .tr-card table.cp-ev td.tr-sl { min-width: 14em; }
+  .tr-card table.cp-ev td.cp-form { min-width: 6em; }
+  .tr-card table.cp-ins td.tr-sl { min-width: 9em; }
+  .tr-card table.cp-val th { width: auto; }
   /* the Trader's Research tab: trader's research catalog and study docs */
   .rs-nav { display: flex; gap: var(--sp-1); margin: var(--sp-2) 0 var(--sp-25); border-bottom: 1px solid var(--line); }
   .rs-pg { background: transparent; color: var(--muted); border: 0; border-bottom: 2px solid transparent; font: inherit;
@@ -5184,7 +5216,7 @@ PAGE = r"""<!doctype html>
   <div class="box">
     <button class="ghost xclose" onclick="toggleTrader()" title="close">✕</button>
     <h2>📈 Trader <span class="ro">read-only</span> <span class="asof" id="trasof"></span></h2>
-    <div class="tr-tabs" role="tablist"><button id="trtab-summary" class="tr-tab on" role="tab" onclick="trTab('summary')">Summary</button><button id="trtab-sleeves" class="tr-tab" role="tab" onclick="trTab('sleeves')">Sleeves</button><button id="trtab-activity" class="tr-tab" role="tab" onclick="trTab('activity')">Activity</button><button id="trtab-plumbing" class="tr-tab" role="tab" onclick="trTab('plumbing')">Plumbing</button><button id="trtab-shadow" class="tr-tab" role="tab" onclick="trTab('shadow')">Shadow</button><button id="trtab-research" class="tr-tab" role="tab" onclick="trTab('research')">Research</button></div>
+    <div class="tr-tabs" role="tablist"><button id="trtab-summary" class="tr-tab on" role="tab" onclick="trTab('summary')">Summary</button><button id="trtab-sleeves" class="tr-tab" role="tab" onclick="trTab('sleeves')">Sleeves</button><button id="trtab-activity" class="tr-tab" role="tab" onclick="trTab('activity')">Activity</button><button id="trtab-plumbing" class="tr-tab" role="tab" onclick="trTab('plumbing')">Plumbing</button><button id="trtab-shadow" class="tr-tab" role="tab" onclick="trTab('shadow')">Shadow</button><button id="trtab-research" class="tr-tab" role="tab" onclick="trTab('research')">Research</button><button id="trtab-companies" class="tr-tab" role="tab" onclick="trTab('companies')">Companies</button></div>
     <div id="trbody"><div class="hint">Reading trader's status…</div><div class="skels" aria-hidden="true"><div class="skel tr-skel-banner"></div><div class="skel-grid"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div></div></div>
     <div id="trtip" class="tr-tip" role="tooltip"></div>
   </div>
@@ -5683,7 +5715,7 @@ pullWire("#list", () => Promise.all([loadList(), loadStats()]));
 pullWire("#taskmodal .box", () => renderTasks());
 pullWire("#boardmodal .box", () => renderBoard());
 pullWire("#learnmodal .box", () => renderLearnings());
-pullWire("#tradermodal .box", () => traderTab === "research" ? refreshResearch(true) : refreshTrader());
+pullWire("#tradermodal .box", () => traderTab === "research" ? refreshResearch(true) : traderTab === "companies" ? refreshCompanies(true) : refreshTrader());
 // The long explanation under a panel's title: two lines until tapped.
 for (const id of ["taskmodal", "boardmodal", "learnmodal"]) {
   const h = document.querySelector && document.querySelector(`#${id} .box > .hint`);
@@ -9643,7 +9675,7 @@ function trDoc(doc, tab) {
 //     series:[{date, shadow, backtest}], series_note, stats:[{name, total,
 //     vol, max_dd}], correlation, tracking_error, note}, blend:{status, label, reason, last}
 const TRADER_TABS = [["summary", "Summary"], ["sleeves", "Sleeves"], ["activity", "Activity"],
-  ["plumbing", "Plumbing"], ["shadow", "Shadow"], ["research", "Research"]];
+  ["plumbing", "Plumbing"], ["shadow", "Shadow"], ["research", "Research"], ["companies", "Companies"]];
 const trList = v => Array.isArray(v) ? v.filter(x => x != null) : [];
 const trObj = v => v && typeof v === "object" && !Array.isArray(v) ? v : {};
 const trSec = (doc, k) => trObj((trObj(doc).sections || {})[k]);
@@ -10283,6 +10315,8 @@ function trNormalize(doc) {
 function traderHtml(a, now, tab) {
   // Research reads its own catalog, not the status document.
   if (trTabName(tab) === "research") return rsHtml();
+  // So does Companies: trader's company profiles.
+  if (trTabName(tab) === "companies") return cpHtml();
   if (!a || typeof a !== "object") a = {ok: false, error: "no answer from the dashboard"};
   if (a.ok && a.doc) return trDoc(trNormalize(a.doc), tab);
   const doc = trNormalize(a.last_good), gen = doc ? trWhen(doc.generated_at) : null;
@@ -10301,7 +10335,7 @@ function toggleTrader() {
   const m = document.getElementById("tradermodal");
   const open = !traderIsOpen();
   showSheet(m, open);
-  if (open) { trTab(traderTab); refreshTrader(); if (traderTab === "research") refreshResearch(); }
+  if (open) { trTab(traderTab); refreshTrader(); if (traderTab === "research") refreshResearch(); if (traderTab === "companies") refreshCompanies(); }
 }
 // Which tab is shown: only what is drawn changes, from the answer already held.
 function trTab(t) {
@@ -10309,6 +10343,7 @@ function trTab(t) {
   traderTab = trTabName(t);
   if (was !== traderTab) swapIn(document.getElementById("trbody"));
   if (traderTab === "research" && was !== "research" && traderIsOpen()) refreshResearch();
+  if (traderTab === "companies" && was !== "companies" && traderIsOpen()) refreshCompanies();
   for (const [k] of TRADER_TABS) {
     const b = document.getElementById("trtab-" + k);
     if (b) { b.className = "tr-tab" + (k === traderTab ? " on" : ""); b.setAttribute && b.setAttribute("aria-selected", String(k === traderTab)); }
@@ -10320,6 +10355,7 @@ function trTab(t) {
 }
 function drawTrader() {
   if (traderTab === "research") { rsDraw(); return; }
+  if (traderTab === "companies") { cpDraw(); return; }
   if (!traderAnswer) return;
   setHTML(document.getElementById("trbody"), traderHtml(traderAnswer, Date.now() / 1000, traderTab));
   trHideTip();
@@ -10354,6 +10390,7 @@ async function refreshTrader() {
   document.getElementById("trasof").textContent = doc && doc.generated_at
     ? "data as of " + trFmt(doc.generated_at) : "";
   if (traderTab === "research") refreshResearch();
+  if (traderTab === "companies") refreshCompanies();
 }
 let lastTrader = null, traderAnswer = null, traderTab = "summary";
 if (typeof window !== "undefined" && window.addEventListener)
@@ -10366,9 +10403,443 @@ if (typeof window !== "undefined" && window.addEventListener)
     // click (which comes after that leave), tapping off a point hides it, and
     // only a mouse or pen leaving the charts hides it.
     tb.addEventListener("pointermove", e => trShowTip(e.target, e.clientX, e.clientY));
-    tb.addEventListener("click", e => { if (!rsClick(e)) trShowTip(e.target, e.clientX, e.clientY); });
+    tb.addEventListener("click", e => { if (!rsClick(e) && !cpClick(e)) trShowTip(e.target, e.clientX, e.clientY); });
     tb.addEventListener("pointerleave", e => { if (!e || e.pointerType !== "touch") trHideTip(); });
   }
+}
+
+// --- trader companies: the Companies tab ---
+// Read-only, like the rest of the view: trader's trader/companies/profile.py
+// writes data/companies/index.json and data/companies/<TICKER>.json (schema:
+// trader docs/companies_schema.md); the dashboard only reads them
+// (trader_companies.py) through two GETs:
+//   /api/trader/companies             the index: one row a company
+//   /api/trader/companies?ticker=<T>  one company's profile, whole
+// Its buttons only change what is drawn: the list or a company's page, the
+// search, and which source paragraph is in view. Every number on the page is
+// a value from the profile, only formatted: none is worked out here (a
+// ratio, a median, a growth figure -- trader computed and traced each one).
+// A value the profile doesn't have is "not reported", with the profile's own
+// reason from unknown[] when it gives one. Filing and model text is
+// untrusted: everything is escaped, and only an https:// link is a link.
+let cpAnswer = null, cpLast = null, cpAsk = 0, cpAskedAt = 0;
+const cpDocs = {};
+let cpView = {ticker: null};
+let cpQuery = "";
+let cpParaTo = "";                         // a source paragraph scrolled to once drawn
+let cpParasOpen = false;                   // the source paragraphs stay open once a [n] is followed
+let cpScrollTo = "";                       // ?sec=: a section scrolled to once it is drawn
+// Text is a string or a number; anything else off-schema shows as nothing.
+const cpE = v => esc(typeof v === "string" ? v : typeof v === "number" && isFinite(v) ? String(v) : "");
+const cpNum = v => typeof v === "number" && isFinite(v);
+const CP_NA = `<span class="sub">not reported</span>`;
+function cpIndex() {
+  const a = cpAnswer;
+  return a && a.ok && a.index ? a.index : a && a.last_good ? a.last_good : null;
+}
+function cpList() {
+  const x = cpIndex();
+  return x && Array.isArray(x.companies) ? x.companies.filter(c => c && typeof c.ticker === "string") : [];
+}
+// The formats: each one only ever shows the value it is given.
+function cpMoney(v) {
+  if (!cpNum(v)) return "—";
+  const a = Math.abs(v), s = v < 0 ? "−" : "";
+  for (const [d, u] of [[1e12, "T"], [1e9, "B"], [1e6, "M"], [1e3, "K"]])
+    if (a >= d) return s + "$" + (a / d).toLocaleString("en-US", {minimumFractionDigits: 1, maximumFractionDigits: 1}) + u;
+  return s + "$" + a.toLocaleString("en-US", {maximumFractionDigits: 0});
+}
+function cpPct(v, signed) {
+  if (!cpNum(v)) return "—";
+  const t = Math.abs(v * 100).toFixed(1) + "%";
+  return (v < 0 ? "−" : signed && v > 0 ? "+" : "") + t;
+}
+function cpFix(v, d, suffix) {
+  if (!cpNum(v)) return "—";
+  return (v < 0 ? "−" : "") + Math.abs(v).toLocaleString("en-US", {minimumFractionDigits: d, maximumFractionDigits: d}) + (suffix || "");
+}
+const cpX = v => cpFix(v, 1, "×");
+const cpInt = v => cpFix(v, 0);
+const cpPrice = v => cpNum(v) ? "$" + cpFix(v, 2) : "—";
+function cpGet(o, path) {
+  let x = o;
+  for (const k of path.split(".")) { if (x == null || typeof x !== "object") return undefined; x = x[k]; }
+  return x;
+}
+// The profile's own reason a field is missing: unknown[] by exact path, or a parent's.
+function cpWhy(doc, path) {
+  const u = doc && Array.isArray(doc.unknown) ? doc.unknown : [];
+  const hit = u.find(x => x && x.field === path) || u.find(x => x && typeof x.field === "string" && path.startsWith(x.field + "."));
+  return hit ? hit.reason : "";
+}
+// A value, or "not reported" -- and why, under it (block) or on hover (inline).
+function cpOr(doc, path, fmt, block) {
+  const v = cpGet(doc, path);
+  if (cpNum(v)) return fmt(v);
+  const why = cpWhy(doc, path);
+  if (block) return CP_NA + (why ? ` <span class="sub cp-why">${cpE(why)}</span>` : "");
+  return why ? `<span class="sub" title="${cpE(why)}">not reported</span>` : CP_NA;
+}
+function cpLink(url, words) {
+  return typeof url === "string" && /^https:\/\/[^\s"<>]+$/.test(url)
+    ? `<a href="${cpE(url)}" target="_blank" rel="noopener noreferrer">${words}</a>` : words;
+}
+const CP_STATUS = {ok: "ok", partial: "warn", refused: "warn", unavailable: "unknown", not_generated: "unknown"};
+function cpStatus(word, label) {
+  const s = typeof word === "string" ? word : "";
+  return trBadge(CP_STATUS[s] || "unknown", (label ? label + " " : "") + (s ? s.replace(/_/g, " ") : "not reported"));
+}
+
+// --- the frame ---
+function cpHead() {
+  const a = cpAnswer, x = cpIndex();
+  let h = "";
+  if (a && !a.ok) {
+    h += `<div class="tr-stale">${trBadge("unknown", "company index unavailable:")} ${cpE(a.error || "unknown reason")}`
+      + `<div class="sub">${x ? "Below is the last index read" + (a.last_good_at ? ", " + cpE(trAgeWords(Date.now() / 1000 - a.last_good_at)) : "") + "."
+        : "Nothing has been read since the dashboard started, so there is nothing older to show."}</div></div>`;
+  }
+  if (x && !cpView.ticker) h += `<div class="rs-meta sub">${cpE(cpList().length)} companies · index built ${cpE(trFmt(x.built_at) || "at an unknown time")}`
+    + (x.unreadable_companies ? ` · ${cpE(x.unreadable_companies)} entries unreadable` : "") + ` · read-only research: nothing here trades</div>`;
+  return h;
+}
+function cpHtml() {
+  if (!cpAnswer) return `<div class="hint">Reading trader's company profiles…</div>`;
+  return cpHead() + `<div class="rs-body cp-body">${cpView.ticker ? cpCompanyPage(cpView.ticker) : cpListPage()}</div>`;
+}
+
+// --- (1) the list ---
+function cpMatches(c, q) {
+  q = (q || "").trim().toLowerCase();
+  if (!q) return true;
+  const hay = [c.ticker, c.name].map(x => x == null ? "" : String(x)).join(" ").toLowerCase();
+  return q.split(/\s+/).every(w => hay.includes(w));
+}
+function cpListPage() {
+  const L = cpList();
+  if (!L.length) return `<p class="sub">${trBadge("unknown", "no companies")} ${cpE(cpIndex() ? "The index lists no companies." : "No index has been read.")}</p>`;
+  return `<div class="rs-filters"><input type="search" data-cpf="q" placeholder="Search tickers and names" value="${cpE(cpQuery)}" aria-label="search companies"></div>`
+    + `<div id="cplist">${cpRows()}</div>`;
+}
+function cpRows() {
+  const L = cpList(), shown = L.filter(c => cpMatches(c, cpQuery));
+  const count = `<div class="sub rs-count">${shown.length} of ${L.length}${cpQuery ? ` · <button class="linkish" data-cp="clear">clear search</button>` : ""}</div>`;
+  if (!shown.length) return count + `<p class="sub">No company matches.</p>`;
+  return count + `<div class="rs-rows">` + shown.map(cpRow).join("") + `</div>`;
+}
+function cpRow(c) {
+  const chips = [c.in_live_universe === true ? `<span class="rs-fam">live universe</span>` : c.in_live_universe === false ? `<span class="rs-fam">not in the live universe</span>` : "",
+    c.on_watchlist === true ? `<span class="rs-fam">watchlist</span>` : ""].filter(Boolean).join(" ");
+  const gaps = Array.isArray(c.gaps) ? c.gaps.filter(g => typeof g === "string") : [];
+  const err = c.error || c.last_error;
+  return `<div class="rs-row cp-row">`
+    + `<button class="rs-open" data-cp="open" data-t="${cpE(c.ticker)}">`
+    + `<span class="rs-name">${cpE(c.name || c.ticker)} <span class="sub mono">${cpE(c.ticker)}</span></span>`
+    + `<span class="rs-tags">${chips}${c.as_of ? ` <span class="sub">as of ${cpE(c.as_of)}</span>` : ""}</span>`
+    + (gaps.length ? `<span class="rs-why sub">gaps: ${gaps.map(g => `<span class="mono">${cpE(g)}</span>`).join(", ")}</span>` : "")
+    + (err ? `<span class="rs-why sub">${trBadge("bad", c.error ? "build failed:" : "last build failed:")} ${cpE(err)}</span>` : "")
+    + `</button>`
+    + `<div class="cp-states">${cpStatus(c.summary_status, "summary")}${cpStatus(c.insiders_status, "insiders")}</div>`
+    + `</div>`;
+}
+
+// --- (2) a company's own page ---
+function cpCompanyPage(t) {
+  const back = `<p class="rs-back"><button class="linkish" data-cp="list">← Companies</button></p>`;
+  const got = cpDocs[t];
+  if (!got) return back + `<div class="hint">Reading ${cpE(t)}'s profile…</div>`;
+  if (!got.ok || !got.company || typeof got.company !== "object")
+    return back + `<p class="sub">${trBadge("unknown", "profile unavailable")} ${cpE(got.error || "no profile")}</p>`;
+  const d = got.company;
+  let stale = "";
+  if (got.stale) stale = `<div class="tr-stale">${trBadge("unknown", "profile unreadable now:")} ${cpE(got.error || "")}`
+    + `<div class="sub">Below is the last good profile${got.last_good_at ? ", " + cpE(trAgeWords(Date.now() / 1000 - got.last_good_at)) : ""}.</div></div>`;
+  if (got.listed && got.listed.last_error) stale += `<div class="tr-stale">${trBadge("warn", "last build failed:")} ${cpE(got.listed.last_error)}`
+    + `<div class="sub">This is the previous profile, which still verified.</div></div>`;
+  return back + stale + cpTop(d) + cpTiles(d)
+    + `<div class="tr-grid cp-grid">`
+    + `<div class="tr-card wide" data-cpsec="summary">${cpSummary(d)}</div>`
+    + `<div class="tr-card wide" data-cpsec="price">${cpPriceCard(d)}</div>`
+    + `<div class="tr-card wide" data-cpsec="financials">${cpFinancials(d)}</div>`
+    + `<div class="tr-card" data-cpsec="peers">${cpPeers(d)}</div>`
+    + `<div class="tr-card" data-cpsec="momentum">${cpMomentum(d)}</div>`
+    + `<div class="tr-card wide" data-cpsec="events">${cpEvents(d)}</div>`
+    + `<div class="tr-card wide" data-cpsec="insiders">${cpInsiders(d)}</div>`
+    + `<div class="tr-card wide" data-cpsec="unknown">${cpUnknown(d)}</div>`
+    + `</div>`
+    + `<p class="sub cp-foot">Built ${cpE(trFmt(d.built_at) || d.built_at || "at an unknown time")} from <span class="mono">data/companies/${cpE(d.ticker)}.json</span>`
+    + (d.trace && typeof d.trace === "object" ? `; ${cpE(Object.keys(d.trace).length)} numbers, each traced by trader to its source file` : "")
+    + `. Read-only: nothing here trades.</p>`;
+}
+function cpTop(d) {
+  const c = d.company || {}, p = d.price || {};
+  const facts = [c.exchange, c.cik ? "CIK " + c.cik : "", c.sic ? `SIC ${c.sic} ${c.sic_description || ""}` : "",
+    c.fiscal_year_end ? "fiscal year ends " + c.fiscal_year_end : ""].filter(Boolean).map(cpE).join(" · ");
+  const uni = c.in_live_universe === true ? `in the live momentum sleeve's universe${c.universe_as_of ? " (as of " + cpE(c.universe_as_of) + ")" : ""}`
+    : c.in_live_universe === false ? "not in the live universe" : "live universe not reported";
+  const held = Array.isArray(c.held_by_sleeves) && c.held_by_sleeves.length
+    ? "held by " + c.held_by_sleeves.map(cpE).join(", ") : "not held by the live book";
+  return `<div class="cp-top"><div class="sub">${facts}</div>`
+    + `<h3>${cpE(c.name || d.ticker)} <span class="sub mono">${cpE(d.ticker)}</span></h3>`
+    + `<div class="sub">Close <b>${cpOr(d, "price.close", cpPrice)}</b>${p.date ? " on " + cpE(p.date) : ""} (trader's bar store) · ${uni} · `
+    + `<span class="rs-fam">${held}</span>${c.on_watchlist === true ? ` <span class="rs-fam">on watchlist</span>` : ""}`
+    + ` · as of ${cpE(d.as_of || "?")}</div>`
+    + (c.watch_note ? `<p class="sub">Watchlist note: ${cpE(c.watch_note)}</p>` : "") + `</div>`;
+}
+function cpTiles(d) {
+  const v = d.valuation || {}, m = d.momentum || {}, pe = d.peers || {}, q = (d.financials || {}).latest_quarter || {};
+  // A tile: the value big, what it is, then its context -- or why it is missing.
+  const tile = (path, fmt, key, sub) => {
+    const x = cpGet(d, path), why = cpNum(x) ? "" : cpWhy(d, path);
+    return `<div class="cp-tile"><div class="tr-big">${cpNum(x) ? fmt(x) : CP_NA}</div><div class="sub">${key}</div>`
+      + (why ? `<div class="sub cp-tsub">${cpE(why)}</div>` : sub ? `<div class="sub cp-tsub">${sub}</div>` : "") + `</div>`;
+  };
+  return `<div class="cp-tiles">`
+    + tile("valuation.market_cap", cpMoney, "Market cap",
+      cpNum(v.shares_outstanding) ? `${cpE(cpInt(v.shares_outstanding))} shares (${cpE(v.shares_as_of || "?")}) × close` : "")
+    + tile("valuation.pe", cpX, `P/E${v.fy_net_income_end ? ", FY " + cpE(v.fy_net_income_end) + " net income" : ""}`,
+      cpNum(pe.median_pe) ? `peer median ${cpE(cpX(pe.median_pe))}${cpNum(pe.pe_vs_median) ? ` · ${cpE(cpPct(pe.pe_vs_median, true))} vs median` : ""}`
+        : `peer median ${cpOr(d, "peers.median_pe", cpX)}`)
+    + tile("momentum.ret_12_1", v => cpPct(v, true), "12-1 month return")
+    + tile("momentum.vol_1y", v => cpPct(v, false), "1-year volatility", `SPY correlation ${cpOr(d, "momentum.corr_spy_1y", v => cpFix(v, 2))}`)
+    + tile("momentum.below_52w_high", v => cpPct(v, true), "vs 52-week high",
+      cpNum(m.high_52w) ? `high ${cpE(cpPrice(m.high_52w))}${m.high_52w_date ? " on " + cpE(m.high_52w_date) : ""}` : "")
+    + tile("financials.latest_quarter.revenue_yoy", v => cpPct(v, true), `Revenue YoY${q.end ? ", quarter ended " + cpE(q.end) : ""}`,
+      q.derived_q4 === true ? "fiscal Q4 derived from the 10-K" : "")
+    + `</div>`;
+}
+function cpSummary(d) {
+  const s = d.summary || {}, src = s.source || {};
+  let h = `<h4>What it does</h4>`;
+  const srcWords = src.form ? cpLink(src.url, `${cpE(src.form)}${src.filed ? " filed " + cpE(src.filed) : ""}`) : "";
+  if (s.status !== "ok") {
+    return h + `<p>${cpStatus(s.status, "summary")} ${cpE(s.reason || "no reason given")}</p>`
+      + (srcWords ? `<p class="sub">Source: ${srcWords}, Item 1 (Business).</p>` : "");
+  }
+  const paras = s.paragraphs && typeof s.paragraphs === "object" ? s.paragraphs : {};
+  const sent = Array.isArray(s.sentences) ? s.sentences : [];
+  const refused = Array.isArray(s.refused) ? s.refused : [];
+  h += sent.length ? `<p class="cp-sum">` + sent.map(x => `${cpE(x && x.text)}${Array.isArray(x && x.paragraphs)
+      ? x.paragraphs.map(n => ` <button class="cp-ref" data-cp="para" data-n="${cpE(n)}" title="paragraph ${cpE(n)} of the filing">[${cpE(n)}]</button>`).join("") : ""}`).join(" ") + `</p>`
+    : `<p class="sub">No sentence passed the check.</p>`;
+  h += `<p class="sub">Written by a model from ${srcWords || "the 10-K"}, Item 1${s.prompt_version ? " (prompt " + cpE(s.prompt_version) + ")" : ""}. `
+    + `Each sentence cites the filing's paragraphs it came from; a sentence that could not be traced to them is refused, not shown. `
+    + `The check proves the words came from the filing, not that the summary is fair.</p>`;
+  const keys = Object.keys(paras).sort((a, b) => (parseInt(a, 10) || 0) - (parseInt(b, 10) || 0));
+  if (keys.length) h += `<details class="cp-paras"${cpParasOpen || cpParaTo ? " open" : ""}><summary>Source paragraphs (${keys.length})</summary>`
+    + keys.map(k => `<p class="cp-para" data-cppara="${cpE(k)}"><b>[${cpE(k)}]</b> ${cpE(paras[k])}</p>`).join("") + `</details>`;
+  if (refused.length) h += `<details class="cp-refused"><summary>Refused sentences (${refused.length})</summary>`
+    + refused.map(r => `<p class="sub">${cpE(r && r.text)} — <i>${cpE(r && r.reason)}</i></p>`).join("") + `</details>`;
+  return h;
+}
+function cpPriceCard(d) {
+  const ph = d.price_history || {}, pts = Array.isArray(ph.points) ? ph.points.filter(p => p && typeof p.date === "string") : [];
+  const t = d.ticker || "company";
+  let h = `<h4>Price vs SPY</h4><div class="sub">Growth of 1 since ${cpE(ph.base_date || "?")}, every 5th shared close, trader's bar store</div>`;
+  if (!pts.length) return h + `<p class="sub">${trBadge("unknown", "not reported")} ${cpE(cpWhy(d, "price_history") || "no price history in the profile")}</p>`;
+  const series = [{label: t, short: t, cls: "s1", dates: pts.map(p => p.date), values: pts.map(p => cpNum(p.company) ? p.company : null)},
+    {label: "SPY", short: "SPY", cls: "s2", dates: pts.map(p => p.date), values: pts.map(p => cpNum(p.spy) ? p.spy : null)}];
+  const fmt = v => v.toFixed(2) + "×";
+  return h + rsLegend(series) + rsChart(series, {fmt, base: 1, label: `${t} vs SPY, growth of 1`})
+    + `<details class="tr-tbl"><summary>Table view (${pts.length} closes)</summary><div class="tr-x"><table>`
+    + `<tr><th>date</th><th class="r">${cpE(t)}</th><th class="r">SPY</th></tr>`
+    + pts.map(p => `<tr><td>${cpE(p.date)}</td><td class="r">${cpNum(p.company) ? cpE(fmt(p.company)) : "—"}</td><td class="r">${cpNum(p.spy) ? cpE(fmt(p.spy)) : "—"}</td></tr>`).join("")
+    + `</table></div></details>`;
+}
+function cpFinancials(d) {
+  const f = d.financials || {}, ann = Array.isArray(f.annual) ? f.annual.filter(y => y && typeof y === "object") : [], q = f.latest_quarter;
+  let h = `<h4>Financial trend</h4>`;
+  if (!ann.length) h += `<p class="sub">${trBadge("unknown", "not reported")} ${cpE(cpWhy(d, "financials.annual") || "no fiscal years in the profile")}</p>`;
+  else {
+    const cell = (i, k, fmt) => { const v = ann[i][k]; return cpNum(v) ? cpE(fmt(v)) : `<span class="sub" title="${cpE(cpWhy(d, `financials.annual.${f.annual.indexOf(ann[i])}.${k}`))}">—</span>`; };
+    h += `<div class="tr-x"><table><tr><th>fiscal year end</th><th>filed</th><th class="r">revenue</th><th class="r">net income</th>`
+      + `<th class="r">operating cash flow</th><th class="r">net margin</th><th class="r">cash − net income</th></tr>`
+      + ann.map((y, i) => `<tr><td class="tr-nw">${cpE(y.fiscal_year_end)}</td><td class="tr-nw">${cpE(y.filed)}</td>`
+        + `<td class="r">${cell(i, "revenue", cpMoney)}${y.revenue_q4_derived === true ? "*" : ""}</td><td class="r">${cell(i, "net_income", cpMoney)}</td>`
+        + `<td class="r">${cell(i, "operating_cash_flow", cpMoney)}</td><td class="r">${cell(i, "net_margin", v => cpPct(v, false))}</td>`
+        + `<td class="r${cpNum(y.cash_minus_net_income) && y.cash_minus_net_income < 0 ? " cp-neg" : ""}">${cell(i, "cash_minus_net_income", cpMoney)}`
+        + `${cpNum(y.cash_minus_net_income) && y.cash_minus_net_income < 0 ? " ⚠" : ""}</td></tr>`).join("")
+      + `</table></div>`;
+    const gaps = ann.map((y, i) => [f.annual.indexOf(y), y]).flatMap(([i, y]) => ["revenue", "net_income", "operating_cash_flow", "net_margin", "cash_minus_net_income"]
+      .filter(k => !cpNum(y[k])).map(k => [y.fiscal_year_end, k, cpWhy(d, `financials.annual.${i}.${k}`)])).filter(g => g[2]);
+    if (gaps.length) h += `<ul class="sub cp-gaps">` + gaps.map(g => `<li>${cpE(g[0])} ${cpE(g[1].replace(/_/g, " "))}: ${cpE(g[2])}</li>`).join("") + `</ul>`;
+  }
+  if (q && typeof q === "object")
+    h += `<p class="sub">Latest quarter, ended ${cpE(q.end || "?")} (filed ${cpE(q.filed || "?")}): revenue ${cpOr(d, "financials.latest_quarter.revenue", cpMoney)}, `
+      + `${cpOr(d, "financials.latest_quarter.revenue_yoy", v => cpPct(v, true))} on the quarter ended ${cpE(q.prior_year_end || "?")}`
+      + `${q.derived_q4 === true ? " (a fiscal Q4 derived from the 10-K)" : ""}.</p>`;
+  h += `<div class="tr-note">SEC XBRL as first filed. Annual revenue is the fiscal year's four quarters; * includes a fiscal Q4 derived as annual − Q1−Q3. `
+    + `Cash − net income below zero (⚠) means earnings ran ahead of cash.</div>`;
+  return h;
+}
+function cpPeers(d) {
+  const p = d.peers || {}, v = d.valuation || {}, c = d.company || {};
+  const mem = Array.isArray(p.members) ? p.members.filter(x => x && typeof x === "object") : [];
+  let h = `<h4>Valuation vs peers</h4>`;
+  h += `<div class="tr-x"><table><tr><th>company</th><th class="r">market cap</th><th class="r">P/E</th><th>fiscal year</th></tr>`
+    + `<tr class="cp-hit"><td><b>${cpE(d.ticker)}</b> <span class="sub">${cpE(c.name || "")}</span></td><td class="r">${cpE(cpMoney(v.market_cap))}</td>`
+    + `<td class="r">${cpE(cpX(v.pe))}</td><td class="tr-nw">${cpE(v.fy_net_income_end || "")}</td></tr>`
+    + mem.map(x => `<tr><td><b>${cpE(x.ticker)}</b> <span class="sub">${cpE(x.name || x.sic_description || "")}${x.sic ? " · SIC " + cpE(x.sic) : ""}</span></td>`
+      + `<td class="r">${cpE(cpMoney(x.market_cap))}</td><td class="r">${cpE(cpX(x.pe))}</td><td class="tr-nw">${cpE(x.pe_fiscal_year_end || "")}</td></tr>`).join("")
+    + `</table></div>`;
+  if (!mem.length) h += `<p class="sub">${trBadge("unknown", "no peers")} ${cpE(cpWhy(d, "peers") || "the profile lists none")}</p>`;
+  if (mem.length || cpNum(p.median_pe))
+    h += `<p>Peer median P/E <b>${cpOr(d, "peers.median_pe", cpX)}</b> · ${cpE(d.ticker)} vs the median <b>${cpOr(d, "peers.pe_vs_median", v => cpPct(v, true))}</b></p>`;
+  const fy = k => v[k] ? ` (FY ${cpE(v[k])})` : "";
+  h += `<table class="tr-kv cp-val">`
+    + `<tr><th>P/CF</th><td class="r">${cpOr(d, "valuation.pcf", cpX)}</td></tr>`
+    + `<tr><th>Operating cash flow${fy("fy_operating_cash_flow_end")}</th><td class="r">${cpOr(d, "valuation.fy_operating_cash_flow", cpMoney)}</td></tr>`
+    + `<tr><th>Net income${fy("fy_net_income_end")}</th><td class="r">${cpOr(d, "valuation.fy_net_income", cpMoney)}</td></tr>`
+    + `<tr><th>Shares outstanding${v.shares_as_of ? " (" + cpE(v.shares_as_of) + ")" : ""}</th><td class="r">${cpOr(d, "valuation.shares_outstanding", cpInt)}</td></tr>`
+    + `<tr><th>Split multiplier since that count</th><td class="r">${cpOr(d, "valuation.split_multiplier", v => cpFix(v, 2))}</td></tr>`
+    + `</table>`
+    + (p.rule ? `<div class="tr-note">How the peers were picked: ${cpE(p.rule)}</div>` : "");
+  return h;
+}
+function cpMomentum(d) {
+  const m = d.momentum || {};
+  const row = (k, v, note) => `<tr><th>${k}</th><td class="r"><b>${v}</b></td><td class="sub">${note || ""}</td></tr>`;
+  const hold = m.would_hold === true ? trBadge("ok", "yes") : m.would_hold === false ? trBadge("unknown", "no") : trBadge("unknown", "not decided");
+  return `<h4>Momentum &amp; risk</h4><div class="tr-x"><table class="cp-mom">`
+    + row("12-1 month return", cpOr(d, "momentum.ret_12_1", v => cpPct(v, true)), "close 21 bars ago / 252 bars ago")
+    + row("Sleeve signal", cpOr(d, "momentum.sleeve_signal", v => cpPct(v, true)), "the live sleeve's raw ranking value: 126-bar return to 21 bars ago")
+    + row("Rank on that signal", `${cpOr(d, "momentum.sleeve_rank", cpInt)} of ${cpOr(d, "momentum.universe_size", cpInt)}`, "across the live universe")
+    + row("Risk-adjusted", cpOr(d, "momentum.risk_adjusted", v => cpFix(v, 2)), "sleeve signal / annualised volatility")
+    + row("1-year volatility", cpOr(d, "momentum.vol_1y", v => cpPct(v, false)), "")
+    + row("1-year max drawdown", cpOr(d, "momentum.max_drawdown_1y", v => cpPct(v, true)),
+      m.max_drawdown_peak_date ? `peak ${cpE(m.max_drawdown_peak_date)}${m.max_drawdown_trough_date ? ", trough " + cpE(m.max_drawdown_trough_date) : ""}` : "")
+    + row("52-week high", cpOr(d, "momentum.high_52w", cpPrice), `${m.high_52w_date ? cpE(m.high_52w_date) + " · " : ""}closes, not intraday highs`)
+    + row("Correlation with SPY, 1 year", cpOr(d, "momentum.corr_spy_1y", v => cpFix(v, 2)), "")
+    + `</table></div>`
+    + `<p class="cp-hold"><b>Would the live momentum sleeve hold it?</b> ${m.would_hold_reason ? cpE(m.would_hold_reason) : hold}</p>`
+    + (m.would_hold_note ? `<div class="tr-note">${cpE(m.would_hold_note)}</div>` : "");
+}
+function cpEvents(d) {
+  const e = d.events || {}, it = Array.isArray(e.items) ? e.items.filter(x => x && typeof x === "object") : [];
+  let h = `<h4>Recent events</h4><div class="sub">8-Ks and 10-K/10-Q filings since ${cpE(e.since || "?")}${e.source ? " · " + cpE(e.source) : ""}, newest first</div>`;
+  if (!it.length) return h + `<p class="sub">${trBadge("unknown", "none")} ${cpE(cpWhy(d, "events") || "no filings in the window")}</p>`;
+  return h + `<div class="tr-x"><table class="cp-ev"><tr><th>filed</th><th>form · items</th><th>plain English</th><th>topic</th></tr>`
+    + it.map(x => {
+      const items = Array.isArray(x.items) ? x.items.filter(i => i && typeof i === "object") : [];
+      return `<tr><td class="tr-nw">${cpE(x.filed)}${x.report_date && x.report_date !== x.filed ? `<div class="sub">event ${cpE(x.report_date)}</div>` : ""}</td>`
+        + `<td class="cp-form">${cpLink(x.url, cpE(x.form || "?"))}${items.length ? " " + items.map(i => `<span title="${cpE(i.name)}">${cpE(i.code)}</span>`).join(", ") : ""}</td>`
+        + `<td class="tr-sl">${cpE(x.plain || "")}</td><td>${x.topic ? `<span class="rs-fam">${cpE(x.topic)}</span>` : ""}</td></tr>`;
+    }).join("") + `</table></div>`;
+}
+function cpInsiders(d) {
+  const s = d.insiders || {}, tx = Array.isArray(s.transactions) ? s.transactions.filter(x => x && typeof x === "object") : [];
+  let h = `<h4>Insiders (Form 4)</h4><p>${cpStatus(s.status, "Form 4s")}${s.reason ? " " + cpE(s.reason) : ""}</p>`
+    + `<div class="sub">Open-market buys and sales since ${cpE(s.since || "?")}: buys ${cpOr(d, "insiders.buy_value", cpMoney)}, sales ${cpOr(d, "insiders.sell_value", cpMoney)}`
+    + `${s.amendments_not_read === true ? " · amended forms (4/A) exist and were not read" : ""}.`
+    + `${s.status && s.status !== "ok" ? " Filings not read are not the same as insiders not trading." : ""}</div>`;
+  if (!tx.length) return h + `<p class="sub">No transactions shown.</p>`;
+  const plan = v => v === true ? "yes" : v === false ? "no" : `<span class="sub" title="the form predates the 10b5-1 box">—</span>`;
+  return h + `<div class="tr-x"><table class="cp-ins"><tr><th>filed</th><th>who</th><th>role</th><th>type</th><th class="r">shares</th><th class="r">price</th>`
+    + `<th class="r">value</th><th class="r">held after</th><th>10b5-1 plan</th></tr>`
+    + tx.map(x => `<tr><td class="tr-nw">${cpLink(x.url, cpE(x.filed || "?"))}${x.txn_date && x.txn_date !== x.filed ? `<div class="sub">traded ${cpE(x.txn_date)}</div>` : ""}</td>`
+      + `<td class="tr-sl">${cpE(x.owner || "")}</td>`
+      + `<td class="tr-sl">${Array.isArray(x.roles) ? x.roles.map(cpE).join(", ") : ""}${x.officer_title ? `<div class="sub">${cpE(x.officer_title)}</div>` : ""}</td>`
+      + `<td>${x.code === "P" ? "<b>" + cpE(x.kind || "purchase") + "</b>" : cpE(x.kind || x.code || "")}</td>`
+      + `<td class="r">${cpE(cpInt(x.shares))}</td><td class="r">${cpE(cpPrice(x.price))}</td><td class="r">${cpE(cpMoney(x.value))}</td>`
+      + `<td class="r">${cpE(cpInt(x.owned_after))}</td><td>${plan(x.plan_10b5_1)}</td></tr>`).join("")
+    + `</table></div><div class="tr-note">Purchases are the documented signal; sales under a 10b5-1 plan carry little information.</div>`;
+}
+function cpUnknown(d) {
+  const u = Array.isArray(d.unknown) ? d.unknown.filter(x => x && typeof x === "object") : [];
+  return `<h4>What the profile could not read</h4>` + (u.length
+    ? `<ul class="cp-unknown">` + u.map(x => `<li><span class="mono">${cpE(x.field)}</span>: ${cpE(x.reason)}</li>`).join("") + `</ul>`
+    : `<p class="sub">Nothing: every field was read.</p>`);
+}
+
+// --- reading, and acting on the tab's own buttons ---
+async function refreshCompanies(force) {
+  if (!force && cpAnswer && Date.now() - cpAskedAt < 55000) { cpDraw(); cpLoadOpen(false); return; }
+  const ask = ++cpAsk;
+  cpAskedAt = Date.now();
+  let a;
+  try { a = await readJSON("/api/trader/companies"); }
+  catch (e) { a = {ok: false, error: "the dashboard did not answer (" + (e && e.message || e) + ")"}; }
+  if (ask !== cpAsk) return;
+  if (a && a.ok && a.index) cpLast = a.index;
+  else if (a && !a.last_good && cpLast) a = Object.assign({}, a, {last_good: cpLast});
+  cpAnswer = a || {ok: false, error: "no answer from the dashboard"};
+  cpDraw();
+  cpLoadOpen(true);
+}
+function cpLoadOpen(again) { if (cpView.ticker) cpLoad(cpView.ticker, again); }
+async function cpLoad(t, force) {
+  if (!t || (cpDocs[t] && cpDocs[t].ok && !force)) { cpDraw(); return; }
+  let a;
+  try { a = await readJSON("/api/trader/companies?ticker=" + encodeURIComponent(t)); }
+  catch (e) { a = {ok: false, error: "the dashboard did not answer (" + (e && e.message || e) + ")"}; }
+  // A failed re-read keeps the profile already on screen, marked stale.
+  if ((!a || !a.ok) && cpDocs[t] && cpDocs[t].ok)
+    a = Object.assign({}, cpDocs[t], {stale: true, error: (a && a.error) || "no answer"});
+  cpDocs[t] = a || {ok: false, error: "no answer"};
+  cpDraw();
+}
+function cpOnTab() { return traderTab === "companies" && traderIsOpen(); }
+function cpDraw() {
+  if (traderTab !== "companies") return;
+  const b = document.getElementById("trbody");
+  if (b) setHTML(b, cpHtml());
+  trHideTip();
+  // Only once the page is really drawn: the profile can arrive before the index.
+  const drawn = cpAnswer && cpView.ticker && cpDocs[cpView.ticker];
+  if (cpParaTo && b && b.querySelector && drawn) {
+    const el = b.querySelector(`[data-cppara="${cpParaTo.replace(/[^0-9A-Za-z]/g, "")}"]`);
+    cpParaTo = "";
+    if (el && el.scrollIntoView) el.scrollIntoView({block: "center"});
+  }
+  if (cpScrollTo && b && b.querySelector && drawn) {
+    const el = b.querySelector(`[data-cpsec="${cpScrollTo}"]`);
+    cpScrollTo = "";
+    if (el && el.scrollIntoView) el.scrollIntoView({block: "start"});
+  }
+}
+function cpGo(t) {
+  cpView = {ticker: t || null};
+  cpParasOpen = false;
+  if (t) cpLoad(t);
+  const b = document.getElementById("trbody");
+  if (b) { swapIn(b); if (b.scrollIntoView) b.scrollTop = 0; }
+  const box = document.querySelector && document.querySelector("#tradermodal .box");
+  if (box) box.scrollTop = 0;
+  cpDraw();
+}
+// The tab's buttons (data-cp), from the view's one click listener. True when it was one.
+function cpClick(e) {
+  const t = e && e.target, el = t && t.closest ? t.closest("[data-cp]") : null;
+  if (!el || !el.getAttribute) return false;
+  const act = el.getAttribute("data-cp");
+  if (act === "open") cpGo(el.getAttribute("data-t"));
+  else if (act === "list") cpGo(null);
+  else if (act === "clear") { cpQuery = ""; cpDraw(); }
+  else if (act === "para") { cpParaTo = el.getAttribute("data-n") || ""; cpParasOpen = true; cpDraw(); }
+  else return false;
+  if (e.preventDefault) e.preventDefault();
+  return true;
+}
+function cpInput(e) {
+  const el = e && e.target, k = el && el.getAttribute ? el.getAttribute("data-cpf") : null;
+  if (k !== "q") return;
+  cpQuery = el.value || "";
+  const box = document.getElementById("cplist");
+  if (box) setHTML(box, cpRows());
+}
+// The deep link's own words: t=<TICKER> (a company's page), else the list;
+// sec=<section> scrolls to one of its cards.
+function cpFromQuery(t, sec) {
+  cpView = {ticker: typeof t === "string" && /^[A-Z.]{1,10}$/.test(t) ? t : null};
+  cpScrollTo = /^[a-z]+$/.test(sec || "") ? sec : "";
+}
+function cpToQuery(q) { if (cpView.ticker) q.set("t", cpView.ticker); }
+{
+  const tb = typeof document !== "undefined" && document.getElementById("trbody");
+  if (tb && tb.addEventListener) tb.addEventListener("input", cpInput);
+  let cpT = 0;
+  if (typeof window !== "undefined" && window.addEventListener)
+    window.addEventListener("resize", () => { clearTimeout(cpT); cpT = setTimeout(() => { if (cpOnTab()) { const b = document.getElementById("trbody"); if (b) b._html = null; cpDraw(); } }, 200); });
 }
 
 // --- trader research: the Research tab ---
@@ -13395,8 +13866,10 @@ async function openLink(q) {
   } else if (view === "trader") {
     traderTab = trTabName(q.get("tab") || "");
     if (traderTab === "research") rsFromQuery(q.get("rs"), q.get("id"), q.get("ids"), q.get("doc"), q.get("sec"));
+    if (traderTab === "companies") cpFromQuery(q.get("t"), q.get("sec"));
     if (!traderIsOpen()) toggleTrader(); else trTab(traderTab);
     if (traderTab === "research") rsLoadOpen(false);
+    if (traderTab === "companies") { if (!cpAnswer) refreshCompanies(); else cpLoadOpen(false); }
   } else if (view === "playground") {
     playProject = q.has("project") ? q.get("project") : null;
     if (!playIsOpen()) togglePlay(); else refreshPlay();
@@ -13836,6 +14309,7 @@ function deskQuery() {
     q.set("view", "trader");
     if (traderTab && traderTab !== "summary") q.set("tab", traderTab);
     if (traderTab === "research") rsToQuery(q);
+    if (traderTab === "companies") cpToQuery(q);
   } else if (playIsOpen() || mockIsOpen()) {
     q.set("view", "playground");
     if (playProject !== null) q.set("project", playProject);

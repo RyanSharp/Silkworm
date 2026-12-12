@@ -1,0 +1,4703 @@
+{
+ "schema_version": 1,
+ "ticker": "XOM",
+ "built_at": "2026-12-11T23:14:51+00:00",
+ "as_of": "2026-12-10",
+ "company": {
+  "cik": "0002115436",
+  "name": "ExxonMobil Holdings Corp",
+  "exchange": "NYSE",
+  "sic": "2911",
+  "sic_description": "Petroleum Refining",
+  "fiscal_year_end": "1231",
+  "in_live_universe": true,
+  "universe_as_of": "2026-12-05",
+  "on_watchlist": false,
+  "watch_note": null,
+  "held_by_sleeves": []
+ },
+ "price": {
+  "date": "2026-12-10",
+  "close": 161.009995
+ },
+ "valuation": {
+  "shares_outstanding": 4079222444.0,
+  "shares_as_of": "2026-09-30",
+  "split_multiplier": 1.0,
+  "market_cap": 656795585312.3278,
+  "pe": null,
+  "pcf": null
+ },
+ "financials": {
+  "annual": [],
+  "latest_quarter": {
+   "end": "2026-09-30",
+   "filed": "2026-11-02",
+   "derived_q4": false,
+   "revenue": 113164000000.0,
+   "prior_year_end": "2025-09-30",
+   "revenue_yoy": 0.32675217483058594
+  }
+ },
+ "peers": {
+  "members": [
+   {
+    "ticker": "CVX",
+    "name": null,
+    "sic": "2911",
+    "sic_description": "Petroleum Refining",
+    "market_cap": 412895791725.7234,
+    "pe": 33.57149294460715,
+    "pe_fiscal_year_end": "2025-12-31"
+   },
+   {
+    "ticker": "COP",
+    "name": null,
+    "sic": "2911",
+    "sic_description": "Petroleum Refining",
+    "market_cap": 159851696159.39484,
+    "pe": 20.011479238782528,
+    "pe_fiscal_year_end": "2025-12-31"
+   },
+   {
+    "ticker": "MPC",
+    "name": null,
+    "sic": "2911",
+    "sic_description": "Petroleum Refining",
+    "market_cap": 97539684159.50508,
+    "pe": 24.101725762170762,
+    "pe_fiscal_year_end": "2025-12-31"
+   },
+   {
+    "ticker": "VLO",
+    "name": null,
+    "sic": "2911",
+    "sic_description": "Petroleum Refining",
+    "market_cap": 96229058873.38719,
+    "pe": 40.983415193095055,
+    "pe_fiscal_year_end": "2025-12-31"
+   },
+   {
+    "ticker": "PSX",
+    "name": null,
+    "sic": "2911",
+    "sic_description": "Petroleum Refining",
+    "market_cap": 95969502832.78764,
+    "pe": 21.7963894691773,
+    "pe_fiscal_year_end": "2025-12-31"
+   }
+  ],
+  "rule": "SIC 2911 in data/fundamentals/sic_codes.json: same industry 2911, market cap within 20x, closest in size first, at most 8",
+  "median_pe": 24.101725762170762
+ },
+ "momentum": {
+  "ret_12_1": 0.4096408479923438,
+  "sleeve_signal": 0.09929183870157192,
+  "risk_adjusted": 0.3661624175429981,
+  "vol_1y": 0.2728401225040182,
+  "max_drawdown_1y": -0.20626216301249933,
+  "high_52w": 187.25,
+  "high_52w_date": "2026-10-30",
+  "max_drawdown_peak_date": "2026-03-30",
+  "max_drawdown_trough_date": "2026-06-29",
+  "below_52w_high": -0.14013353805073425,
+  "corr_spy_1y": -0.2571438289224839,
+  "universe_size": 50.0,
+  "sleeve_rank": 14.0,
+  "would_hold": true,
+  "would_hold_reason": "ranks 14 of the live universe on the sleeve's 126/21 return; top 15 with a positive return are held",
+  "would_hold_note": "raw ranking as deployed, on stored closes to the as-of date; the credit gate and the next rebalance date are not evaluated"
+ },
+ "price_history": {
+  "base_date": "2024-12-06",
+  "points": [
+   {
+    "date": "2024-12-06",
+    "company": 1.0,
+    "spy": 1.0
+   },
+   {
+    "date": "2024-12-13",
+    "company": 0.9759618751633933,
+    "spy": 0.9940770964610652
+   },
+   {
+    "date": "2024-12-20",
+    "company": 0.9322004776410349,
+    "spy": 0.9725901186225959
+   },
+   {
+    "date": "2024-12-30",
+    "company": 0.9312318622847261,
+    "spy": 0.9677695332422962
+   },
+   {
+    "date": "2025-01-07",
+    "company": 0.9575592103119485,
+    "spy": 0.9684440861453415
+   },
+   {
+    "date": "2025-01-15",
+    "company": 0.9818613827032782,
+    "spy": 0.975271877724947
+   },
+   {
+    "date": "2025-01-23",
+    "company": 0.9698864037648198,
+    "spy": 1.0031917869070928
+   },
+   {
+    "date": "2025-01-30",
+    "company": 0.9647794829619339,
+    "spy": 0.9954426547769862
+   },
+   {
+    "date": "2025-02-06",
+    "company": 0.9547415959633335,
+    "spy": 0.9975485760352744
+   },
+   {
+    "date": "2025-02-13",
+    "company": 0.9606162539278011,
+    "spy": 1.003158881887432
+   },
+   {
+    "date": "2025-02-21",
+    "company": 0.9833591663450376,
+    "spy": 0.9870518747634953
+   },
+   {
+    "date": "2025-02-28",
+    "company": 0.9890447325477943,
+    "spy": 0.9775752291011994
+   },
+   {
+    "date": "2025-03-07",
+    "company": 0.9685229429024663,
+    "spy": 0.9475329461509353
+   },
+   {
+    "date": "2025-03-14",
+    "company": 0.994108680052909,
+    "spy": 0.9259637057633142
+   },
+   {
+    "date": "2025-03-21",
+    "company": 1.026090610951513,
+    "spy": 0.9278886494134682
+   },
+   {
+    "date": "2025-03-28",
+    "company": 1.0459017730514366,
+    "spy": 0.9142001612345964
+   },
+   {
+    "date": "2025-04-04",
+    "company": 0.9269463096891011,
+    "spy": 0.831312416709169
+   },
+   {
+    "date": "2025-04-11",
+    "company": 0.9162855920440949,
+    "spy": 0.8784653098830228
+   },
+   {
+    "date": "2025-04-21",
+    "company": 0.9359190232455289,
+    "spy": 0.8454615751632912
+   },
+   {
+    "date": "2025-04-28",
+    "company": 0.965058138662444,
+    "spy": 0.9062865040061863
+   },
+   {
+    "date": "2025-05-05",
+    "company": 0.9174404867008606,
+    "spy": 0.9271153814514405
+   },
+   {
+    "date": "2025-05-12",
+    "company": 0.9697667631433392,
+    "spy": 0.9591648706010103
+   },
+   {
+    "date": "2025-05-19",
+    "company": 0.9545806565687095,
+    "spy": 0.9786775472598346
+   },
+   {
+    "date": "2025-05-27",
+    "company": 0.9281316880953084,
+    "spy": 0.9725901186225959
+   },
+   {
+    "date": "2025-06-03",
+    "company": 0.9306422075792907,
+    "spy": 0.9807176584788011
+   },
+   {
+    "date": "2025-06-10",
+    "company": 0.9613049368742147,
+    "spy": 0.992217962850233
+   },
+   {
+    "date": "2025-06-17",
+    "company": 1.022092558506919,
+    "spy": 0.983086819894375
+   },
+   {
+    "date": "2025-06-25",
+    "company": 0.9716155586022652,
+    "spy": 0.9988647768217043
+   },
+   {
+    "date": "2025-07-02",
+    "company": 0.9956436547941391,
+    "spy": 1.0207959724255937
+   },
+   {
+    "date": "2025-07-10",
+    "company": 1.0304306549839246,
+    "spy": 1.0296309702045048
+   },
+   {
+    "date": "2025-07-17",
+    "company": 1.0011128187561709,
+    "spy": 1.0332834273868479
+   },
+   {
+    "date": "2025-07-24",
+    "company": 0.9933126332484469,
+    "spy": 1.0437801286586268
+   },
+   {
+    "date": "2025-07-31",
+    "company": 1.000933394830019,
+    "spy": 1.0399302413583194
+   },
+   {
+    "date": "2025-08-07",
+    "company": 0.9499184099439453,
+    "spy": 1.0402099340254356
+   },
+   {
+    "date": "2025-08-14",
+    "company": 0.9627394031317015,
+    "spy": 1.0611046215100115
+   },
+   {
+    "date": "2025-08-21",
+    "company": 0.9884391282265661,
+    "spy": 1.0456392622694592
+   },
+   {
+    "date": "2025-08-28",
+    "company": 1.0257215309210963,
+    "spy": 1.06763626791267
+   },
+   {
+    "date": "2025-09-05",
+    "company": 0.9884391282265661,
+    "spy": 1.0648722462611673
+   },
+   {
+    "date": "2025-09-12",
+    "company": 1.0149531071119022,
+    "spy": 1.0816044487586582
+   },
+   {
+    "date": "2025-09-19",
+    "company": 1.0209255258594803,
+    "spy": 1.091953077441964
+   },
+   {
+    "date": "2025-09-26",
+    "company": 1.060741808119128,
+    "spy": 1.0888600055938535
+   },
+   {
+    "date": "2025-10-03",
+    "company": 1.0249071383578656,
+    "spy": 1.1010184103585003
+   },
+   {
+    "date": "2025-10-10",
+    "company": 1.0020127600997009,
+    "spy": 1.0743817969431237
+   },
+   {
+    "date": "2025-10-17",
+    "company": 1.0156769365724672,
+    "spy": 1.0930883006202596
+   },
+   {
+    "date": "2025-10-24",
+    "company": 1.0441817957191342,
+    "spy": 1.1142462282621215
+   },
+   {
+    "date": "2025-10-31",
+    "company": 1.0348611788553463,
+    "spy": 1.1221598854905317
+   },
+   {
+    "date": "2025-11-07",
+    "company": 1.060741808119128,
+    "spy": 1.1039140520886463
+   },
+   {
+    "date": "2025-11-14",
+    "company": 1.0889152686652646,
+    "spy": 1.105493493032362
+   },
+   {
+    "date": "2025-11-21",
+    "company": 1.068741669124332,
+    "spy": 1.0842697553511789
+   },
+   {
+    "date": "2025-12-01",
+    "company": 1.0646339214393348,
+    "spy": 1.1192148862308946
+   },
+   {
+    "date": "2025-12-08",
+    "company": 1.0587006088553044,
+    "spy": 1.1247429295339004
+   },
+   {
+    "date": "2025-12-15",
+    "company": 1.0749489931471976,
+    "spy": 1.119971701683092
+   },
+   {
+    "date": "2025-12-22",
+    "company": 1.0785089399909398,
+    "spy": 1.1267172307135456
+   },
+   {
+    "date": "2025-12-30",
+    "company": 1.1044333289314614,
+    "spy": 1.130303877856567
+   },
+   {
+    "date": "2026-01-07",
+    "company": 1.0816125649963033,
+    "spy": 1.1314422335927348
+   },
+   {
+    "date": "2026-01-14",
+    "company": 1.1885048824604907,
+    "spy": 1.1327219624553726
+   },
+   {
+    "date": "2026-01-22",
+    "company": 1.2199064841830787,
+    "spy": 1.130457735147497
+   },
+   {
+    "date": "2026-01-29",
+    "company": 1.2826177830555834,
+    "spy": 1.1387600055938534
+   },
+   {
+    "date": "2026-02-05",
+    "company": 1.3334625955327866,
+    "spy": 1.1118186193053752
+   },
+   {
+    "date": "2026-02-12",
+    "company": 1.3777285985622143,
+    "spy": 1.1178074579227062
+   },
+   {
+    "date": "2026-02-20",
+    "company": 1.3533774393868805,
+    "spy": 1.1311961089814253
+   },
+   {
+    "date": "2026-02-27",
+    "company": 1.401344835707763,
+    "spy": 1.1255518056629539
+   },
+   {
+    "date": "2026-03-06",
+    "company": 1.3894909128729294,
+    "spy": 1.1032209177209984
+   },
+   {
+    "date": "2026-03-13",
+    "company": 1.4346094154652693,
+    "spy": 1.086665579704184
+   },
+   {
+    "date": "2026-03-20",
+    "company": 1.4672309870171791,
+    "spy": 1.067060441585364
+   },
+   {
+    "date": "2026-03-27",
+    "company": 1.5712521053446589,
+    "spy": 1.043237240256001
+   },
+   {
+    "date": "2026-04-06",
+    "company": 1.5012307570984718,
+    "spy": 1.0841052187361182
+   },
+   {
+    "date": "2026-04-13",
+    "company": 1.402631296191785,
+    "spy": 1.1288066599759794
+   },
+   {
+    "date": "2026-04-20",
+    "company": 1.357053002442086,
+    "spy": 1.1660222289860318
+   },
+   {
+    "date": "2026-04-27",
+    "company": 1.3617395990603345,
+    "spy": 1.1766341175696353
+   },
+   {
+    "date": "2026-05-04",
+    "company": 1.412279916349261,
+    "spy": 1.1813066747832381
+   },
+   {
+    "date": "2026-05-11",
+    "company": 1.3754313820606676,
+    "spy": 1.2163340320165843
+   },
+   {
+    "date": "2026-05-18",
+    "company": 1.4847760547196902,
+    "spy": 1.2152646781066454
+   },
+   {
+    "date": "2026-05-26",
+    "company": 1.3859697853956991,
+    "spy": 1.2349089797798656
+   },
+   {
+    "date": "2026-06-02",
+    "company": 1.3747551979141013,
+    "spy": 1.2433845724815322
+   },
+   {
+    "date": "2026-06-09",
+    "company": 1.3687804477841683,
+    "spy": 1.2065201658412992
+   },
+   {
+    "date": "2026-06-16",
+    "company": 1.3039767702542402,
+    "spy": 1.228259089189056
+   },
+   {
+    "date": "2026-06-24",
+    "company": 1.258384506713447,
+    "spy": 1.203375571313404
+   },
+   {
+    "date": "2026-07-01",
+    "company": 1.252685451798494,
+    "spy": 1.2239231338740726
+   },
+   {
+    "date": "2026-07-09",
+    "company": 1.2635320139226451,
+    "spy": 1.233688195324197
+   },
+   {
+    "date": "2026-07-16",
+    "company": 1.3415720685147385,
+    "spy": 1.2320633306460902
+   },
+   {
+    "date": "2026-07-23",
+    "company": 1.442132490275869,
+    "spy": 1.2114830308813611
+   },
+   {
+    "date": "2026-07-30",
+    "company": 1.442867967396691,
+    "spy": 1.2172435185337525
+   },
+   {
+    "date": "2026-08-06",
+    "company": 1.4232889628714223,
+    "spy": 1.2613419489643147
+   },
+   {
+    "date": "2026-08-13",
+    "company": 1.4579427597153929,
+    "spy": 1.276637742057551
+   },
+   {
+    "date": "2026-08-20",
+    "company": 1.5371395407646737,
+    "spy": 1.2515605189121601
+   },
+   {
+    "date": "2026-08-27",
+    "company": 1.4473073819762199,
+    "spy": 1.2655105065727779
+   },
+   {
+    "date": "2026-09-03",
+    "company": 1.5006886829464134,
+    "spy": 1.2689077540678833
+   },
+   {
+    "date": "2026-09-11",
+    "company": 1.5356593997663694,
+    "spy": 1.2543340682121058
+   },
+   {
+    "date": "2026-09-18",
+    "company": 1.512993071409187,
+    "spy": 1.2531712245603068
+   },
+   {
+    "date": "2026-09-25",
+    "company": 1.4857011231841561,
+    "spy": 1.2690643062799232
+   },
+   {
+    "date": "2026-10-02",
+    "company": 1.5173413030343923,
+    "spy": 1.2662509912637172
+   },
+   {
+    "date": "2026-10-09",
+    "company": 1.5629513479914001,
+    "spy": 1.2809430693802342
+   },
+   {
+    "date": "2026-10-16",
+    "company": 1.6558365259856895,
+    "spy": 1.2557378128033432
+   },
+   {
+    "date": "2026-10-23",
+    "company": 1.6949705458519164,
+    "spy": 1.2503413418667018
+   },
+   {
+    "date": "2026-10-30",
+    "company": 1.732346610907402,
+    "spy": 1.2433490251887926
+   },
+   {
+    "date": "2026-11-06",
+    "company": 1.534549125177451,
+    "spy": 1.2097365591220943
+   },
+   {
+    "date": "2026-11-13",
+    "company": 1.5782162959963006,
+    "spy": 1.2411279758477156
+   },
+   {
+    "date": "2026-11-20",
+    "company": 1.4801502960790829,
+    "spy": 1.13491057731857
+   },
+   {
+    "date": "2026-11-30",
+    "company": 1.4941200409161304,
+    "spy": 1.2058373225185504
+   },
+   {
+    "date": "2026-12-07",
+    "company": 1.500133471639816,
+    "spy": 1.1864563185864003
+   },
+   {
+    "date": "2026-12-10",
+    "company": 1.489586751190749,
+    "spy": 1.1574340665668548
+   }
+  ]
+ },
+ "events": {
+  "since": "2025-12-10",
+  "items": [
+   {
+    "filed": "2026-11-02",
+    "form": "10-Q",
+    "report_date": "2026-09-30",
+    "items": [],
+    "plain": "Quarterly report for the period ended 2026-09-30",
+    "topic": null,
+    "accession": "0002115436-26-000020",
+    "url": "https://www.sec.gov/Archives/edgar/data/2115436/000211543626000020/xom-20260930.htm"
+   },
+   {
+    "filed": "2026-10-30",
+    "form": "8-K",
+    "report_date": "2026-10-30",
+    "items": [
+     {
+      "code": "2.02",
+      "name": "Quarterly or annual results released"
+     },
+     {
+      "code": "7.01",
+      "name": "Regulation FD disclosure"
+     }
+    ],
+    "plain": "Quarterly or annual results released; Regulation FD disclosure",
+    "topic": "earnings",
+    "accession": "0002115436-26-000018",
+    "url": "https://www.sec.gov/Archives/edgar/data/2115436/000211543626000018/xom-20261030.htm"
+   },
+   {
+    "filed": "2026-10-16",
+    "form": "8-K",
+    "report_date": "2026-10-16",
+    "items": [
+     {
+      "code": "7.01",
+      "name": "Regulation FD disclosure"
+     }
+    ],
+    "plain": "Regulation FD disclosure",
+    "topic": null,
+    "accession": "0002115436-26-000013",
+    "url": "https://www.sec.gov/Archives/edgar/data/2115436/000211543626000013/xom-20261016.htm"
+   },
+   {
+    "filed": "2026-09-25",
+    "form": "8-K",
+    "report_date": "2026-09-25",
+    "items": [
+     {
+      "code": "8.01",
+      "name": "Other event"
+     },
+     {
+      "code": "9.01",
+      "name": "Financial statements and exhibits"
+     }
+    ],
+    "plain": "Other event",
+    "topic": null,
+    "accession": "0001193125-26-402986",
+    "url": "https://www.sec.gov/Archives/edgar/data/2115436/000119312526402986/d15072d8k.htm"
+   },
+   {
+    "filed": "2026-08-28",
+    "form": "8-K",
+    "report_date": "2026-08-28",
+    "items": [
+     {
+      "code": "8.01",
+      "name": "Other event"
+     },
+     {
+      "code": "9.01",
+      "name": "Financial statements and exhibits"
+     }
+    ],
+    "plain": "Other event",
+    "topic": null,
+    "accession": "0001193125-26-373026",
+    "url": "https://www.sec.gov/Archives/edgar/data/2115436/000119312526373026/d82162d8k.htm"
+   },
+   {
+    "filed": "2026-08-03",
+    "form": "10-Q",
+    "report_date": "2026-06-30",
+    "items": [],
+    "plain": "Quarterly report for the period ended 2026-06-30",
+    "topic": null,
+    "accession": "0000034088-26-000093",
+    "url": "https://www.sec.gov/Archives/edgar/data/2115436/000003408826000093/xom-20260630.htm"
+   },
+   {
+    "filed": "2026-07-31",
+    "form": "8-K",
+    "report_date": "2026-07-31",
+    "items": [
+     {
+      "code": "2.02",
+      "name": "Quarterly or annual results released"
+     },
+     {
+      "code": "7.01",
+      "name": "Regulation FD disclosure"
+     }
+    ],
+    "plain": "Quarterly or annual results released; Regulation FD disclosure",
+    "topic": "earnings",
+    "accession": "0002115436-26-000006",
+    "url": "https://www.sec.gov/Archives/edgar/data/2115436/000211543626000006/xom-20260731.htm"
+   },
+   {
+    "filed": "2026-07-07",
+    "form": "8-K",
+    "report_date": "2026-07-07",
+    "items": [
+     {
+      "code": "7.01",
+      "name": "Regulation FD disclosure"
+     }
+    ],
+    "plain": "Regulation FD disclosure",
+    "topic": null,
+    "accession": "0002115436-26-000003",
+    "url": "https://www.sec.gov/Archives/edgar/data/2115436/000211543626000003/xom-20260707.htm"
+   }
+  ],
+  "source": "companies/sources/XOM/submissions.json"
+ },
+ "insiders": {
+  "since": "2025-12-10",
+  "status": "unavailable",
+  "reason": "16 of 16 Form 4 filings not read: HTTP 403 from www.sec.gov",
+  "transactions": [],
+  "amendments_not_read": false,
+  "buy_value": null,
+  "sell_value": null
+ },
+ "summary": {
+  "status": "unavailable",
+  "reason": "no 10-K in the EDGAR submissions list",
+  "sentences": [],
+  "refused": [],
+  "paragraphs": {},
+  "source": null,
+  "prompt_version": "v1"
+ },
+ "unknown": [
+  {
+   "field": "valuation.pe",
+   "reason": "no annual ni filed by 2026-12-10"
+  },
+  {
+   "field": "valuation.pcf",
+   "reason": "no annual cfo filed by 2026-12-10"
+  },
+  {
+   "field": "financials.annual",
+   "reason": "no annual net income in fundamentals/ni.parquet"
+  }
+ ],
+ "trace": {
+  "price.close": {
+   "k": "close",
+   "symbol": "XOM",
+   "date": "2026-12-10"
+  },
+  "valuation.shares_outstanding": {
+   "k": "parquet",
+   "file": "fundamentals/shares.parquet",
+   "ticker": "XOM",
+   "end": "2026-09-30",
+   "filed": "2026-11-02",
+   "tag": "EntityCommonStockSharesOutstanding"
+  },
+  "valuation.split_multiplier": {
+   "k": "split_mult",
+   "ticker": "XOM",
+   "after": "2026-09-30"
+  },
+  "valuation.market_cap": {
+   "k": "op",
+   "op": "mul",
+   "in": [
+    {
+     "k": "parquet",
+     "file": "fundamentals/shares.parquet",
+     "ticker": "XOM",
+     "end": "2026-09-30",
+     "filed": "2026-11-02",
+     "tag": "EntityCommonStockSharesOutstanding"
+    },
+    {
+     "k": "split_mult",
+     "ticker": "XOM",
+     "after": "2026-09-30"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-12-10"
+    }
+   ]
+  },
+  "financials.latest_quarter.revenue": {
+   "k": "parquet",
+   "file": "fundamentals/revenue.parquet",
+   "ticker": "XOM",
+   "end": "2026-09-30",
+   "filed": "2026-11-02",
+   "tag": "Revenues"
+  },
+  "financials.latest_quarter.revenue_yoy": {
+   "k": "op",
+   "op": "pct",
+   "in": [
+    {
+     "k": "parquet",
+     "file": "fundamentals/revenue.parquet",
+     "ticker": "XOM",
+     "end": "2026-09-30",
+     "filed": "2026-11-02",
+     "tag": "Revenues"
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/revenue.parquet",
+     "ticker": "XOM",
+     "end": "2025-09-30",
+     "filed": "2026-11-02",
+     "tag": "Revenues"
+    }
+   ]
+  },
+  "peers.members.0.market_cap": {
+   "k": "op",
+   "op": "mul",
+   "in": [
+    {
+     "k": "parquet",
+     "file": "fundamentals/shares.parquet",
+     "ticker": "CVX",
+     "end": "2026-09-30",
+     "filed": "2026-11-05",
+     "tag": "EntityCommonStockSharesOutstanding"
+    },
+    {
+     "k": "split_mult",
+     "ticker": "CVX",
+     "after": "2026-09-30"
+    },
+    {
+     "k": "close",
+     "symbol": "CVX",
+     "date": "2026-12-10"
+    }
+   ]
+  },
+  "peers.members.0.pe": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "op",
+     "op": "mul",
+     "in": [
+      {
+       "k": "parquet",
+       "file": "fundamentals/shares.parquet",
+       "ticker": "CVX",
+       "end": "2026-09-30",
+       "filed": "2026-11-05",
+       "tag": "EntityCommonStockSharesOutstanding"
+      },
+      {
+       "k": "split_mult",
+       "ticker": "CVX",
+       "after": "2026-09-30"
+      },
+      {
+       "k": "close",
+       "symbol": "CVX",
+       "date": "2026-12-10"
+      }
+     ]
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/ni.parquet",
+     "ticker": "CVX",
+     "end": "2025-12-31",
+     "filed": "2026-02-24",
+     "tag": "NetIncomeLoss"
+    }
+   ]
+  },
+  "peers.members.1.market_cap": {
+   "k": "op",
+   "op": "mul",
+   "in": [
+    {
+     "k": "parquet",
+     "file": "fundamentals/shares.parquet",
+     "ticker": "COP",
+     "end": "2026-09-30",
+     "filed": "2026-11-05",
+     "tag": "EntityCommonStockSharesOutstanding"
+    },
+    {
+     "k": "split_mult",
+     "ticker": "COP",
+     "after": "2026-09-30"
+    },
+    {
+     "k": "close",
+     "symbol": "COP",
+     "date": "2026-12-10"
+    }
+   ]
+  },
+  "peers.members.1.pe": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "op",
+     "op": "mul",
+     "in": [
+      {
+       "k": "parquet",
+       "file": "fundamentals/shares.parquet",
+       "ticker": "COP",
+       "end": "2026-09-30",
+       "filed": "2026-11-05",
+       "tag": "EntityCommonStockSharesOutstanding"
+      },
+      {
+       "k": "split_mult",
+       "ticker": "COP",
+       "after": "2026-09-30"
+      },
+      {
+       "k": "close",
+       "symbol": "COP",
+       "date": "2026-12-10"
+      }
+     ]
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/ni.parquet",
+     "ticker": "COP",
+     "end": "2025-12-31",
+     "filed": "2026-02-17",
+     "tag": "NetIncomeLoss"
+    }
+   ]
+  },
+  "peers.members.2.market_cap": {
+   "k": "op",
+   "op": "mul",
+   "in": [
+    {
+     "k": "parquet",
+     "file": "fundamentals/shares.parquet",
+     "ticker": "MPC",
+     "end": "2026-10-29",
+     "filed": "2026-11-03",
+     "tag": "EntityCommonStockSharesOutstanding"
+    },
+    {
+     "k": "split_mult",
+     "ticker": "MPC",
+     "after": "2026-10-29"
+    },
+    {
+     "k": "close",
+     "symbol": "MPC",
+     "date": "2026-12-10"
+    }
+   ]
+  },
+  "peers.members.2.pe": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "op",
+     "op": "mul",
+     "in": [
+      {
+       "k": "parquet",
+       "file": "fundamentals/shares.parquet",
+       "ticker": "MPC",
+       "end": "2026-10-29",
+       "filed": "2026-11-03",
+       "tag": "EntityCommonStockSharesOutstanding"
+      },
+      {
+       "k": "split_mult",
+       "ticker": "MPC",
+       "after": "2026-10-29"
+      },
+      {
+       "k": "close",
+       "symbol": "MPC",
+       "date": "2026-12-10"
+      }
+     ]
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/ni.parquet",
+     "ticker": "MPC",
+     "end": "2025-12-31",
+     "filed": "2026-02-26",
+     "tag": "NetIncomeLoss"
+    }
+   ]
+  },
+  "peers.members.3.market_cap": {
+   "k": "op",
+   "op": "mul",
+   "in": [
+    {
+     "k": "parquet",
+     "file": "fundamentals/shares.parquet",
+     "ticker": "VLO",
+     "end": "2026-10-23",
+     "filed": "2026-10-28",
+     "tag": "EntityCommonStockSharesOutstanding"
+    },
+    {
+     "k": "split_mult",
+     "ticker": "VLO",
+     "after": "2026-10-23"
+    },
+    {
+     "k": "close",
+     "symbol": "VLO",
+     "date": "2026-12-10"
+    }
+   ]
+  },
+  "peers.members.3.pe": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "op",
+     "op": "mul",
+     "in": [
+      {
+       "k": "parquet",
+       "file": "fundamentals/shares.parquet",
+       "ticker": "VLO",
+       "end": "2026-10-23",
+       "filed": "2026-10-28",
+       "tag": "EntityCommonStockSharesOutstanding"
+      },
+      {
+       "k": "split_mult",
+       "ticker": "VLO",
+       "after": "2026-10-23"
+      },
+      {
+       "k": "close",
+       "symbol": "VLO",
+       "date": "2026-12-10"
+      }
+     ]
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/ni.parquet",
+     "ticker": "VLO",
+     "end": "2025-12-31",
+     "filed": "2026-02-25",
+     "tag": "NetIncomeLoss"
+    }
+   ]
+  },
+  "peers.members.4.market_cap": {
+   "k": "op",
+   "op": "mul",
+   "in": [
+    {
+     "k": "parquet",
+     "file": "fundamentals/shares.parquet",
+     "ticker": "PSX",
+     "end": "2026-09-30",
+     "filed": "2026-10-28",
+     "tag": "EntityCommonStockSharesOutstanding"
+    },
+    {
+     "k": "split_mult",
+     "ticker": "PSX",
+     "after": "2026-09-30"
+    },
+    {
+     "k": "close",
+     "symbol": "PSX",
+     "date": "2026-12-10"
+    }
+   ]
+  },
+  "peers.members.4.pe": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "op",
+     "op": "mul",
+     "in": [
+      {
+       "k": "parquet",
+       "file": "fundamentals/shares.parquet",
+       "ticker": "PSX",
+       "end": "2026-09-30",
+       "filed": "2026-10-28",
+       "tag": "EntityCommonStockSharesOutstanding"
+      },
+      {
+       "k": "split_mult",
+       "ticker": "PSX",
+       "after": "2026-09-30"
+      },
+      {
+       "k": "close",
+       "symbol": "PSX",
+       "date": "2026-12-10"
+      }
+     ]
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/ni.parquet",
+     "ticker": "PSX",
+     "end": "2025-12-31",
+     "filed": "2026-02-20",
+     "tag": "NetIncomeLoss"
+    }
+   ]
+  },
+  "peers.median_pe": {
+   "k": "op",
+   "op": "median",
+   "in": [
+    {
+     "k": "op",
+     "op": "div",
+     "in": [
+      {
+       "k": "op",
+       "op": "mul",
+       "in": [
+        {
+         "k": "parquet",
+         "file": "fundamentals/shares.parquet",
+         "ticker": "CVX",
+         "end": "2026-09-30",
+         "filed": "2026-11-05",
+         "tag": "EntityCommonStockSharesOutstanding"
+        },
+        {
+         "k": "split_mult",
+         "ticker": "CVX",
+         "after": "2026-09-30"
+        },
+        {
+         "k": "close",
+         "symbol": "CVX",
+         "date": "2026-12-10"
+        }
+       ]
+      },
+      {
+       "k": "parquet",
+       "file": "fundamentals/ni.parquet",
+       "ticker": "CVX",
+       "end": "2025-12-31",
+       "filed": "2026-02-24",
+       "tag": "NetIncomeLoss"
+      }
+     ]
+    },
+    {
+     "k": "op",
+     "op": "div",
+     "in": [
+      {
+       "k": "op",
+       "op": "mul",
+       "in": [
+        {
+         "k": "parquet",
+         "file": "fundamentals/shares.parquet",
+         "ticker": "COP",
+         "end": "2026-09-30",
+         "filed": "2026-11-05",
+         "tag": "EntityCommonStockSharesOutstanding"
+        },
+        {
+         "k": "split_mult",
+         "ticker": "COP",
+         "after": "2026-09-30"
+        },
+        {
+         "k": "close",
+         "symbol": "COP",
+         "date": "2026-12-10"
+        }
+       ]
+      },
+      {
+       "k": "parquet",
+       "file": "fundamentals/ni.parquet",
+       "ticker": "COP",
+       "end": "2025-12-31",
+       "filed": "2026-02-17",
+       "tag": "NetIncomeLoss"
+      }
+     ]
+    },
+    {
+     "k": "op",
+     "op": "div",
+     "in": [
+      {
+       "k": "op",
+       "op": "mul",
+       "in": [
+        {
+         "k": "parquet",
+         "file": "fundamentals/shares.parquet",
+         "ticker": "MPC",
+         "end": "2026-10-29",
+         "filed": "2026-11-03",
+         "tag": "EntityCommonStockSharesOutstanding"
+        },
+        {
+         "k": "split_mult",
+         "ticker": "MPC",
+         "after": "2026-10-29"
+        },
+        {
+         "k": "close",
+         "symbol": "MPC",
+         "date": "2026-12-10"
+        }
+       ]
+      },
+      {
+       "k": "parquet",
+       "file": "fundamentals/ni.parquet",
+       "ticker": "MPC",
+       "end": "2025-12-31",
+       "filed": "2026-02-26",
+       "tag": "NetIncomeLoss"
+      }
+     ]
+    },
+    {
+     "k": "op",
+     "op": "div",
+     "in": [
+      {
+       "k": "op",
+       "op": "mul",
+       "in": [
+        {
+         "k": "parquet",
+         "file": "fundamentals/shares.parquet",
+         "ticker": "VLO",
+         "end": "2026-10-23",
+         "filed": "2026-10-28",
+         "tag": "EntityCommonStockSharesOutstanding"
+        },
+        {
+         "k": "split_mult",
+         "ticker": "VLO",
+         "after": "2026-10-23"
+        },
+        {
+         "k": "close",
+         "symbol": "VLO",
+         "date": "2026-12-10"
+        }
+       ]
+      },
+      {
+       "k": "parquet",
+       "file": "fundamentals/ni.parquet",
+       "ticker": "VLO",
+       "end": "2025-12-31",
+       "filed": "2026-02-25",
+       "tag": "NetIncomeLoss"
+      }
+     ]
+    },
+    {
+     "k": "op",
+     "op": "div",
+     "in": [
+      {
+       "k": "op",
+       "op": "mul",
+       "in": [
+        {
+         "k": "parquet",
+         "file": "fundamentals/shares.parquet",
+         "ticker": "PSX",
+         "end": "2026-09-30",
+         "filed": "2026-10-28",
+         "tag": "EntityCommonStockSharesOutstanding"
+        },
+        {
+         "k": "split_mult",
+         "ticker": "PSX",
+         "after": "2026-09-30"
+        },
+        {
+         "k": "close",
+         "symbol": "PSX",
+         "date": "2026-12-10"
+        }
+       ]
+      },
+      {
+       "k": "parquet",
+       "file": "fundamentals/ni.parquet",
+       "ticker": "PSX",
+       "end": "2025-12-31",
+       "filed": "2026-02-20",
+       "tag": "NetIncomeLoss"
+      }
+     ]
+    }
+   ]
+  },
+  "momentum.ret_12_1": {
+   "k": "bars",
+   "fn": "ret_12_1",
+   "symbol": "XOM",
+   "asof": "2026-12-10"
+  },
+  "momentum.sleeve_signal": {
+   "k": "bars",
+   "fn": "sleeve_signal",
+   "symbol": "XOM",
+   "asof": "2026-12-10"
+  },
+  "momentum.risk_adjusted": {
+   "k": "bars",
+   "fn": "risk_adjusted",
+   "symbol": "XOM",
+   "asof": "2026-12-10"
+  },
+  "momentum.vol_1y": {
+   "k": "bars",
+   "fn": "vol_1y",
+   "symbol": "XOM",
+   "asof": "2026-12-10"
+  },
+  "momentum.max_drawdown_1y": {
+   "k": "bars",
+   "fn": "max_dd_1y",
+   "symbol": "XOM",
+   "asof": "2026-12-10"
+  },
+  "momentum.high_52w": {
+   "k": "bars",
+   "fn": "high_52w",
+   "symbol": "XOM",
+   "asof": "2026-12-10"
+  },
+  "momentum.below_52w_high": {
+   "k": "op",
+   "op": "pct",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-12-10"
+    },
+    {
+     "k": "bars",
+     "fn": "high_52w",
+     "symbol": "XOM",
+     "asof": "2026-12-10"
+    }
+   ]
+  },
+  "momentum.corr_spy_1y": {
+   "k": "corr",
+   "a": "XOM",
+   "b": "SPY",
+   "asof": "2026-12-10"
+  },
+  "momentum.universe_size": {
+   "k": "count",
+   "universe": "research/traded_universe.json"
+  },
+  "momentum.sleeve_rank": {
+   "k": "rank",
+   "symbol": "XOM",
+   "universe": "research/traded_universe.json",
+   "asof": "2026-12-10"
+  },
+  "price_history.points.0.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.0.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.1.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-13"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.1.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-13"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.2.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-20"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.2.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-20"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.3.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-30"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.3.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-30"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.4.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-01-07"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.4.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-01-07"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.5.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-01-15"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.5.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-01-15"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.6.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-01-23"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.6.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-01-23"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.7.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-01-30"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.7.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-01-30"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.8.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-02-06"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.8.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-02-06"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.9.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-02-13"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.9.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-02-13"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.10.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-02-21"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.10.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-02-21"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.11.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-02-28"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.11.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-02-28"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.12.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-03-07"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.12.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-03-07"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.13.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-03-14"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.13.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-03-14"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.14.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-03-21"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.14.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-03-21"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.15.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-03-28"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.15.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-03-28"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.16.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-04-04"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.16.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-04-04"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.17.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-04-11"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.17.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-04-11"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.18.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-04-21"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.18.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-04-21"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.19.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-04-28"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.19.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-04-28"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.20.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-05-05"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.20.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-05-05"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.21.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-05-12"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.21.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-05-12"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.22.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-05-19"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.22.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-05-19"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.23.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-05-27"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.23.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-05-27"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.24.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-06-03"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.24.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-06-03"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.25.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-06-10"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.25.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-06-10"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.26.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-06-17"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.26.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-06-17"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.27.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-06-25"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.27.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-06-25"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.28.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-07-02"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.28.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-07-02"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.29.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-07-10"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.29.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-07-10"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.30.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-07-17"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.30.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-07-17"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.31.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-07-24"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.31.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-07-24"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.32.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-07-31"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.32.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-07-31"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.33.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-08-07"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.33.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-08-07"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.34.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-08-14"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.34.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-08-14"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.35.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-08-21"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.35.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-08-21"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.36.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-08-28"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.36.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-08-28"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.37.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-09-05"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.37.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-09-05"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.38.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-09-12"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.38.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-09-12"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.39.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-09-19"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.39.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-09-19"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.40.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-09-26"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.40.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-09-26"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.41.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-10-03"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.41.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-10-03"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.42.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-10-10"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.42.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-10-10"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.43.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-10-17"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.43.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-10-17"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.44.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-10-24"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.44.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-10-24"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.45.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-10-31"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.45.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-10-31"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.46.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-11-07"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.46.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-11-07"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.47.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-11-14"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.47.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-11-14"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.48.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-11-21"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.48.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-11-21"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.49.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-12-01"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.49.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-12-01"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.50.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-12-08"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.50.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-12-08"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.51.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-12-15"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.51.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-12-15"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.52.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-12-22"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.52.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-12-22"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.53.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2025-12-30"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.53.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-12-30"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.54.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-01-07"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.54.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-01-07"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.55.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-01-14"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.55.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-01-14"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.56.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-01-22"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.56.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-01-22"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.57.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-01-29"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.57.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-01-29"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.58.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-02-05"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.58.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-02-05"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.59.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-02-12"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.59.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-02-12"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.60.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-02-20"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.60.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-02-20"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.61.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-02-27"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.61.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-02-27"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.62.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-03-06"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.62.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-03-06"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.63.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-03-13"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.63.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-03-13"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.64.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-03-20"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.64.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-03-20"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.65.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-03-27"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.65.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-03-27"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.66.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-04-06"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.66.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-04-06"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.67.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-04-13"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.67.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-04-13"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.68.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-04-20"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.68.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-04-20"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.69.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-04-27"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.69.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-04-27"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.70.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-05-04"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.70.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-05-04"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.71.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-05-11"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.71.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-05-11"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.72.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-05-18"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.72.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-05-18"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.73.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-05-26"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.73.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-05-26"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.74.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-06-02"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.74.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-06-02"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.75.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-06-09"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.75.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-06-09"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.76.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-06-16"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.76.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-06-16"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.77.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-06-24"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.77.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-06-24"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.78.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-07-01"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.78.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-07-01"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.79.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-07-09"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.79.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-07-09"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.80.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-07-16"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.80.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-07-16"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.81.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-07-23"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.81.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-07-23"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.82.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-07-30"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.82.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-07-30"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.83.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-08-06"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.83.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-08-06"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.84.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-08-13"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.84.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-08-13"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.85.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-08-20"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.85.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-08-20"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.86.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-08-27"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.86.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-08-27"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.87.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-09-03"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.87.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-09-03"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.88.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-09-11"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.88.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-09-11"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.89.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-09-18"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.89.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-09-18"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.90.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-09-25"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.90.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-09-25"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.91.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-10-02"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.91.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-10-02"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.92.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-10-09"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.92.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-10-09"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.93.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-10-16"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.93.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-10-16"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.94.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-10-23"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.94.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-10-23"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.95.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-10-30"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.95.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-10-30"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.96.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-11-06"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.96.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-11-06"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.97.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-11-13"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.97.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-11-13"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.98.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-11-20"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.98.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-11-20"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.99.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-11-30"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.99.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-11-30"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.100.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-12-07"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.100.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-12-07"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.101.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2026-12-10"
+    },
+    {
+     "k": "close",
+     "symbol": "XOM",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.101.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-12-10"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  }
+ }
+}

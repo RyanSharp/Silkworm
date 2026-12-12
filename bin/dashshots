@@ -137,6 +137,9 @@ TRADER_FIXTURE = REPO / "tests" / "fixtures" / "trader_status_real.json"
 #: A trader checkout's research files, as trader really wrote them: data/
 #: research/catalog.json and the study docs (the Research tab's input).
 RESEARCH_FIXTURE = REPO / "tests" / "fixtures" / "trader_research"
+#: trader's company profiles, as trader wrote them: data/companies/index.json
+#: and CAT, BRK.B and XOM (the Companies tab's input).
+COMPANIES_FIXTURE = REPO / "tests" / "fixtures" / "trader_companies"
 
 #: A release plan to draw, shaped as releases.plan answers.
 SAMPLE_PLAN = {
@@ -530,6 +533,7 @@ def stand_in_trader(tmp: Path, fixture: Path = None) -> Path:
     # real ones captured in tests/fixtures/trader_research, plus the pictures
     # a doc embeds, copied (read-only) from the real checkout when it has them.
     shutil.copytree(RESEARCH_FIXTURE, root, dirs_exist_ok=True)
+    shutil.copytree(COMPANIES_FIXTURE, root, dirs_exist_ok=True)
     real = live_trader_cwd()
     if real:
         for png in Path(real, "docs").glob("*/*.png"):
@@ -1032,6 +1036,18 @@ def views(ex: dict, project: str) -> list[tuple[str, str]]:
         ("light-research-entry", "/?view=trader&tab=research&rs=entry&id=MOM-SLEEVE&sec=perf&theme=light"),
         ("light-research-map", "/?view=trader&tab=research&rs=map&theme=light"),
         ("light-research-compare", "/?view=trader&tab=research&rs=compare&ids=LIVE-BOOK,M1-RISKADJ,Q-P2B,T1-C1&theme=light"),
+        # The Companies tab (trader_companies.py): the list, a company's page,
+        # one with gaps (BRK.B: no market cap, no peers), and the light theme.
+        ("companies", "/?view=trader&tab=companies"),
+        ("companies-cat", "/?view=trader&tab=companies&t=CAT"),
+        ("companies-cat-price", "/?view=trader&tab=companies&t=CAT&sec=price"),
+        ("companies-cat-financials", "/?view=trader&tab=companies&t=CAT&sec=financials"),
+        ("companies-cat-peers", "/?view=trader&tab=companies&t=CAT&sec=peers"),
+        ("companies-cat-events", "/?view=trader&tab=companies&t=CAT&sec=events"),
+        ("companies-cat-insiders", "/?view=trader&tab=companies&t=CAT&sec=insiders"),
+        ("companies-brk", "/?view=trader&tab=companies&t=BRK.B"),
+        ("companies-brk-peers", "/?view=trader&tab=companies&t=BRK.B&sec=peers"),
+        ("light-companies-cat", "/?view=trader&tab=companies&t=CAT&theme=light"),
         # The Playground (mocks.py): the list, a mock running, its comments,
         # and a 1280 mock on a phone / a 375 one on a laptop.
         ("playground", "/?view=playground"),

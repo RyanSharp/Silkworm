@@ -1,0 +1,6022 @@
+{
+ "schema_version": 1,
+ "ticker": "CAT",
+ "built_at": "2026-12-11T23:14:47+00:00",
+ "as_of": "2026-12-10",
+ "company": {
+  "cik": "0000018230",
+  "name": "CATERPILLAR INC",
+  "exchange": "NYSE",
+  "sic": "3531",
+  "sic_description": "Construction Machinery & Equip",
+  "fiscal_year_end": "1231",
+  "in_live_universe": true,
+  "universe_as_of": "2026-12-05",
+  "on_watchlist": false,
+  "watch_note": null,
+  "held_by_sleeves": []
+ },
+ "price": {
+  "date": "2026-12-10",
+  "close": 530.200012
+ },
+ "valuation": {
+  "shares_outstanding": 457594174.0,
+  "shares_as_of": "2026-09-30",
+  "split_multiplier": 1.0,
+  "market_cap": 242616436545.93008,
+  "fy_net_income_end": "2025-12-31",
+  "fy_net_income": 8882000000.0,
+  "pe": 27.315518638361866,
+  "fy_operating_cash_flow_end": "2025-12-31",
+  "fy_operating_cash_flow": 11739000000.0,
+  "pcf": 20.667555715642738
+ },
+ "financials": {
+  "annual": [
+   {
+    "fiscal_year_end": "2021-12-31",
+    "filed": "2022-02-16",
+    "net_income": 6493000000.0,
+    "revenue": 50971000000.0,
+    "revenue_q4_derived": true,
+    "operating_cash_flow": 7198000000.0,
+    "cash_minus_net_income": 705000000.0,
+    "net_margin": 0.12738616075807813
+   },
+   {
+    "fiscal_year_end": "2022-12-31",
+    "filed": "2023-02-15",
+    "net_income": 6704000000.0,
+    "revenue": 59427000000.0,
+    "revenue_q4_derived": true,
+    "operating_cash_flow": 7766000000.0,
+    "cash_minus_net_income": 1062000000.0,
+    "net_margin": 0.1128106752822791
+   },
+   {
+    "fiscal_year_end": "2023-12-31",
+    "filed": "2024-02-16",
+    "net_income": 10332000000.0,
+    "revenue": 67060000000.0,
+    "revenue_q4_derived": true,
+    "operating_cash_flow": 12885000000.0,
+    "cash_minus_net_income": 2553000000.0,
+    "net_margin": 0.15407098121085594
+   },
+   {
+    "fiscal_year_end": "2024-12-31",
+    "filed": "2025-02-14",
+    "net_income": 10788000000.0,
+    "revenue": 64809000000.0,
+    "revenue_q4_derived": false,
+    "operating_cash_flow": 12035000000.0,
+    "cash_minus_net_income": 1247000000.0,
+    "net_margin": 0.1664583622645003
+   },
+   {
+    "fiscal_year_end": "2025-12-31",
+    "filed": "2026-02-13",
+    "net_income": 8882000000.0,
+    "revenue": 67589000000.0,
+    "revenue_q4_derived": false,
+    "operating_cash_flow": 11739000000.0,
+    "cash_minus_net_income": 2857000000.0,
+    "net_margin": 0.13141191614020034
+   }
+  ],
+  "latest_quarter": {
+   "end": "2026-09-30",
+   "filed": "2026-11-04",
+   "derived_q4": false,
+   "revenue": 20682000000.0,
+   "prior_year_end": "2025-09-30",
+   "revenue_yoy": 0.17258192538836603
+  }
+ },
+ "peers": {
+  "members": [
+   {
+    "ticker": "CNH",
+    "name": null,
+    "sic": "3531",
+    "sic_description": "Construction Machinery & Equip",
+    "market_cap": 14108424248.44,
+    "pe": 27.663576957725493,
+    "pe_fiscal_year_end": "2025-12-31"
+   },
+   {
+    "ticker": "BKR",
+    "name": null,
+    "sic": "3533",
+    "sic_description": "Oil & Gas Field Machinery & Equipment",
+    "market_cap": 46396627251.63847,
+    "pe": 17.92759940171502,
+    "pe_fiscal_year_end": "2025-12-31"
+   },
+   {
+    "ticker": "DOV",
+    "name": null,
+    "sic": "3530",
+    "sic_description": "Construction, Mining & Materials Handling Machinery & Equip",
+    "market_cap": 26020294472.84844,
+    "pe": 23.78550368830962,
+    "pe_fiscal_year_end": "2025-12-31"
+   },
+   {
+    "ticker": "FTI",
+    "name": null,
+    "sic": "3533",
+    "sic_description": "Oil & Gas Field Machinery & Equipment",
+    "market_cap": 23477757820.313347,
+    "pe": 24.357047225140935,
+    "pe_fiscal_year_end": "2025-12-31"
+   },
+   {
+    "ticker": "DE",
+    "name": null,
+    "sic": "3523",
+    "sic_description": "Farm Machinery & Equipment",
+    "market_cap": 171082721814.74826,
+    "pe": 34.03276741888766,
+    "pe_fiscal_year_end": "2025-11-02"
+   },
+   {
+    "ticker": "LECO",
+    "name": null,
+    "sic": "3540",
+    "sic_description": "Metalworkg Machinery & Equipment",
+    "market_cap": 13659470270.896967,
+    "pe": 26.24131471183761,
+    "pe_fiscal_year_end": "2025-12-31"
+   }
+  ],
+  "rule": "SIC 3531 in data/fundamentals/sic_codes.json: same industry 3531; then same group 353; then neighbouring groups 352/354, market cap within 20x, closest in size first, at most 8",
+  "median_pe": 25.299180968489274,
+  "pe_vs_median": 0.07969972120378066
+ },
+ "momentum": {
+  "ret_12_1": -0.008107804456178936,
+  "sleeve_signal": -0.3564066194414583,
+  "risk_adjusted": -0.8061310438167257,
+  "vol_1y": 0.436449868271716,
+  "max_drawdown_1y": -0.5186278730439395,
+  "high_52w": 1060.40625,
+  "high_52w_date": "2026-06-30",
+  "max_drawdown_peak_date": "2026-06-30",
+  "max_drawdown_trough_date": "2026-11-20",
+  "below_52w_high": -0.5000029356673444,
+  "corr_spy_1y": 0.6436947905485972,
+  "universe_size": 50.0,
+  "sleeve_rank": 42.0,
+  "would_hold": false,
+  "would_hold_reason": "no: its 126/21 return is not positive",
+  "would_hold_note": "raw ranking as deployed, on stored closes to the as-of date; the credit gate and the next rebalance date are not evaluated"
+ },
+ "price_history": {
+  "base_date": "2024-12-06",
+  "points": [
+   {
+    "date": "2024-12-06",
+    "company": 1.0,
+    "spy": 1.0
+   },
+   {
+    "date": "2024-12-13",
+    "company": 0.9632433043361796,
+    "spy": 0.9940770964610652
+   },
+   {
+    "date": "2024-12-20",
+    "company": 0.9266130702939898,
+    "spy": 0.9725901186225959
+   },
+   {
+    "date": "2024-12-30",
+    "company": 0.9189427860262338,
+    "spy": 0.9677695332422962
+   },
+   {
+    "date": "2025-01-07",
+    "company": 0.9189174797076303,
+    "spy": 0.9684440861453415
+   },
+   {
+    "date": "2025-01-15",
+    "company": 0.9490165273947093,
+    "spy": 0.975271877724947
+   },
+   {
+    "date": "2025-01-23",
+    "company": 1.0325540767586487,
+    "spy": 1.0031917869070928
+   },
+   {
+    "date": "2025-01-30",
+    "company": 0.9527242982789146,
+    "spy": 0.9954426547769862
+   },
+   {
+    "date": "2025-02-06",
+    "company": 0.9285110053162732,
+    "spy": 0.9975485760352744
+   },
+   {
+    "date": "2025-02-13",
+    "company": 0.8986574457646136,
+    "spy": 1.003158881887432
+   },
+   {
+    "date": "2025-02-21",
+    "company": 0.8639510879888674,
+    "spy": 0.9870518747634953
+   },
+   {
+    "date": "2025-02-28",
+    "company": 0.8738854027631738,
+    "spy": 0.9775752291011994
+   },
+   {
+    "date": "2025-03-07",
+    "company": 0.8900189777693878,
+    "spy": 0.9475329461509353
+   },
+   {
+    "date": "2025-03-14",
+    "company": 0.862934815777218,
+    "spy": 0.9259637057633142
+   },
+   {
+    "date": "2025-03-21",
+    "company": 0.8531274368750598,
+    "spy": 0.9278886494134682
+   },
+   {
+    "date": "2025-03-28",
+    "company": 0.837654479882214,
+    "spy": 0.9142001612345964
+   },
+   {
+    "date": "2025-04-04",
+    "company": 0.7319345208063537,
+    "spy": 0.831312416709169
+   },
+   {
+    "date": "2025-04-11",
+    "company": 0.7455783479749628,
+    "spy": 0.8784653098830228
+   },
+   {
+    "date": "2025-04-21",
+    "company": 0.726931854235636,
+    "spy": 0.8454615751632912
+   },
+   {
+    "date": "2025-04-28",
+    "company": 0.7839140231599437,
+    "spy": 0.9062865040061863
+   },
+   {
+    "date": "2025-05-05",
+    "company": 0.8248891564456544,
+    "spy": 0.9271153814514405
+   },
+   {
+    "date": "2025-05-12",
+    "company": 0.8745187345268156,
+    "spy": 0.9591648706010103
+   },
+   {
+    "date": "2025-05-19",
+    "company": 0.9000996027156767,
+    "spy": 0.9786775472598346
+   },
+   {
+    "date": "2025-05-27",
+    "company": 0.8973934722484626,
+    "spy": 0.9725901186225959
+   },
+   {
+    "date": "2025-06-03",
+    "company": 0.8920066783076769,
+    "spy": 0.9807176584788011
+   },
+   {
+    "date": "2025-06-10",
+    "company": 0.915417469423132,
+    "spy": 0.992217962850233
+   },
+   {
+    "date": "2025-06-17",
+    "company": 0.9131452911371968,
+    "spy": 0.983086819894375
+   },
+   {
+    "date": "2025-06-25",
+    "company": 0.9486314489320732,
+    "spy": 0.9988647768217043
+   },
+   {
+    "date": "2025-07-02",
+    "company": 1.0171786339651292,
+    "spy": 1.0207959724255937
+   },
+   {
+    "date": "2025-07-10",
+    "company": 1.0424529600953771,
+    "spy": 1.0296309702045048
+   },
+   {
+    "date": "2025-07-17",
+    "company": 1.0673189591214947,
+    "spy": 1.0332834273868479
+   },
+   {
+    "date": "2025-07-24",
+    "company": 1.1005673412294594,
+    "spy": 1.0437801286586268
+   },
+   {
+    "date": "2025-07-31",
+    "company": 1.1223470370974746,
+    "spy": 1.0399302413583194
+   },
+   {
+    "date": "2025-08-07",
+    "company": 1.068794570170546,
+    "spy": 1.0402099340254356
+   },
+   {
+    "date": "2025-08-14",
+    "company": 1.0697682142578007,
+    "spy": 1.0611046215100115
+   },
+   {
+    "date": "2025-08-21",
+    "company": 1.070767638914177,
+    "spy": 1.0456392622694592
+   },
+   {
+    "date": "2025-08-28",
+    "company": 1.1143783585504903,
+    "spy": 1.06763626791267
+   },
+   {
+    "date": "2025-09-05",
+    "company": 1.084065854074427,
+    "spy": 1.0648722462611673
+   },
+   {
+    "date": "2025-09-12",
+    "company": 1.105691962746124,
+    "spy": 1.0816044487586582
+   },
+   {
+    "date": "2025-09-19",
+    "company": 1.1954244989042468,
+    "spy": 1.091953077441964
+   },
+   {
+    "date": "2025-09-26",
+    "company": 1.1934258050834674,
+    "spy": 1.0888600055938535
+   },
+   {
+    "date": "2025-10-03",
+    "company": 1.2756505849585997,
+    "spy": 1.1010184103585003
+   },
+   {
+    "date": "2025-10-10",
+    "company": 1.2588674681505598,
+    "spy": 1.0743817969431237
+   },
+   {
+    "date": "2025-10-17",
+    "company": 1.3505473728207116,
+    "spy": 1.0930883006202596
+   },
+   {
+    "date": "2025-10-24",
+    "company": 1.3432493544770177,
+    "spy": 1.1142462282621215
+   },
+   {
+    "date": "2025-10-31",
+    "company": 1.4833738717751876,
+    "spy": 1.1221598854905317
+   },
+   {
+    "date": "2025-11-07",
+    "company": 1.4469872262748138,
+    "spy": 1.1039140520886463
+   },
+   {
+    "date": "2025-11-14",
+    "company": 1.423680353036439,
+    "spy": 1.105493493032362
+   },
+   {
+    "date": "2025-11-21",
+    "company": 1.4144295110039973,
+    "spy": 1.0842697553511789
+   },
+   {
+    "date": "2025-12-01",
+    "company": 1.4597330950740197,
+    "spy": 1.1192148862308946
+   },
+   {
+    "date": "2025-12-08",
+    "company": 1.5328146696434777,
+    "spy": 1.1247429295339004
+   },
+   {
+    "date": "2025-12-15",
+    "company": 1.5154950225995791,
+    "spy": 1.119971701683092
+   },
+   {
+    "date": "2025-12-22",
+    "company": 1.496607708075555,
+    "spy": 1.1267172307135456
+   },
+   {
+    "date": "2025-12-30",
+    "company": 1.4837079359130192,
+    "spy": 1.130303877856567
+   },
+   {
+    "date": "2026-01-07",
+    "company": 1.5328660752897472,
+    "spy": 1.1314422335927348
+   },
+   {
+    "date": "2026-01-14",
+    "company": 1.6413836692673918,
+    "spy": 1.1327219624553726
+   },
+   {
+    "date": "2026-01-22",
+    "company": 1.6701051721012496,
+    "spy": 1.130457735147497
+   },
+   {
+    "date": "2026-01-29",
+    "company": 1.713454032888921,
+    "spy": 1.1387600055938534
+   },
+   {
+    "date": "2026-02-05",
+    "company": 1.7471184959674027,
+    "spy": 1.1118186193053752
+   },
+   {
+    "date": "2026-02-12",
+    "company": 1.9531222644345785,
+    "spy": 1.1178074579227062
+   },
+   {
+    "date": "2026-02-20",
+    "company": 1.9568570857390177,
+    "spy": 1.1311961089814253
+   },
+   {
+    "date": "2026-02-27",
+    "company": 1.9133022810161906,
+    "spy": 1.1255518056629539
+   },
+   {
+    "date": "2026-03-06",
+    "company": 1.7537896665627282,
+    "spy": 1.1032209177209984
+   },
+   {
+    "date": "2026-03-13",
+    "company": 1.7875053772039733,
+    "spy": 1.086665579704184
+   },
+   {
+    "date": "2026-03-20",
+    "company": 1.7537379447494468,
+    "spy": 1.067060441585364
+   },
+   {
+    "date": "2026-03-27",
+    "company": 1.7911370658657961,
+    "spy": 1.043237240256001
+   },
+   {
+    "date": "2026-04-06",
+    "company": 1.8576929895943812,
+    "spy": 1.0841052187361182
+   },
+   {
+    "date": "2026-04-13",
+    "company": 2.0392534043587496,
+    "spy": 1.1288066599759794
+   },
+   {
+    "date": "2026-04-20",
+    "company": 2.060348520900359,
+    "spy": 1.1660222289860318
+   },
+   {
+    "date": "2026-04-27",
+    "company": 2.138772760788669,
+    "spy": 1.1766341175696353
+   },
+   {
+    "date": "2026-05-04",
+    "company": 2.2574546525347996,
+    "spy": 1.1813066747832381
+   },
+   {
+    "date": "2026-05-11",
+    "company": 2.3916713482060317,
+    "spy": 1.2163340320165843
+   },
+   {
+    "date": "2026-05-18",
+    "company": 2.229506779280277,
+    "spy": 1.2152646781066454
+   },
+   {
+    "date": "2026-05-26",
+    "company": 2.3446012716615576,
+    "spy": 1.2349089797798656
+   },
+   {
+    "date": "2026-06-02",
+    "company": 2.3478527098865056,
+    "spy": 1.2433845724815322
+   },
+   {
+    "date": "2026-06-09",
+    "company": 2.3604720393180942,
+    "spy": 1.2065201658412992
+   },
+   {
+    "date": "2026-06-16",
+    "company": 2.439851178736315,
+    "spy": 1.228259089189056
+   },
+   {
+    "date": "2026-06-24",
+    "company": 2.56627445345485,
+    "spy": 1.203375571313404
+   },
+   {
+    "date": "2026-07-01",
+    "company": 2.5584294661808444,
+    "spy": 1.2239231338740726
+   },
+   {
+    "date": "2026-07-09",
+    "company": 2.4216062119188337,
+    "spy": 1.233688195324197
+   },
+   {
+    "date": "2026-07-16",
+    "company": 2.2636221975872832,
+    "spy": 1.2320633306460902
+   },
+   {
+    "date": "2026-07-23",
+    "company": 2.3127295636517653,
+    "spy": 1.2114830308813611
+   },
+   {
+    "date": "2026-07-30",
+    "company": 2.091937731093628,
+    "spy": 1.2172435185337525
+   },
+   {
+    "date": "2026-08-06",
+    "company": 2.21557080601822,
+    "spy": 1.2613419489643147
+   },
+   {
+    "date": "2026-08-13",
+    "company": 2.2094692206606776,
+    "spy": 1.276637742057551
+   },
+   {
+    "date": "2026-08-20",
+    "company": 2.1080963739974203,
+    "spy": 1.2515605189121601
+   },
+   {
+    "date": "2026-08-27",
+    "company": 2.112258896705825,
+    "spy": 1.2655105065727779
+   },
+   {
+    "date": "2026-09-03",
+    "company": 2.0686692954709756,
+    "spy": 1.2689077540678833
+   },
+   {
+    "date": "2026-09-11",
+    "company": 2.1163179757876662,
+    "spy": 1.2543340682121058
+   },
+   {
+    "date": "2026-09-18",
+    "company": 2.0915498874654057,
+    "spy": 1.2531712245603068
+   },
+   {
+    "date": "2026-09-25",
+    "company": 2.124100006953342,
+    "spy": 1.2690643062799232
+   },
+   {
+    "date": "2026-10-02",
+    "company": 2.1857354364358677,
+    "spy": 1.2662509912637172
+   },
+   {
+    "date": "2026-10-09",
+    "company": 2.069522332209383,
+    "spy": 1.2809430693802342
+   },
+   {
+    "date": "2026-10-16",
+    "company": 1.8892953284932361,
+    "spy": 1.2557378128033432
+   },
+   {
+    "date": "2026-10-23",
+    "company": 1.7761588791479301,
+    "spy": 1.2503413418667018
+   },
+   {
+    "date": "2026-10-30",
+    "company": 1.6138771029644703,
+    "spy": 1.2433490251887926
+   },
+   {
+    "date": "2026-11-06",
+    "company": 1.4477080274563268,
+    "spy": 1.2097365591220943
+   },
+   {
+    "date": "2026-11-13",
+    "company": 1.555438067548455,
+    "spy": 1.2411279758477156
+   },
+   {
+    "date": "2026-11-20",
+    "company": 1.3228479912882203,
+    "spy": 1.13491057731857
+   },
+   {
+    "date": "2026-11-30",
+    "company": 1.4830825135077368,
+    "spy": 1.2058373225185504
+   },
+   {
+    "date": "2026-12-07",
+    "company": 1.4608211760703276,
+    "spy": 1.1864563185864003
+   },
+   {
+    "date": "2026-12-10",
+    "company": 1.3740307657298874,
+    "spy": 1.1574340665668548
+   }
+  ]
+ },
+ "events": {
+  "since": "2025-12-10",
+  "items": [
+   {
+    "filed": "2026-11-04",
+    "form": "10-Q",
+    "report_date": "2026-09-30",
+    "items": [],
+    "plain": "Quarterly report for the period ended 2026-09-30",
+    "topic": null,
+    "accession": "0000018230-26-000057",
+    "url": "https://www.sec.gov/Archives/edgar/data/18230/000001823026000057/cat-20260930.htm"
+   },
+   {
+    "filed": "2026-10-29",
+    "form": "8-K",
+    "report_date": "2026-10-29",
+    "items": [
+     {
+      "code": "2.02",
+      "name": "Quarterly or annual results released"
+     },
+     {
+      "code": "7.01",
+      "name": "Regulation FD disclosure"
+     },
+     {
+      "code": "9.01",
+      "name": "Financial statements and exhibits"
+     }
+    ],
+    "plain": "Quarterly or annual results released; Regulation FD disclosure",
+    "topic": "earnings",
+    "accession": "0000018230-26-000052",
+    "url": "https://www.sec.gov/Archives/edgar/data/18230/000001823026000052/cat-20261029.htm"
+   },
+   {
+    "filed": "2026-10-15",
+    "form": "8-K",
+    "report_date": "2026-10-14",
+    "items": [
+     {
+      "code": "5.02",
+      "name": "Officer or director change, or executive pay"
+     },
+     {
+      "code": "8.01",
+      "name": "Other event"
+     },
+     {
+      "code": "9.01",
+      "name": "Financial statements and exhibits"
+     }
+    ],
+    "plain": "Officer or director change, or executive pay; Other event",
+    "topic": "management",
+    "accession": "0001104659-26-116198",
+    "url": "https://www.sec.gov/Archives/edgar/data/18230/000110465926116198/tm2627668d1_8k.htm"
+   },
+   {
+    "filed": "2026-09-01",
+    "form": "8-K",
+    "report_date": "2026-08-27",
+    "items": [
+     {
+      "code": "1.01",
+      "name": "Material agreement entered"
+     },
+     {
+      "code": "2.03",
+      "name": "New direct financial obligation"
+     },
+     {
+      "code": "9.01",
+      "name": "Financial statements and exhibits"
+     }
+    ],
+    "plain": "Material agreement entered; New direct financial obligation",
+    "topic": "deal",
+    "accession": "0001104659-26-104197",
+    "url": "https://www.sec.gov/Archives/edgar/data/18230/000110465926104197/tm2624321d1_8k.htm"
+   },
+   {
+    "filed": "2026-08-05",
+    "form": "10-Q",
+    "report_date": "2026-06-30",
+    "items": [],
+    "plain": "Quarterly report for the period ended 2026-06-30",
+    "topic": null,
+    "accession": "0000018230-26-000046",
+    "url": "https://www.sec.gov/Archives/edgar/data/18230/000001823026000046/cat-20260630.htm"
+   },
+   {
+    "filed": "2026-08-04",
+    "form": "8-K",
+    "report_date": "2026-08-04",
+    "items": [
+     {
+      "code": "2.02",
+      "name": "Quarterly or annual results released"
+     },
+     {
+      "code": "7.01",
+      "name": "Regulation FD disclosure"
+     },
+     {
+      "code": "9.01",
+      "name": "Financial statements and exhibits"
+     }
+    ],
+    "plain": "Quarterly or annual results released; Regulation FD disclosure",
+    "topic": "earnings",
+    "accession": "0000018230-26-000040",
+    "url": "https://www.sec.gov/Archives/edgar/data/18230/000001823026000040/cat-20260804.htm"
+   },
+   {
+    "filed": "2026-06-11",
+    "form": "8-K",
+    "report_date": "2026-06-10",
+    "items": [
+     {
+      "code": "5.07",
+      "name": "Shareholder vote results"
+     },
+     {
+      "code": "7.01",
+      "name": "Regulation FD disclosure"
+     },
+     {
+      "code": "9.01",
+      "name": "Financial statements and exhibits"
+     }
+    ],
+    "plain": "Shareholder vote results; Regulation FD disclosure",
+    "topic": "governance",
+    "accession": "0001104659-26-072929",
+    "url": "https://www.sec.gov/Archives/edgar/data/18230/000110465926072929/tm2617177d1_8k.htm"
+   },
+   {
+    "filed": "2026-05-06",
+    "form": "10-Q",
+    "report_date": "2026-03-31",
+    "items": [],
+    "plain": "Quarterly report for the period ended 2026-03-31",
+    "topic": null,
+    "accession": "0000018230-26-000021",
+    "url": "https://www.sec.gov/Archives/edgar/data/18230/000001823026000021/cat-20260331.htm"
+   },
+   {
+    "filed": "2026-04-30",
+    "form": "8-K",
+    "report_date": "2026-04-30",
+    "items": [
+     {
+      "code": "2.02",
+      "name": "Quarterly or annual results released"
+     },
+     {
+      "code": "7.01",
+      "name": "Regulation FD disclosure"
+     },
+     {
+      "code": "9.01",
+      "name": "Financial statements and exhibits"
+     }
+    ],
+    "plain": "Quarterly or annual results released; Regulation FD disclosure",
+    "topic": "earnings",
+    "accession": "0000018230-26-000017",
+    "url": "https://www.sec.gov/Archives/edgar/data/18230/000001823026000017/cat-20260430.htm"
+   },
+   {
+    "filed": "2026-04-13",
+    "form": "8-K",
+    "report_date": "2026-04-07",
+    "items": [
+     {
+      "code": "8.01",
+      "name": "Other event"
+     },
+     {
+      "code": "9.01",
+      "name": "Financial statements and exhibits"
+     }
+    ],
+    "plain": "Other event",
+    "topic": null,
+    "accession": "0001104659-26-042621",
+    "url": "https://www.sec.gov/Archives/edgar/data/18230/000110465926042621/tm2611571d2_8k.htm"
+   },
+   {
+    "filed": "2026-04-10",
+    "form": "8-K",
+    "report_date": "2026-04-07",
+    "items": [
+     {
+      "code": "5.02",
+      "name": "Officer or director change, or executive pay"
+     },
+     {
+      "code": "9.01",
+      "name": "Financial statements and exhibits"
+     }
+    ],
+    "plain": "Officer or director change, or executive pay",
+    "topic": "management",
+    "accession": "0001104659-26-042062",
+    "url": "https://www.sec.gov/Archives/edgar/data/18230/000110465926042062/tm2611571d1_8k.htm"
+   },
+   {
+    "filed": "2026-03-26",
+    "form": "8-K",
+    "report_date": "2026-03-26",
+    "items": [
+     {
+      "code": "8.01",
+      "name": "Other event"
+     }
+    ],
+    "plain": "Other event",
+    "topic": null,
+    "accession": "0000018230-26-000013",
+    "url": "https://www.sec.gov/Archives/edgar/data/18230/000001823026000013/cat-20260326.htm"
+   },
+   {
+    "filed": "2026-02-13",
+    "form": "10-K",
+    "report_date": "2025-12-31",
+    "items": [],
+    "plain": "Annual report for the period ended 2025-12-31",
+    "topic": null,
+    "accession": "0000018230-26-000008",
+    "url": "https://www.sec.gov/Archives/edgar/data/18230/000001823026000008/cat-20251231.htm"
+   },
+   {
+    "filed": "2026-01-29",
+    "form": "8-K",
+    "report_date": "2026-01-29",
+    "items": [
+     {
+      "code": "2.02",
+      "name": "Quarterly or annual results released"
+     },
+     {
+      "code": "7.01",
+      "name": "Regulation FD disclosure"
+     },
+     {
+      "code": "9.01",
+      "name": "Financial statements and exhibits"
+     }
+    ],
+    "plain": "Quarterly or annual results released; Regulation FD disclosure",
+    "topic": "earnings",
+    "accession": "0000018230-26-000003",
+    "url": "https://www.sec.gov/Archives/edgar/data/18230/000001823026000003/cat-20260129.htm"
+   },
+   {
+    "filed": "2026-01-06",
+    "form": "8-K",
+    "report_date": "2026-01-06",
+    "items": [
+     {
+      "code": "5.02",
+      "name": "Officer or director change, or executive pay"
+     },
+     {
+      "code": "5.03",
+      "name": "Charter or bylaw amendment; fiscal year change"
+     },
+     {
+      "code": "9.01",
+      "name": "Financial statements and exhibits"
+     }
+    ],
+    "plain": "Officer or director change, or executive pay; Charter or bylaw amendment; fiscal year change",
+    "topic": "management",
+    "accession": "0001104659-26-001346",
+    "url": "https://www.sec.gov/Archives/edgar/data/18230/000110465926001346/tm261912d1_8k.htm"
+   }
+  ],
+  "source": "companies/sources/CAT/submissions.json"
+ },
+ "insiders": {
+  "since": "2025-12-10",
+  "status": "unavailable",
+  "reason": "40 of 40 Form 4 filings not read: HTTP 403 from www.sec.gov",
+  "transactions": [],
+  "amendments_not_read": false,
+  "buy_value": null,
+  "sell_value": null
+ },
+ "summary": {
+  "status": "unavailable",
+  "reason": "10-K not read: HTTP 403 from www.sec.gov",
+  "sentences": [],
+  "refused": [],
+  "paragraphs": {},
+  "source": {
+   "form": "10-K",
+   "filed": "2026-02-13",
+   "accession": "0000018230-26-000008",
+   "url": "https://www.sec.gov/Archives/edgar/data/18230/000001823026000008/cat-20251231.htm",
+   "file": null
+  },
+  "prompt_version": "v1"
+ },
+ "unknown": [],
+ "trace": {
+  "price.close": {
+   "k": "close",
+   "symbol": "CAT",
+   "date": "2026-12-10"
+  },
+  "valuation.shares_outstanding": {
+   "k": "parquet",
+   "file": "fundamentals/shares.parquet",
+   "ticker": "CAT",
+   "end": "2026-09-30",
+   "filed": "2026-11-04",
+   "tag": "EntityCommonStockSharesOutstanding"
+  },
+  "valuation.split_multiplier": {
+   "k": "split_mult",
+   "ticker": "CAT",
+   "after": "2026-09-30"
+  },
+  "valuation.market_cap": {
+   "k": "op",
+   "op": "mul",
+   "in": [
+    {
+     "k": "parquet",
+     "file": "fundamentals/shares.parquet",
+     "ticker": "CAT",
+     "end": "2026-09-30",
+     "filed": "2026-11-04",
+     "tag": "EntityCommonStockSharesOutstanding"
+    },
+    {
+     "k": "split_mult",
+     "ticker": "CAT",
+     "after": "2026-09-30"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-12-10"
+    }
+   ]
+  },
+  "valuation.fy_net_income": {
+   "k": "parquet",
+   "file": "fundamentals/ni.parquet",
+   "ticker": "CAT",
+   "end": "2025-12-31",
+   "filed": "2026-02-13",
+   "tag": "ProfitLoss"
+  },
+  "valuation.pe": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "op",
+     "op": "mul",
+     "in": [
+      {
+       "k": "parquet",
+       "file": "fundamentals/shares.parquet",
+       "ticker": "CAT",
+       "end": "2026-09-30",
+       "filed": "2026-11-04",
+       "tag": "EntityCommonStockSharesOutstanding"
+      },
+      {
+       "k": "split_mult",
+       "ticker": "CAT",
+       "after": "2026-09-30"
+      },
+      {
+       "k": "close",
+       "symbol": "CAT",
+       "date": "2026-12-10"
+      }
+     ]
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/ni.parquet",
+     "ticker": "CAT",
+     "end": "2025-12-31",
+     "filed": "2026-02-13",
+     "tag": "ProfitLoss"
+    }
+   ]
+  },
+  "valuation.fy_operating_cash_flow": {
+   "k": "parquet",
+   "file": "fundamentals/cfo.parquet",
+   "ticker": "CAT",
+   "end": "2025-12-31",
+   "filed": "2026-02-13",
+   "tag": "NetCashProvidedByUsedInOperatingActivities"
+  },
+  "valuation.pcf": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "op",
+     "op": "mul",
+     "in": [
+      {
+       "k": "parquet",
+       "file": "fundamentals/shares.parquet",
+       "ticker": "CAT",
+       "end": "2026-09-30",
+       "filed": "2026-11-04",
+       "tag": "EntityCommonStockSharesOutstanding"
+      },
+      {
+       "k": "split_mult",
+       "ticker": "CAT",
+       "after": "2026-09-30"
+      },
+      {
+       "k": "close",
+       "symbol": "CAT",
+       "date": "2026-12-10"
+      }
+     ]
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/cfo.parquet",
+     "ticker": "CAT",
+     "end": "2025-12-31",
+     "filed": "2026-02-13",
+     "tag": "NetCashProvidedByUsedInOperatingActivities"
+    }
+   ]
+  },
+  "financials.annual.0.net_income": {
+   "k": "parquet",
+   "file": "fundamentals/ni.parquet",
+   "ticker": "CAT",
+   "end": "2021-12-31",
+   "filed": "2022-02-16",
+   "tag": "ProfitLoss"
+  },
+  "financials.annual.0.revenue": {
+   "k": "op",
+   "op": "sum",
+   "in": [
+    {
+     "k": "parquet",
+     "file": "fundamentals/revenue.parquet",
+     "ticker": "CAT",
+     "end": "2021-03-31",
+     "filed": "2021-05-05",
+     "tag": "Revenues"
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/revenue.parquet",
+     "ticker": "CAT",
+     "end": "2021-06-30",
+     "filed": "2021-08-04",
+     "tag": "Revenues"
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/revenue.parquet",
+     "ticker": "CAT",
+     "end": "2021-09-30",
+     "filed": "2021-11-03",
+     "tag": "Revenues"
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/revenue.parquet",
+     "ticker": "CAT",
+     "end": "2021-12-31",
+     "filed": "2022-02-16",
+     "tag": "Revenues:q4"
+    }
+   ]
+  },
+  "financials.annual.0.operating_cash_flow": {
+   "k": "parquet",
+   "file": "fundamentals/cfo.parquet",
+   "ticker": "CAT",
+   "end": "2021-12-31",
+   "filed": "2022-02-16",
+   "tag": "NetCashProvidedByUsedInOperatingActivities"
+  },
+  "financials.annual.0.cash_minus_net_income": {
+   "k": "op",
+   "op": "sub",
+   "in": [
+    {
+     "k": "parquet",
+     "file": "fundamentals/cfo.parquet",
+     "ticker": "CAT",
+     "end": "2021-12-31",
+     "filed": "2022-02-16",
+     "tag": "NetCashProvidedByUsedInOperatingActivities"
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/ni.parquet",
+     "ticker": "CAT",
+     "end": "2021-12-31",
+     "filed": "2022-02-16",
+     "tag": "ProfitLoss"
+    }
+   ]
+  },
+  "financials.annual.0.net_margin": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "parquet",
+     "file": "fundamentals/ni.parquet",
+     "ticker": "CAT",
+     "end": "2021-12-31",
+     "filed": "2022-02-16",
+     "tag": "ProfitLoss"
+    },
+    {
+     "k": "op",
+     "op": "sum",
+     "in": [
+      {
+       "k": "parquet",
+       "file": "fundamentals/revenue.parquet",
+       "ticker": "CAT",
+       "end": "2021-03-31",
+       "filed": "2021-05-05",
+       "tag": "Revenues"
+      },
+      {
+       "k": "parquet",
+       "file": "fundamentals/revenue.parquet",
+       "ticker": "CAT",
+       "end": "2021-06-30",
+       "filed": "2021-08-04",
+       "tag": "Revenues"
+      },
+      {
+       "k": "parquet",
+       "file": "fundamentals/revenue.parquet",
+       "ticker": "CAT",
+       "end": "2021-09-30",
+       "filed": "2021-11-03",
+       "tag": "Revenues"
+      },
+      {
+       "k": "parquet",
+       "file": "fundamentals/revenue.parquet",
+       "ticker": "CAT",
+       "end": "2021-12-31",
+       "filed": "2022-02-16",
+       "tag": "Revenues:q4"
+      }
+     ]
+    }
+   ]
+  },
+  "financials.annual.1.net_income": {
+   "k": "parquet",
+   "file": "fundamentals/ni.parquet",
+   "ticker": "CAT",
+   "end": "2022-12-31",
+   "filed": "2023-02-15",
+   "tag": "ProfitLoss"
+  },
+  "financials.annual.1.revenue": {
+   "k": "op",
+   "op": "sum",
+   "in": [
+    {
+     "k": "parquet",
+     "file": "fundamentals/revenue.parquet",
+     "ticker": "CAT",
+     "end": "2022-03-31",
+     "filed": "2022-05-04",
+     "tag": "Revenues"
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/revenue.parquet",
+     "ticker": "CAT",
+     "end": "2022-06-30",
+     "filed": "2022-08-03",
+     "tag": "Revenues"
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/revenue.parquet",
+     "ticker": "CAT",
+     "end": "2022-09-30",
+     "filed": "2022-11-02",
+     "tag": "Revenues"
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/revenue.parquet",
+     "ticker": "CAT",
+     "end": "2022-12-31",
+     "filed": "2023-02-15",
+     "tag": "Revenues:q4"
+    }
+   ]
+  },
+  "financials.annual.1.operating_cash_flow": {
+   "k": "parquet",
+   "file": "fundamentals/cfo.parquet",
+   "ticker": "CAT",
+   "end": "2022-12-31",
+   "filed": "2023-02-15",
+   "tag": "NetCashProvidedByUsedInOperatingActivities"
+  },
+  "financials.annual.1.cash_minus_net_income": {
+   "k": "op",
+   "op": "sub",
+   "in": [
+    {
+     "k": "parquet",
+     "file": "fundamentals/cfo.parquet",
+     "ticker": "CAT",
+     "end": "2022-12-31",
+     "filed": "2023-02-15",
+     "tag": "NetCashProvidedByUsedInOperatingActivities"
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/ni.parquet",
+     "ticker": "CAT",
+     "end": "2022-12-31",
+     "filed": "2023-02-15",
+     "tag": "ProfitLoss"
+    }
+   ]
+  },
+  "financials.annual.1.net_margin": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "parquet",
+     "file": "fundamentals/ni.parquet",
+     "ticker": "CAT",
+     "end": "2022-12-31",
+     "filed": "2023-02-15",
+     "tag": "ProfitLoss"
+    },
+    {
+     "k": "op",
+     "op": "sum",
+     "in": [
+      {
+       "k": "parquet",
+       "file": "fundamentals/revenue.parquet",
+       "ticker": "CAT",
+       "end": "2022-03-31",
+       "filed": "2022-05-04",
+       "tag": "Revenues"
+      },
+      {
+       "k": "parquet",
+       "file": "fundamentals/revenue.parquet",
+       "ticker": "CAT",
+       "end": "2022-06-30",
+       "filed": "2022-08-03",
+       "tag": "Revenues"
+      },
+      {
+       "k": "parquet",
+       "file": "fundamentals/revenue.parquet",
+       "ticker": "CAT",
+       "end": "2022-09-30",
+       "filed": "2022-11-02",
+       "tag": "Revenues"
+      },
+      {
+       "k": "parquet",
+       "file": "fundamentals/revenue.parquet",
+       "ticker": "CAT",
+       "end": "2022-12-31",
+       "filed": "2023-02-15",
+       "tag": "Revenues:q4"
+      }
+     ]
+    }
+   ]
+  },
+  "financials.annual.2.net_income": {
+   "k": "parquet",
+   "file": "fundamentals/ni.parquet",
+   "ticker": "CAT",
+   "end": "2023-12-31",
+   "filed": "2024-02-16",
+   "tag": "ProfitLoss"
+  },
+  "financials.annual.2.revenue": {
+   "k": "op",
+   "op": "sum",
+   "in": [
+    {
+     "k": "parquet",
+     "file": "fundamentals/revenue.parquet",
+     "ticker": "CAT",
+     "end": "2023-03-31",
+     "filed": "2023-05-03",
+     "tag": "Revenues"
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/revenue.parquet",
+     "ticker": "CAT",
+     "end": "2023-06-30",
+     "filed": "2023-08-02",
+     "tag": "Revenues"
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/revenue.parquet",
+     "ticker": "CAT",
+     "end": "2023-09-30",
+     "filed": "2023-11-01",
+     "tag": "Revenues"
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/revenue.parquet",
+     "ticker": "CAT",
+     "end": "2023-12-31",
+     "filed": "2024-02-16",
+     "tag": "Revenues:q4"
+    }
+   ]
+  },
+  "financials.annual.2.operating_cash_flow": {
+   "k": "parquet",
+   "file": "fundamentals/cfo.parquet",
+   "ticker": "CAT",
+   "end": "2023-12-31",
+   "filed": "2024-02-16",
+   "tag": "NetCashProvidedByUsedInOperatingActivities"
+  },
+  "financials.annual.2.cash_minus_net_income": {
+   "k": "op",
+   "op": "sub",
+   "in": [
+    {
+     "k": "parquet",
+     "file": "fundamentals/cfo.parquet",
+     "ticker": "CAT",
+     "end": "2023-12-31",
+     "filed": "2024-02-16",
+     "tag": "NetCashProvidedByUsedInOperatingActivities"
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/ni.parquet",
+     "ticker": "CAT",
+     "end": "2023-12-31",
+     "filed": "2024-02-16",
+     "tag": "ProfitLoss"
+    }
+   ]
+  },
+  "financials.annual.2.net_margin": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "parquet",
+     "file": "fundamentals/ni.parquet",
+     "ticker": "CAT",
+     "end": "2023-12-31",
+     "filed": "2024-02-16",
+     "tag": "ProfitLoss"
+    },
+    {
+     "k": "op",
+     "op": "sum",
+     "in": [
+      {
+       "k": "parquet",
+       "file": "fundamentals/revenue.parquet",
+       "ticker": "CAT",
+       "end": "2023-03-31",
+       "filed": "2023-05-03",
+       "tag": "Revenues"
+      },
+      {
+       "k": "parquet",
+       "file": "fundamentals/revenue.parquet",
+       "ticker": "CAT",
+       "end": "2023-06-30",
+       "filed": "2023-08-02",
+       "tag": "Revenues"
+      },
+      {
+       "k": "parquet",
+       "file": "fundamentals/revenue.parquet",
+       "ticker": "CAT",
+       "end": "2023-09-30",
+       "filed": "2023-11-01",
+       "tag": "Revenues"
+      },
+      {
+       "k": "parquet",
+       "file": "fundamentals/revenue.parquet",
+       "ticker": "CAT",
+       "end": "2023-12-31",
+       "filed": "2024-02-16",
+       "tag": "Revenues:q4"
+      }
+     ]
+    }
+   ]
+  },
+  "financials.annual.3.net_income": {
+   "k": "parquet",
+   "file": "fundamentals/ni.parquet",
+   "ticker": "CAT",
+   "end": "2024-12-31",
+   "filed": "2025-02-14",
+   "tag": "ProfitLoss"
+  },
+  "financials.annual.3.revenue": {
+   "k": "op",
+   "op": "sum",
+   "in": [
+    {
+     "k": "parquet",
+     "file": "fundamentals/revenue.parquet",
+     "ticker": "CAT",
+     "end": "2024-03-31",
+     "filed": "2024-05-01",
+     "tag": "Revenues"
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/revenue.parquet",
+     "ticker": "CAT",
+     "end": "2024-06-30",
+     "filed": "2024-08-07",
+     "tag": "Revenues"
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/revenue.parquet",
+     "ticker": "CAT",
+     "end": "2024-09-30",
+     "filed": "2024-11-06",
+     "tag": "Revenues"
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/revenue.parquet",
+     "ticker": "CAT",
+     "end": "2024-12-31",
+     "filed": "2026-03-26",
+     "tag": "Revenues"
+    }
+   ]
+  },
+  "financials.annual.3.operating_cash_flow": {
+   "k": "parquet",
+   "file": "fundamentals/cfo.parquet",
+   "ticker": "CAT",
+   "end": "2024-12-31",
+   "filed": "2025-02-14",
+   "tag": "NetCashProvidedByUsedInOperatingActivities"
+  },
+  "financials.annual.3.cash_minus_net_income": {
+   "k": "op",
+   "op": "sub",
+   "in": [
+    {
+     "k": "parquet",
+     "file": "fundamentals/cfo.parquet",
+     "ticker": "CAT",
+     "end": "2024-12-31",
+     "filed": "2025-02-14",
+     "tag": "NetCashProvidedByUsedInOperatingActivities"
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/ni.parquet",
+     "ticker": "CAT",
+     "end": "2024-12-31",
+     "filed": "2025-02-14",
+     "tag": "ProfitLoss"
+    }
+   ]
+  },
+  "financials.annual.3.net_margin": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "parquet",
+     "file": "fundamentals/ni.parquet",
+     "ticker": "CAT",
+     "end": "2024-12-31",
+     "filed": "2025-02-14",
+     "tag": "ProfitLoss"
+    },
+    {
+     "k": "op",
+     "op": "sum",
+     "in": [
+      {
+       "k": "parquet",
+       "file": "fundamentals/revenue.parquet",
+       "ticker": "CAT",
+       "end": "2024-03-31",
+       "filed": "2024-05-01",
+       "tag": "Revenues"
+      },
+      {
+       "k": "parquet",
+       "file": "fundamentals/revenue.parquet",
+       "ticker": "CAT",
+       "end": "2024-06-30",
+       "filed": "2024-08-07",
+       "tag": "Revenues"
+      },
+      {
+       "k": "parquet",
+       "file": "fundamentals/revenue.parquet",
+       "ticker": "CAT",
+       "end": "2024-09-30",
+       "filed": "2024-11-06",
+       "tag": "Revenues"
+      },
+      {
+       "k": "parquet",
+       "file": "fundamentals/revenue.parquet",
+       "ticker": "CAT",
+       "end": "2024-12-31",
+       "filed": "2026-03-26",
+       "tag": "Revenues"
+      }
+     ]
+    }
+   ]
+  },
+  "financials.annual.4.net_income": {
+   "k": "parquet",
+   "file": "fundamentals/ni.parquet",
+   "ticker": "CAT",
+   "end": "2025-12-31",
+   "filed": "2026-02-13",
+   "tag": "ProfitLoss"
+  },
+  "financials.annual.4.revenue": {
+   "k": "op",
+   "op": "sum",
+   "in": [
+    {
+     "k": "parquet",
+     "file": "fundamentals/revenue.parquet",
+     "ticker": "CAT",
+     "end": "2025-03-31",
+     "filed": "2025-05-07",
+     "tag": "Revenues"
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/revenue.parquet",
+     "ticker": "CAT",
+     "end": "2025-06-30",
+     "filed": "2025-08-06",
+     "tag": "Revenues"
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/revenue.parquet",
+     "ticker": "CAT",
+     "end": "2025-09-30",
+     "filed": "2025-11-03",
+     "tag": "Revenues"
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/revenue.parquet",
+     "ticker": "CAT",
+     "end": "2025-12-31",
+     "filed": "2026-03-26",
+     "tag": "Revenues"
+    }
+   ]
+  },
+  "financials.annual.4.operating_cash_flow": {
+   "k": "parquet",
+   "file": "fundamentals/cfo.parquet",
+   "ticker": "CAT",
+   "end": "2025-12-31",
+   "filed": "2026-02-13",
+   "tag": "NetCashProvidedByUsedInOperatingActivities"
+  },
+  "financials.annual.4.cash_minus_net_income": {
+   "k": "op",
+   "op": "sub",
+   "in": [
+    {
+     "k": "parquet",
+     "file": "fundamentals/cfo.parquet",
+     "ticker": "CAT",
+     "end": "2025-12-31",
+     "filed": "2026-02-13",
+     "tag": "NetCashProvidedByUsedInOperatingActivities"
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/ni.parquet",
+     "ticker": "CAT",
+     "end": "2025-12-31",
+     "filed": "2026-02-13",
+     "tag": "ProfitLoss"
+    }
+   ]
+  },
+  "financials.annual.4.net_margin": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "parquet",
+     "file": "fundamentals/ni.parquet",
+     "ticker": "CAT",
+     "end": "2025-12-31",
+     "filed": "2026-02-13",
+     "tag": "ProfitLoss"
+    },
+    {
+     "k": "op",
+     "op": "sum",
+     "in": [
+      {
+       "k": "parquet",
+       "file": "fundamentals/revenue.parquet",
+       "ticker": "CAT",
+       "end": "2025-03-31",
+       "filed": "2025-05-07",
+       "tag": "Revenues"
+      },
+      {
+       "k": "parquet",
+       "file": "fundamentals/revenue.parquet",
+       "ticker": "CAT",
+       "end": "2025-06-30",
+       "filed": "2025-08-06",
+       "tag": "Revenues"
+      },
+      {
+       "k": "parquet",
+       "file": "fundamentals/revenue.parquet",
+       "ticker": "CAT",
+       "end": "2025-09-30",
+       "filed": "2025-11-03",
+       "tag": "Revenues"
+      },
+      {
+       "k": "parquet",
+       "file": "fundamentals/revenue.parquet",
+       "ticker": "CAT",
+       "end": "2025-12-31",
+       "filed": "2026-03-26",
+       "tag": "Revenues"
+      }
+     ]
+    }
+   ]
+  },
+  "financials.latest_quarter.revenue": {
+   "k": "parquet",
+   "file": "fundamentals/revenue.parquet",
+   "ticker": "CAT",
+   "end": "2026-09-30",
+   "filed": "2026-11-04",
+   "tag": "Revenues"
+  },
+  "financials.latest_quarter.revenue_yoy": {
+   "k": "op",
+   "op": "pct",
+   "in": [
+    {
+     "k": "parquet",
+     "file": "fundamentals/revenue.parquet",
+     "ticker": "CAT",
+     "end": "2026-09-30",
+     "filed": "2026-11-04",
+     "tag": "Revenues"
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/revenue.parquet",
+     "ticker": "CAT",
+     "end": "2025-09-30",
+     "filed": "2025-11-03",
+     "tag": "Revenues"
+    }
+   ]
+  },
+  "peers.members.0.market_cap": {
+   "k": "op",
+   "op": "mul",
+   "in": [
+    {
+     "k": "parquet",
+     "file": "fundamentals/shares.parquet",
+     "ticker": "CNH",
+     "end": "2026-09-30",
+     "filed": "2026-11-09",
+     "tag": "EntityCommonStockSharesOutstanding"
+    },
+    {
+     "k": "split_mult",
+     "ticker": "CNH",
+     "after": "2026-09-30"
+    },
+    {
+     "k": "close",
+     "symbol": "CNH",
+     "date": "2026-12-10"
+    }
+   ]
+  },
+  "peers.members.0.pe": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "op",
+     "op": "mul",
+     "in": [
+      {
+       "k": "parquet",
+       "file": "fundamentals/shares.parquet",
+       "ticker": "CNH",
+       "end": "2026-09-30",
+       "filed": "2026-11-09",
+       "tag": "EntityCommonStockSharesOutstanding"
+      },
+      {
+       "k": "split_mult",
+       "ticker": "CNH",
+       "after": "2026-09-30"
+      },
+      {
+       "k": "close",
+       "symbol": "CNH",
+       "date": "2026-12-10"
+      }
+     ]
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/ni.parquet",
+     "ticker": "CNH",
+     "end": "2025-12-31",
+     "filed": "2026-02-26",
+     "tag": "NetIncomeLoss"
+    }
+   ]
+  },
+  "peers.members.1.market_cap": {
+   "k": "op",
+   "op": "mul",
+   "in": [
+    {
+     "k": "parquet",
+     "file": "fundamentals/shares.parquet",
+     "ticker": "BKR",
+     "end": "2026-10-26",
+     "filed": "2026-10-28",
+     "tag": "EntityCommonStockSharesOutstanding"
+    },
+    {
+     "k": "split_mult",
+     "ticker": "BKR",
+     "after": "2026-10-26"
+    },
+    {
+     "k": "close",
+     "symbol": "BKR",
+     "date": "2026-12-10"
+    }
+   ]
+  },
+  "peers.members.1.pe": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "op",
+     "op": "mul",
+     "in": [
+      {
+       "k": "parquet",
+       "file": "fundamentals/shares.parquet",
+       "ticker": "BKR",
+       "end": "2026-10-26",
+       "filed": "2026-10-28",
+       "tag": "EntityCommonStockSharesOutstanding"
+      },
+      {
+       "k": "split_mult",
+       "ticker": "BKR",
+       "after": "2026-10-26"
+      },
+      {
+       "k": "close",
+       "symbol": "BKR",
+       "date": "2026-12-10"
+      }
+     ]
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/ni.parquet",
+     "ticker": "BKR",
+     "end": "2025-12-31",
+     "filed": "2026-02-05",
+     "tag": "NetIncomeLoss"
+    }
+   ]
+  },
+  "peers.members.2.market_cap": {
+   "k": "op",
+   "op": "mul",
+   "in": [
+    {
+     "k": "parquet",
+     "file": "fundamentals/shares.parquet",
+     "ticker": "DOV",
+     "end": "2026-10-16",
+     "filed": "2026-10-22",
+     "tag": "EntityCommonStockSharesOutstanding"
+    },
+    {
+     "k": "split_mult",
+     "ticker": "DOV",
+     "after": "2026-10-16"
+    },
+    {
+     "k": "close",
+     "symbol": "DOV",
+     "date": "2026-12-10"
+    }
+   ]
+  },
+  "peers.members.2.pe": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "op",
+     "op": "mul",
+     "in": [
+      {
+       "k": "parquet",
+       "file": "fundamentals/shares.parquet",
+       "ticker": "DOV",
+       "end": "2026-10-16",
+       "filed": "2026-10-22",
+       "tag": "EntityCommonStockSharesOutstanding"
+      },
+      {
+       "k": "split_mult",
+       "ticker": "DOV",
+       "after": "2026-10-16"
+      },
+      {
+       "k": "close",
+       "symbol": "DOV",
+       "date": "2026-12-10"
+      }
+     ]
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/ni.parquet",
+     "ticker": "DOV",
+     "end": "2025-12-31",
+     "filed": "2026-02-13",
+     "tag": "NetIncomeLoss"
+    }
+   ]
+  },
+  "peers.members.3.market_cap": {
+   "k": "op",
+   "op": "mul",
+   "in": [
+    {
+     "k": "parquet",
+     "file": "fundamentals/shares.parquet",
+     "ticker": "FTI",
+     "end": "2026-10-27",
+     "filed": "2026-10-29",
+     "tag": "EntityCommonStockSharesOutstanding"
+    },
+    {
+     "k": "split_mult",
+     "ticker": "FTI",
+     "after": "2026-10-27"
+    },
+    {
+     "k": "close",
+     "symbol": "FTI",
+     "date": "2026-12-10"
+    }
+   ]
+  },
+  "peers.members.3.pe": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "op",
+     "op": "mul",
+     "in": [
+      {
+       "k": "parquet",
+       "file": "fundamentals/shares.parquet",
+       "ticker": "FTI",
+       "end": "2026-10-27",
+       "filed": "2026-10-29",
+       "tag": "EntityCommonStockSharesOutstanding"
+      },
+      {
+       "k": "split_mult",
+       "ticker": "FTI",
+       "after": "2026-10-27"
+      },
+      {
+       "k": "close",
+       "symbol": "FTI",
+       "date": "2026-12-10"
+      }
+     ]
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/ni.parquet",
+     "ticker": "FTI",
+     "end": "2025-12-31",
+     "filed": "2026-02-19",
+     "tag": "NetIncomeLoss"
+    }
+   ]
+  },
+  "peers.members.4.market_cap": {
+   "k": "op",
+   "op": "mul",
+   "in": [
+    {
+     "k": "parquet",
+     "file": "fundamentals/shares.parquet",
+     "ticker": "DE",
+     "end": "2026-08-02",
+     "filed": "2026-08-27",
+     "tag": "EntityCommonStockSharesOutstanding"
+    },
+    {
+     "k": "split_mult",
+     "ticker": "DE",
+     "after": "2026-08-02"
+    },
+    {
+     "k": "close",
+     "symbol": "DE",
+     "date": "2026-12-10"
+    }
+   ]
+  },
+  "peers.members.4.pe": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "op",
+     "op": "mul",
+     "in": [
+      {
+       "k": "parquet",
+       "file": "fundamentals/shares.parquet",
+       "ticker": "DE",
+       "end": "2026-08-02",
+       "filed": "2026-08-27",
+       "tag": "EntityCommonStockSharesOutstanding"
+      },
+      {
+       "k": "split_mult",
+       "ticker": "DE",
+       "after": "2026-08-02"
+      },
+      {
+       "k": "close",
+       "symbol": "DE",
+       "date": "2026-12-10"
+      }
+     ]
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/ni.parquet",
+     "ticker": "DE",
+     "end": "2025-11-02",
+     "filed": "2025-12-18",
+     "tag": "NetIncomeLoss"
+    }
+   ]
+  },
+  "peers.members.5.market_cap": {
+   "k": "op",
+   "op": "mul",
+   "in": [
+    {
+     "k": "parquet",
+     "file": "fundamentals/shares.parquet",
+     "ticker": "LECO",
+     "end": "2026-09-30",
+     "filed": "2026-10-27",
+     "tag": "EntityCommonStockSharesOutstanding"
+    },
+    {
+     "k": "split_mult",
+     "ticker": "LECO",
+     "after": "2026-09-30"
+    },
+    {
+     "k": "close",
+     "symbol": "LECO",
+     "date": "2026-12-10"
+    }
+   ]
+  },
+  "peers.members.5.pe": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "op",
+     "op": "mul",
+     "in": [
+      {
+       "k": "parquet",
+       "file": "fundamentals/shares.parquet",
+       "ticker": "LECO",
+       "end": "2026-09-30",
+       "filed": "2026-10-27",
+       "tag": "EntityCommonStockSharesOutstanding"
+      },
+      {
+       "k": "split_mult",
+       "ticker": "LECO",
+       "after": "2026-09-30"
+      },
+      {
+       "k": "close",
+       "symbol": "LECO",
+       "date": "2026-12-10"
+      }
+     ]
+    },
+    {
+     "k": "parquet",
+     "file": "fundamentals/ni.parquet",
+     "ticker": "LECO",
+     "end": "2025-12-31",
+     "filed": "2026-02-25",
+     "tag": "NetIncomeLoss"
+    }
+   ]
+  },
+  "peers.median_pe": {
+   "k": "op",
+   "op": "median",
+   "in": [
+    {
+     "k": "op",
+     "op": "div",
+     "in": [
+      {
+       "k": "op",
+       "op": "mul",
+       "in": [
+        {
+         "k": "parquet",
+         "file": "fundamentals/shares.parquet",
+         "ticker": "CNH",
+         "end": "2026-09-30",
+         "filed": "2026-11-09",
+         "tag": "EntityCommonStockSharesOutstanding"
+        },
+        {
+         "k": "split_mult",
+         "ticker": "CNH",
+         "after": "2026-09-30"
+        },
+        {
+         "k": "close",
+         "symbol": "CNH",
+         "date": "2026-12-10"
+        }
+       ]
+      },
+      {
+       "k": "parquet",
+       "file": "fundamentals/ni.parquet",
+       "ticker": "CNH",
+       "end": "2025-12-31",
+       "filed": "2026-02-26",
+       "tag": "NetIncomeLoss"
+      }
+     ]
+    },
+    {
+     "k": "op",
+     "op": "div",
+     "in": [
+      {
+       "k": "op",
+       "op": "mul",
+       "in": [
+        {
+         "k": "parquet",
+         "file": "fundamentals/shares.parquet",
+         "ticker": "BKR",
+         "end": "2026-10-26",
+         "filed": "2026-10-28",
+         "tag": "EntityCommonStockSharesOutstanding"
+        },
+        {
+         "k": "split_mult",
+         "ticker": "BKR",
+         "after": "2026-10-26"
+        },
+        {
+         "k": "close",
+         "symbol": "BKR",
+         "date": "2026-12-10"
+        }
+       ]
+      },
+      {
+       "k": "parquet",
+       "file": "fundamentals/ni.parquet",
+       "ticker": "BKR",
+       "end": "2025-12-31",
+       "filed": "2026-02-05",
+       "tag": "NetIncomeLoss"
+      }
+     ]
+    },
+    {
+     "k": "op",
+     "op": "div",
+     "in": [
+      {
+       "k": "op",
+       "op": "mul",
+       "in": [
+        {
+         "k": "parquet",
+         "file": "fundamentals/shares.parquet",
+         "ticker": "DOV",
+         "end": "2026-10-16",
+         "filed": "2026-10-22",
+         "tag": "EntityCommonStockSharesOutstanding"
+        },
+        {
+         "k": "split_mult",
+         "ticker": "DOV",
+         "after": "2026-10-16"
+        },
+        {
+         "k": "close",
+         "symbol": "DOV",
+         "date": "2026-12-10"
+        }
+       ]
+      },
+      {
+       "k": "parquet",
+       "file": "fundamentals/ni.parquet",
+       "ticker": "DOV",
+       "end": "2025-12-31",
+       "filed": "2026-02-13",
+       "tag": "NetIncomeLoss"
+      }
+     ]
+    },
+    {
+     "k": "op",
+     "op": "div",
+     "in": [
+      {
+       "k": "op",
+       "op": "mul",
+       "in": [
+        {
+         "k": "parquet",
+         "file": "fundamentals/shares.parquet",
+         "ticker": "FTI",
+         "end": "2026-10-27",
+         "filed": "2026-10-29",
+         "tag": "EntityCommonStockSharesOutstanding"
+        },
+        {
+         "k": "split_mult",
+         "ticker": "FTI",
+         "after": "2026-10-27"
+        },
+        {
+         "k": "close",
+         "symbol": "FTI",
+         "date": "2026-12-10"
+        }
+       ]
+      },
+      {
+       "k": "parquet",
+       "file": "fundamentals/ni.parquet",
+       "ticker": "FTI",
+       "end": "2025-12-31",
+       "filed": "2026-02-19",
+       "tag": "NetIncomeLoss"
+      }
+     ]
+    },
+    {
+     "k": "op",
+     "op": "div",
+     "in": [
+      {
+       "k": "op",
+       "op": "mul",
+       "in": [
+        {
+         "k": "parquet",
+         "file": "fundamentals/shares.parquet",
+         "ticker": "DE",
+         "end": "2026-08-02",
+         "filed": "2026-08-27",
+         "tag": "EntityCommonStockSharesOutstanding"
+        },
+        {
+         "k": "split_mult",
+         "ticker": "DE",
+         "after": "2026-08-02"
+        },
+        {
+         "k": "close",
+         "symbol": "DE",
+         "date": "2026-12-10"
+        }
+       ]
+      },
+      {
+       "k": "parquet",
+       "file": "fundamentals/ni.parquet",
+       "ticker": "DE",
+       "end": "2025-11-02",
+       "filed": "2025-12-18",
+       "tag": "NetIncomeLoss"
+      }
+     ]
+    },
+    {
+     "k": "op",
+     "op": "div",
+     "in": [
+      {
+       "k": "op",
+       "op": "mul",
+       "in": [
+        {
+         "k": "parquet",
+         "file": "fundamentals/shares.parquet",
+         "ticker": "LECO",
+         "end": "2026-09-30",
+         "filed": "2026-10-27",
+         "tag": "EntityCommonStockSharesOutstanding"
+        },
+        {
+         "k": "split_mult",
+         "ticker": "LECO",
+         "after": "2026-09-30"
+        },
+        {
+         "k": "close",
+         "symbol": "LECO",
+         "date": "2026-12-10"
+        }
+       ]
+      },
+      {
+       "k": "parquet",
+       "file": "fundamentals/ni.parquet",
+       "ticker": "LECO",
+       "end": "2025-12-31",
+       "filed": "2026-02-25",
+       "tag": "NetIncomeLoss"
+      }
+     ]
+    }
+   ]
+  },
+  "peers.pe_vs_median": {
+   "k": "op",
+   "op": "pct",
+   "in": [
+    {
+     "k": "op",
+     "op": "div",
+     "in": [
+      {
+       "k": "op",
+       "op": "mul",
+       "in": [
+        {
+         "k": "parquet",
+         "file": "fundamentals/shares.parquet",
+         "ticker": "CAT",
+         "end": "2026-09-30",
+         "filed": "2026-11-04",
+         "tag": "EntityCommonStockSharesOutstanding"
+        },
+        {
+         "k": "split_mult",
+         "ticker": "CAT",
+         "after": "2026-09-30"
+        },
+        {
+         "k": "close",
+         "symbol": "CAT",
+         "date": "2026-12-10"
+        }
+       ]
+      },
+      {
+       "k": "parquet",
+       "file": "fundamentals/ni.parquet",
+       "ticker": "CAT",
+       "end": "2025-12-31",
+       "filed": "2026-02-13",
+       "tag": "ProfitLoss"
+      }
+     ]
+    },
+    {
+     "k": "op",
+     "op": "median",
+     "in": [
+      {
+       "k": "op",
+       "op": "div",
+       "in": [
+        {
+         "k": "op",
+         "op": "mul",
+         "in": [
+          {
+           "k": "parquet",
+           "file": "fundamentals/shares.parquet",
+           "ticker": "CNH",
+           "end": "2026-09-30",
+           "filed": "2026-11-09",
+           "tag": "EntityCommonStockSharesOutstanding"
+          },
+          {
+           "k": "split_mult",
+           "ticker": "CNH",
+           "after": "2026-09-30"
+          },
+          {
+           "k": "close",
+           "symbol": "CNH",
+           "date": "2026-12-10"
+          }
+         ]
+        },
+        {
+         "k": "parquet",
+         "file": "fundamentals/ni.parquet",
+         "ticker": "CNH",
+         "end": "2025-12-31",
+         "filed": "2026-02-26",
+         "tag": "NetIncomeLoss"
+        }
+       ]
+      },
+      {
+       "k": "op",
+       "op": "div",
+       "in": [
+        {
+         "k": "op",
+         "op": "mul",
+         "in": [
+          {
+           "k": "parquet",
+           "file": "fundamentals/shares.parquet",
+           "ticker": "BKR",
+           "end": "2026-10-26",
+           "filed": "2026-10-28",
+           "tag": "EntityCommonStockSharesOutstanding"
+          },
+          {
+           "k": "split_mult",
+           "ticker": "BKR",
+           "after": "2026-10-26"
+          },
+          {
+           "k": "close",
+           "symbol": "BKR",
+           "date": "2026-12-10"
+          }
+         ]
+        },
+        {
+         "k": "parquet",
+         "file": "fundamentals/ni.parquet",
+         "ticker": "BKR",
+         "end": "2025-12-31",
+         "filed": "2026-02-05",
+         "tag": "NetIncomeLoss"
+        }
+       ]
+      },
+      {
+       "k": "op",
+       "op": "div",
+       "in": [
+        {
+         "k": "op",
+         "op": "mul",
+         "in": [
+          {
+           "k": "parquet",
+           "file": "fundamentals/shares.parquet",
+           "ticker": "DOV",
+           "end": "2026-10-16",
+           "filed": "2026-10-22",
+           "tag": "EntityCommonStockSharesOutstanding"
+          },
+          {
+           "k": "split_mult",
+           "ticker": "DOV",
+           "after": "2026-10-16"
+          },
+          {
+           "k": "close",
+           "symbol": "DOV",
+           "date": "2026-12-10"
+          }
+         ]
+        },
+        {
+         "k": "parquet",
+         "file": "fundamentals/ni.parquet",
+         "ticker": "DOV",
+         "end": "2025-12-31",
+         "filed": "2026-02-13",
+         "tag": "NetIncomeLoss"
+        }
+       ]
+      },
+      {
+       "k": "op",
+       "op": "div",
+       "in": [
+        {
+         "k": "op",
+         "op": "mul",
+         "in": [
+          {
+           "k": "parquet",
+           "file": "fundamentals/shares.parquet",
+           "ticker": "FTI",
+           "end": "2026-10-27",
+           "filed": "2026-10-29",
+           "tag": "EntityCommonStockSharesOutstanding"
+          },
+          {
+           "k": "split_mult",
+           "ticker": "FTI",
+           "after": "2026-10-27"
+          },
+          {
+           "k": "close",
+           "symbol": "FTI",
+           "date": "2026-12-10"
+          }
+         ]
+        },
+        {
+         "k": "parquet",
+         "file": "fundamentals/ni.parquet",
+         "ticker": "FTI",
+         "end": "2025-12-31",
+         "filed": "2026-02-19",
+         "tag": "NetIncomeLoss"
+        }
+       ]
+      },
+      {
+       "k": "op",
+       "op": "div",
+       "in": [
+        {
+         "k": "op",
+         "op": "mul",
+         "in": [
+          {
+           "k": "parquet",
+           "file": "fundamentals/shares.parquet",
+           "ticker": "DE",
+           "end": "2026-08-02",
+           "filed": "2026-08-27",
+           "tag": "EntityCommonStockSharesOutstanding"
+          },
+          {
+           "k": "split_mult",
+           "ticker": "DE",
+           "after": "2026-08-02"
+          },
+          {
+           "k": "close",
+           "symbol": "DE",
+           "date": "2026-12-10"
+          }
+         ]
+        },
+        {
+         "k": "parquet",
+         "file": "fundamentals/ni.parquet",
+         "ticker": "DE",
+         "end": "2025-11-02",
+         "filed": "2025-12-18",
+         "tag": "NetIncomeLoss"
+        }
+       ]
+      },
+      {
+       "k": "op",
+       "op": "div",
+       "in": [
+        {
+         "k": "op",
+         "op": "mul",
+         "in": [
+          {
+           "k": "parquet",
+           "file": "fundamentals/shares.parquet",
+           "ticker": "LECO",
+           "end": "2026-09-30",
+           "filed": "2026-10-27",
+           "tag": "EntityCommonStockSharesOutstanding"
+          },
+          {
+           "k": "split_mult",
+           "ticker": "LECO",
+           "after": "2026-09-30"
+          },
+          {
+           "k": "close",
+           "symbol": "LECO",
+           "date": "2026-12-10"
+          }
+         ]
+        },
+        {
+         "k": "parquet",
+         "file": "fundamentals/ni.parquet",
+         "ticker": "LECO",
+         "end": "2025-12-31",
+         "filed": "2026-02-25",
+         "tag": "NetIncomeLoss"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "momentum.ret_12_1": {
+   "k": "bars",
+   "fn": "ret_12_1",
+   "symbol": "CAT",
+   "asof": "2026-12-10"
+  },
+  "momentum.sleeve_signal": {
+   "k": "bars",
+   "fn": "sleeve_signal",
+   "symbol": "CAT",
+   "asof": "2026-12-10"
+  },
+  "momentum.risk_adjusted": {
+   "k": "bars",
+   "fn": "risk_adjusted",
+   "symbol": "CAT",
+   "asof": "2026-12-10"
+  },
+  "momentum.vol_1y": {
+   "k": "bars",
+   "fn": "vol_1y",
+   "symbol": "CAT",
+   "asof": "2026-12-10"
+  },
+  "momentum.max_drawdown_1y": {
+   "k": "bars",
+   "fn": "max_dd_1y",
+   "symbol": "CAT",
+   "asof": "2026-12-10"
+  },
+  "momentum.high_52w": {
+   "k": "bars",
+   "fn": "high_52w",
+   "symbol": "CAT",
+   "asof": "2026-12-10"
+  },
+  "momentum.below_52w_high": {
+   "k": "op",
+   "op": "pct",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-12-10"
+    },
+    {
+     "k": "bars",
+     "fn": "high_52w",
+     "symbol": "CAT",
+     "asof": "2026-12-10"
+    }
+   ]
+  },
+  "momentum.corr_spy_1y": {
+   "k": "corr",
+   "a": "CAT",
+   "b": "SPY",
+   "asof": "2026-12-10"
+  },
+  "momentum.universe_size": {
+   "k": "count",
+   "universe": "research/traded_universe.json"
+  },
+  "momentum.sleeve_rank": {
+   "k": "rank",
+   "symbol": "CAT",
+   "universe": "research/traded_universe.json",
+   "asof": "2026-12-10"
+  },
+  "price_history.points.0.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.0.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.1.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-13"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.1.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-13"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.2.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-20"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.2.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-20"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.3.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-30"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.3.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-30"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.4.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-01-07"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.4.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-01-07"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.5.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-01-15"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.5.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-01-15"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.6.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-01-23"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.6.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-01-23"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.7.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-01-30"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.7.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-01-30"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.8.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-02-06"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.8.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-02-06"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.9.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-02-13"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.9.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-02-13"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.10.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-02-21"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.10.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-02-21"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.11.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-02-28"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.11.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-02-28"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.12.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-03-07"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.12.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-03-07"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.13.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-03-14"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.13.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-03-14"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.14.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-03-21"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.14.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-03-21"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.15.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-03-28"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.15.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-03-28"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.16.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-04-04"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.16.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-04-04"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.17.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-04-11"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.17.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-04-11"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.18.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-04-21"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.18.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-04-21"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.19.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-04-28"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.19.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-04-28"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.20.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-05-05"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.20.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-05-05"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.21.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-05-12"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.21.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-05-12"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.22.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-05-19"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.22.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-05-19"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.23.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-05-27"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.23.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-05-27"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.24.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-06-03"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.24.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-06-03"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.25.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-06-10"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.25.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-06-10"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.26.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-06-17"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.26.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-06-17"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.27.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-06-25"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.27.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-06-25"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.28.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-07-02"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.28.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-07-02"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.29.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-07-10"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.29.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-07-10"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.30.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-07-17"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.30.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-07-17"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.31.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-07-24"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.31.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-07-24"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.32.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-07-31"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.32.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-07-31"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.33.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-08-07"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.33.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-08-07"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.34.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-08-14"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.34.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-08-14"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.35.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-08-21"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.35.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-08-21"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.36.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-08-28"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.36.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-08-28"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.37.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-09-05"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.37.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-09-05"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.38.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-09-12"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.38.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-09-12"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.39.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-09-19"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.39.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-09-19"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.40.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-09-26"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.40.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-09-26"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.41.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-10-03"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.41.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-10-03"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.42.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-10-10"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.42.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-10-10"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.43.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-10-17"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.43.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-10-17"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.44.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-10-24"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.44.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-10-24"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.45.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-10-31"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.45.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-10-31"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.46.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-11-07"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.46.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-11-07"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.47.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-11-14"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.47.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-11-14"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.48.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-11-21"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.48.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-11-21"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.49.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-12-01"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.49.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-12-01"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.50.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-12-08"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.50.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-12-08"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.51.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-12-15"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.51.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-12-15"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.52.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-12-22"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.52.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-12-22"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.53.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2025-12-30"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.53.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2025-12-30"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.54.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-01-07"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.54.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-01-07"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.55.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-01-14"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.55.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-01-14"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.56.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-01-22"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.56.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-01-22"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.57.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-01-29"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.57.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-01-29"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.58.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-02-05"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.58.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-02-05"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.59.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-02-12"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.59.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-02-12"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.60.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-02-20"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.60.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-02-20"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.61.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-02-27"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.61.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-02-27"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.62.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-03-06"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.62.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-03-06"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.63.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-03-13"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.63.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-03-13"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.64.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-03-20"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.64.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-03-20"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.65.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-03-27"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.65.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-03-27"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.66.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-04-06"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.66.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-04-06"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.67.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-04-13"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.67.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-04-13"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.68.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-04-20"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.68.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-04-20"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.69.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-04-27"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.69.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-04-27"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.70.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-05-04"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.70.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-05-04"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.71.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-05-11"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.71.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-05-11"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.72.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-05-18"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.72.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-05-18"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.73.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-05-26"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.73.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-05-26"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.74.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-06-02"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.74.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-06-02"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.75.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-06-09"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.75.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-06-09"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.76.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-06-16"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.76.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-06-16"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.77.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-06-24"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.77.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-06-24"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.78.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-07-01"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.78.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-07-01"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.79.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-07-09"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.79.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-07-09"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.80.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-07-16"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.80.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-07-16"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.81.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-07-23"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.81.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-07-23"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.82.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-07-30"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.82.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-07-30"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.83.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-08-06"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.83.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-08-06"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.84.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-08-13"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.84.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-08-13"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.85.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-08-20"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.85.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-08-20"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.86.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-08-27"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.86.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-08-27"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.87.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-09-03"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.87.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-09-03"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.88.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-09-11"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.88.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-09-11"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.89.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-09-18"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.89.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-09-18"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.90.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-09-25"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.90.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-09-25"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.91.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-10-02"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.91.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-10-02"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.92.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-10-09"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.92.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-10-09"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.93.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-10-16"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.93.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-10-16"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.94.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-10-23"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.94.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-10-23"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.95.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-10-30"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.95.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-10-30"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.96.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-11-06"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.96.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-11-06"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.97.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-11-13"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.97.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-11-13"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.98.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-11-20"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.98.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-11-20"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.99.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-11-30"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.99.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-11-30"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.100.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-12-07"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.100.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-12-07"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.101.company": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2026-12-10"
+    },
+    {
+     "k": "close",
+     "symbol": "CAT",
+     "date": "2024-12-06"
+    }
+   ]
+  },
+  "price_history.points.101.spy": {
+   "k": "op",
+   "op": "div",
+   "in": [
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2026-12-10"
+    },
+    {
+     "k": "close",
+     "symbol": "SPY",
+     "date": "2024-12-06"
+    }
+   ]
+  }
+ }
+}

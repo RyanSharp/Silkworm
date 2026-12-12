@@ -1,0 +1,608 @@
+{
+ "schema_version": 1,
+ "built_at": "2026-12-11T23:15:15+00:00",
+ "companies": [
+  {
+   "ticker": "AAPL",
+   "name": "Apple Inc.",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:13:59+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "AMAT",
+   "name": "APPLIED MATERIALS INC /DE",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:25+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "AMD",
+   "name": "ADVANCED MICRO DEVICES INC",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:13:57+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "AMZN",
+   "name": "AMAZON COM INC",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:09+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "APP",
+   "name": "AppLovin Corp",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:15:08+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "AVGO",
+   "name": "Broadcom Inc.",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:12+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "BAC",
+   "name": "BANK OF AMERICA CORP /DE/",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:15:13+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "BE",
+   "name": "Bloom Energy Corp",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:27+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": [
+    "valuation.pe"
+   ]
+  },
+  {
+   "ticker": "BRK.B",
+   "name": "BERKSHIRE HATHAWAY INC",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:46+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": [
+    "valuation.market_cap",
+    "peers"
+   ]
+  },
+  {
+   "ticker": "CAT",
+   "name": "CATERPILLAR INC",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:47+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "COHR",
+   "name": "COHERENT CORP.",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:15:11+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "COST",
+   "name": "COSTCO WHOLESALE CORP /NEW",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:58+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": [
+    "financials.annual.0.revenue",
+    "financials.annual.1.revenue",
+    "financials.annual.2.revenue",
+    "financials.annual.3.revenue",
+    "financials.annual.4.revenue"
+   ]
+  },
+  {
+   "ticker": "CRM",
+   "name": "Salesforce, Inc.",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:49+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "CRWD",
+   "name": "CrowdStrike Holdings, Inc.",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:15:01+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": [
+    "valuation.pe"
+   ]
+  },
+  {
+   "ticker": "CRWV",
+   "name": "CoreWeave, Inc.",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:41+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": [
+    "valuation.market_cap",
+    "financials.annual.0.revenue",
+    "peers"
+   ]
+  },
+  {
+   "ticker": "CSCO",
+   "name": "CISCO SYSTEMS, INC.",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:53+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "DELL",
+   "name": "Dell Technologies Inc.",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:32+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "GEV",
+   "name": "GE Vernova Inc.",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:35+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": [
+    "financials.annual.0.revenue"
+   ]
+  },
+  {
+   "ticker": "GOOG",
+   "name": "Alphabet Inc.",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:14+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "GOOGL",
+   "name": "Alphabet Inc.",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:10+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "GS",
+   "name": "GOLDMAN SACHS GROUP INC",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:15:06+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": [
+    "valuation.pcf"
+   ]
+  },
+  {
+   "ticker": "HOOD",
+   "name": "Robinhood Markets, Inc.",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:15:00+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": [
+    "valuation.market_cap",
+    "peers"
+   ]
+  },
+  {
+   "ticker": "INTC",
+   "name": "INTEL CORP",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:07+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": [
+    "valuation.pe"
+   ]
+  },
+  {
+   "ticker": "JNJ",
+   "name": "JOHNSON & JOHNSON",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:15:03+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "JPM",
+   "name": "JPMORGAN CHASE & CO",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:43+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": [
+    "valuation.pcf"
+   ]
+  },
+  {
+   "ticker": "LITE",
+   "name": "Lumentum Holdings Inc.",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:20+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": [
+    "valuation.pe"
+   ]
+  },
+  {
+   "ticker": "LLY",
+   "name": "ELI LILLY & Co",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:30+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "LRCX",
+   "name": "LAM RESEARCH CORP",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:33+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "META",
+   "name": "Meta Platforms, Inc.",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:06+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": [
+    "valuation.market_cap",
+    "peers"
+   ]
+  },
+  {
+   "ticker": "MRVL",
+   "name": "Marvell Technology, Inc.",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:16+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "MSFT",
+   "name": "MICROSOFT CORP",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:03+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "MSTR",
+   "name": "Strategy Inc",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:45+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": [
+    "valuation.market_cap",
+    "peers"
+   ]
+  },
+  {
+   "ticker": "MU",
+   "name": "MICRON TECHNOLOGY INC",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:13:51+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "NBIS",
+   "name": "Nebius Group N.V.",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:22+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": [
+    "financials.annual.0.revenue",
+    "financials.annual.1.revenue",
+    "financials.annual.2.revenue",
+    "financials.annual.3.revenue",
+    "financials.annual.4.revenue"
+   ]
+  },
+  {
+   "ticker": "NFLX",
+   "name": "NETFLIX INC",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:37+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "NOW",
+   "name": "ServiceNow, Inc.",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:15:09+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "NVDA",
+   "name": "NVIDIA CORP",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:13:54+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "ORCL",
+   "name": "ORACLE CORP",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:19+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "PANW",
+   "name": "Palo Alto Networks Inc",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:55+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "PLTR",
+   "name": "Palantir Technologies Inc.",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:17+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "QCOM",
+   "name": "QUALCOMM INC/DE",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:52+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "SNDK",
+   "name": "Sandisk Corp",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:13:56+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": [
+    "financials.annual.0.revenue",
+    "financials.annual.1.revenue"
+   ]
+  },
+  {
+   "ticker": "STX",
+   "name": "Seagate Technology Holdings plc",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:24+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "TSLA",
+   "name": "Tesla, Inc.",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:01+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "TXN",
+   "name": "TEXAS INSTRUMENTS INC",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:15:04+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "UNH",
+   "name": "UNITEDHEALTH GROUP INC",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:56+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "V",
+   "name": "VISA INC.",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:40+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": [
+    "valuation.market_cap",
+    "peers"
+   ]
+  },
+  {
+   "ticker": "WDC",
+   "name": "WESTERN DIGITAL CORP",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:28+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "WMT",
+   "name": "Walmart Inc.",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:38+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": []
+  },
+  {
+   "ticker": "XOM",
+   "name": "ExxonMobil Holdings Corp",
+   "as_of": "2026-12-10",
+   "built_at": "2026-12-11T23:14:51+00:00",
+   "in_live_universe": true,
+   "on_watchlist": false,
+   "summary_status": "unavailable",
+   "insiders_status": "unavailable",
+   "gaps": [
+    "valuation.pe",
+    "valuation.pcf",
+    "financials.annual"
+   ]
+  }
+ ]
+}
