@@ -418,7 +418,7 @@ def test_needs_you_page_sections_bulk_snooze_walkthrough():
     js = re.search(r"<script>(.*?)</script>", V.PAGE, re.S).group(1)
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — cannot run the page's own javascript")
+        node_missing("cannot run the page's own javascript")
         return
     d = Path(tempfile.mkdtemp())
     (d / "dash.js").write_text(js)

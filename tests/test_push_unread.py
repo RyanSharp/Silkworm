@@ -781,7 +781,7 @@ def test_sw_push_and_notificationclick():
           and sw.count("caches.open(") == 1 and "caches.open(CACHE)" in sw and "addAll(" not in sw)
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — the worker's push handlers checked by text only")
+        node_missing("the worker's push handlers checked by text only")
         return
     r = subprocess.run([node, "-e", SW_PUSH_HARNESS.replace("%SW%", sw)],
                        capture_output=True, text=True, timeout=60)
@@ -1024,7 +1024,7 @@ def test_dashboard_notifications_and_reconcile():
           "await" not in before and "requestPermission" in fn, before)
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — cannot run the page's own javascript")
+        node_missing("cannot run the page's own javascript")
         return
     d = Path(tempfile.mkdtemp())
     (d / "page.js").write_text(js)
@@ -1717,7 +1717,7 @@ def test_unread_dot_filter_and_badge_in_the_page():
           js.count('"/api/seen"') == 2)
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — the unread page code checked by text only")
+        node_missing("the unread page code checked by text only")
         return
     dom = MOTION_HARNESS[:MOTION_HARNESS.index("(0, eval)(SRC")]
     expose = """
@@ -1894,7 +1894,7 @@ def test_operator_home_is_pinned_first_in_the_thread_list():
         V.BASE_DIR, V.raw_sessions, V.bot_call = was
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — the pin checked on the server only")
+        node_missing("the pin checked on the server only")
         return
     js = re.search(r"<script>(.*?)</script>", V.PAGE, re.S).group(1)
     dom = MOTION_HARNESS[:MOTION_HARNESS.index("(0, eval)(SRC")]
@@ -2026,7 +2026,7 @@ def test_operator_thread_has_quick_reply_chips():
           and "sendText(text, files)" in js)
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — the chips checked by text only")
+        node_missing("the chips checked by text only")
         return
     dom = MOTION_HARNESS[:MOTION_HARNESS.index("(0, eval)(SRC")]
     t = Path(tempfile.mkdtemp())
@@ -2528,7 +2528,7 @@ def test_dashboard_notification_settings_screen():
     check("a header button opens it", 'onclick="notifySettings()"' in V.PAGE)
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — the settings screen checked by text only")
+        node_missing("the settings screen checked by text only")
         return
     head = MOTION_HARNESS[:MOTION_HARNESS.index("(0, eval)(SRC")]
     d = Path(tempfile.mkdtemp())

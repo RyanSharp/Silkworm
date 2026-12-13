@@ -222,7 +222,7 @@ def test_thread_rows_and_task_chips_render():
           'class="subkey"' not in js and '<div class="summary">' not in js and "</b> turns" not in js)
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — the row renderer checked by text only")
+        node_missing("the row renderer checked by text only")
         return
     dom = MOTION_HARNESS[:MOTION_HARNESS.index("(0, eval)(SRC")]
     expose = """

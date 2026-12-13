@@ -332,12 +332,10 @@ def test_task_row_shows_its_own_goal():
 
     node = shutil.which("node")
     if not node:
-        # Couldn't run is not the same as passed. Fall back to the weaker
-        # structural reading so the invariant is not simply unchecked here.
-        print("  … node not installed — cannot run the page's own javascript")
-        body = js[js.index("async function renderTasks"):]
-        check("the row is built from taskDetail(t), which reads t.goal",
-              "taskDetail(t)" in body and "t.goal" in js)
+        # Couldn't run is not the same as passed. (Its old text-only fallback
+        # had gone stale -- rows are no longer built inside renderTasks -- so
+        # it is gone; the named failure is the honest answer.)
+        node_missing("cannot run the page's own javascript")
         return
 
     d = Path(tempfile.mkdtemp())
@@ -947,7 +945,7 @@ def test_board_renders_in_the_page():
           f'const UNFILED = "{B.UNFILED}";' in js)
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — cannot run the page's own javascript")
+        node_missing("cannot run the page's own javascript")
         check("the board renders cards through taskButtons()",
               "taskButtons(t)" in js[js.index("function cardButtons"):])
         return
@@ -1724,7 +1722,7 @@ def test_board_edits_in_the_page():
 
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — cannot run the page's own javascript")
+        node_missing("cannot run the page's own javascript")
         return
     d = Path(tempfile.mkdtemp())
     (d / "dash.js").write_text(js)
@@ -2810,7 +2808,7 @@ def test_show_conversation_turns_toggle():
     js = re.search(r"<script>(.*?)</script>", V.PAGE, re.S).group(1)
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — cannot run the page's own javascript")
+        node_missing("cannot run the page's own javascript")
         return
     d = Path(tempfile.mkdtemp())
     (d / "dash.js").write_text(js)
@@ -2937,7 +2935,7 @@ def test_trader_tabs_follow_trader_status_down_its_error_paths():
     js = re.search(r"<script>(.*?)</script>", V.PAGE, re.S).group(1)
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — cannot run the page's own javascript")
+        node_missing("cannot run the page's own javascript")
         return
     d = Path(tempfile.mkdtemp())
     (d / "dash.js").write_text(js)
@@ -3230,6 +3228,8 @@ def test_dashshots_scroll_probe_injects():
     if node:
         r = _sp.run([node, "--check", str(root / "bin" / "scrollprobe.js")], capture_output=True, text=True)
         check("bin/scrollprobe.js parses", r.returncode == 0, r.stderr[-400:])
+    else:
+        node_missing("bin/scrollprobe.js not parsed")
     check("the probe answers only to ?probe=, so a copy without it behaves as the dashboard",
           re.search(r"if \(!/\[\?&\]probe=/\.test\(location\.search\)\) return;",
                     (root / "bin" / "scrollprobe.js").read_text()) is not None)
@@ -3248,7 +3248,7 @@ def test_viz_chat_keeps_its_place():
     js = re.search(r"<script>(.*?)</script>", V.PAGE, re.S).group(1)
     o = scroll_harness(js)
     if o is None:
-        print("  … node not installed — the chat's scrolling not exercised")
+        node_missing("the chat's scrolling not exercised")
         return
     triggers = ("keyboard-open", "keyboard-then-scroll-event", "keyboard-close", "new-messages",
                 "poll-grows-above", "tool-line-updates", "tool-line-expands", "media-loads-late", "working-appears",
@@ -3563,7 +3563,7 @@ def test_dashboard_motion():
     check("a row's disclosure loads behind a skeleton", '<div class="hint">loading…</div>${skel("lines")}' in js)
     o = _motion_run(js)
     if o is None:
-        print("  … node not installed — the motion and touch code checked by text only")
+        node_missing("the motion and touch code checked by text only")
         return
     if "error" in o:
         check("the motion harness runs the page's script", False, o["error"])
@@ -3617,7 +3617,7 @@ def test_dashboard_swipe_undo_and_optimism():
           and "cols[k] = (v || []).filter(notGone);" in js)
     o = _motion_run(js)
     if o is None:
-        print("  … node not installed — swipe and undo checked by text only")
+        node_missing("swipe and undo checked by text only")
         return
     if "error" in o:
         check("the swipe harness runs the page's script", False, o["error"])
@@ -3732,6 +3732,8 @@ def test_dashshots_perf_probe():
     if node:
         r = _sp.run([node, "--check", str(root / "bin" / "perfprobe.js")], capture_output=True, text=True)
         check("bin/perfprobe.js parses", r.returncode == 0, r.stderr[-400:])
+    else:
+        node_missing("bin/perfprobe.js not parsed")
 
 
 # --- the chat: what the harness says as the user ----------------------------
@@ -3897,7 +3899,7 @@ def test_chat_system_lines():
 
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — the chat's lines checked server-side only")
+        node_missing("the chat's lines checked server-side only")
         return
     js = _re.search(r"<script>(.*?)</script>", V.PAGE, _re.S).group(1)
     r = subprocess.run([node, "-e", SYSLINE_HARNESS.replace("__JS__", json.dumps(js))

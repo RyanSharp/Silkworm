@@ -762,7 +762,7 @@ def test_dashboard_composer_and_live_thread():
           ".listtop { display: none; }" in phone)
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — cannot run the page's own javascript")
+        node_missing("cannot run the page's own javascript")
         return
     d = Path(tempfile.mkdtemp())
     (d / "dash.js").write_text(js)
@@ -1933,7 +1933,7 @@ def test_media_tiles_and_the_viewer():
           "<video controls" not in js and "videoHtml" not in js and 'id="mview"' in V.PAGE)
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — checked by text only")
+        node_missing("checked by text only")
         return
     d = Path(tempfile.mkdtemp())
     (d / "dash.js").write_text(js)
@@ -2391,7 +2391,7 @@ def test_dashboard_message_is_drawn_and_sent_once():
     print("\na message sent from the dashboard shows once and is sent once, however slow the send")
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — cannot run the page's own javascript")
+        node_missing("cannot run the page's own javascript")
         return
     js = re.search(r"<script>(.*?)</script>", V.PAGE, re.S).group(1)
     # The composer driver's stub page and fetch, with these scenes instead.

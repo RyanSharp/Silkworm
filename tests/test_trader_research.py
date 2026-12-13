@@ -451,7 +451,7 @@ def test_research_tab_draws_the_catalog():
           and "RESEARCH_FIXTURE" in shots)
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — cannot run the page's own javascript")
+        node_missing("cannot run the page's own javascript")
         return
     d = Path(tempfile.mkdtemp())
     (d / "dash.js").write_text(js)

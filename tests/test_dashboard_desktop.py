@@ -364,7 +364,7 @@ def test_desktop_sidebar_split_and_url():
     print("\nthe laptop: a sidebar of sections, Tasks beside a task's page, the selection in the address")
     o = _drive(DESK_DRIVER)
     if o is None:
-        print("  … node not installed — cannot run the page's own javascript")
+        node_missing("cannot run the page's own javascript")
         return
     check("the page's script ran under the desktop harness", "error" not in o, o.get("error", ""))
     if "error" in o:
@@ -474,7 +474,7 @@ def test_desktop_leaves_the_phone_alone():
     print("\non a phone none of it runs: Tasks still closes for a task's page, no address, no keys")
     o = _drive(PHONE_DRIVER, "phone")
     if o is None:
-        print("  … node not installed — cannot run the page's own javascript")
+        node_missing("cannot run the page's own javascript")
         return
     check("the page's script ran under the phone harness", "error" not in o, o.get("error", ""))
     if "error" in o:

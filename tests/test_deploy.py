@@ -2433,7 +2433,7 @@ def test_release_modal_in_the_page():
           'url.path == "/api/releases"' in vis and 'bot_call("/releases"' in vis)
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — cannot run the page's own javascript")
+        node_missing("cannot run the page's own javascript")
         return
     d = Path(tempfile.mkdtemp())
     (d / "dash.js").write_text(js)

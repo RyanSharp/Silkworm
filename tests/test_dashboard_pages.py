@@ -706,7 +706,7 @@ def test_task_panel_slim_rows():
     js = re.search(r"<script>(.*?)</script>", V.PAGE, re.S).group(1)
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — cannot run the page's own javascript")
+        node_missing("cannot run the page's own javascript")
         return
     d = Path(tempfile.mkdtemp())
     (d / "dash.js").write_text(js)
@@ -892,7 +892,7 @@ def test_dashboard_polls_without_redrawing():
           all(f'id="{i}"' in V.PAGE for i in ("thead", "tmsgs", "tlive", "attdrawer", "mview")))
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — cannot run the page's own javascript")
+        node_missing("cannot run the page's own javascript")
         return
     d = Path(tempfile.mkdtemp())
     (d / "dash.js").write_text(js)
@@ -1193,7 +1193,7 @@ def test_trader_view_draws_the_document():
           and block.count('readJSON("/api/trader")') == 1, "")
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — cannot run the page's own javascript")
+        node_missing("cannot run the page's own javascript")
         return
     d = Path(tempfile.mkdtemp())
     (d / "dash.js").write_text(js)
@@ -1401,7 +1401,7 @@ def test_trader_tabs_draw_each_tab():
               for t in ("sleeves", "activity", "plumbing", "shadow")))
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — cannot run the page's own javascript")
+        node_missing("cannot run the page's own javascript")
         return
     d = Path(tempfile.mkdtemp())
     (d / "dash.js").write_text(js)
@@ -1616,7 +1616,7 @@ def test_trader_view_reads_what_trader_status_really_prints():
           and "drawdown_from_state_peak" in doc["sections"]["sleeves"]["sleeves"][0])
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — cannot run the page's own javascript")
+        node_missing("cannot run the page's own javascript")
         return
     js = re.search(r"<script>(.*?)</script>", V.PAGE, re.S).group(1)
     d = Path(tempfile.mkdtemp())
@@ -1736,7 +1736,7 @@ def test_trader_shadow_tab_draws_the_c1_curve():
           ser[:2])
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — cannot run the page's own javascript")
+        node_missing("cannot run the page's own javascript")
         return
     js = re.search(r"<script>(.*?)</script>", V.PAGE, re.S).group(1)
     d = Path(tempfile.mkdtemp())
@@ -2246,7 +2246,7 @@ def test_dashboard_inbox_renders_and_acts():
     fix["__ids"] = ids
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — the inbox checked by text only")
+        node_missing("the inbox checked by text only")
         return
     d = Path(tempfile.mkdtemp())
     (d / "dash.js").write_text(js)
@@ -2970,7 +2970,7 @@ def test_dashboard_plan_card_renders_and_presses():
            "declined": declined}
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — the card checked by text only")
+        node_missing("the card checked by text only")
         return
     d = Path(tempfile.mkdtemp())
     (d / "dash.js").write_text(js)
@@ -3405,7 +3405,7 @@ def test_dashboard_project_page_renders():
           str(set(re.findall(r'onclick="(\w+)\(', sect))))
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — the project page checked by text only")
+        node_missing("the project page checked by text only")
         return
     d = Path(tempfile.mkdtemp())
     (d / "dash.js").write_text(js)
@@ -3830,7 +3830,7 @@ def test_dashboard_task_page_renders():
           str(set(re.findall(r'onclick="(\w+)\(', sect))))
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — the task page checked by text only")
+        node_missing("the task page checked by text only")
         return
     d = Path(tempfile.mkdtemp())
     (d / "dash.js").write_text(js)
@@ -4200,7 +4200,7 @@ def test_dashboard_spend_view_renders():
     check("it names no role of its own", "implementor" not in sect and "'assistant'" not in sect)
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — the spend view checked by text only")
+        node_missing("the spend view checked by text only")
         return
     d = Path(tempfile.mkdtemp())
     (d / "dash.js").write_text(js)

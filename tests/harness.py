@@ -55,6 +55,17 @@ def check(name, cond, detail=""):
     print(f"  {'✔' if cond else '✘'} {name}" + (f" — {detail}" if detail and not cond else ""))
 
 
+def node_missing(what=""):
+    """Record that node is absent as a failed check, not a quiet skip.
+
+    The dashboard tests run the page's own javascript under node. Without
+    it those checks cannot run, and couldn't-run is not passed: a node-less
+    machine must not report green. Any weaker fallback a caller still runs
+    is extra, not a substitute.
+    """
+    check("node is installed (the page's own code is run here)", False, what)
+
+
 def tmp_store():
     return SessionStore(Path(tempfile.mkdtemp()) / "s.json")
 

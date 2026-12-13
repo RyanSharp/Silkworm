@@ -1610,7 +1610,7 @@ def test_viz_service_worker_versions_its_cache():
           "Can't reach Silkworm — is Tailscale connected?" in sw)
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — the worker's handlers checked by text only")
+        node_missing("the worker's handlers checked by text only")
         return
     # Two builds' workers, one after the other, over one browser's caches --
     # as a deploy does it.
@@ -1898,7 +1898,7 @@ def test_viz_page_reloads_onto_a_new_build():
           "or asks first when something is being typed -- and the draft survives")
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — skipped")
+        node_missing("skipped")
         return
     js = re.search(r"<script>(.*?)</script>", V.PAGE, re.S).group(1)
     OLD, NEW = V.BUILD, "f00dfacecafe0001"
@@ -2069,7 +2069,7 @@ def test_viz_phone_layout():
 
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — showReading/closeSession checked by text only")
+        node_missing("showReading/closeSession checked by text only")
         return
     js = re.search(r"<script>(.*?)</script>", V.PAGE, re.S).group(1)
     harness = r"""
@@ -2651,7 +2651,7 @@ def test_viz_phone_chat():
 
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — the chat's script checked by text only")
+        node_missing("the chat's script checked by text only")
         return
     js = re.search(r"<script>(.*?)</script>", V.PAGE, re.S).group(1)
     r = _sp.run([node, "-e", CHAT_HARNESS.replace("__JS__", json.dumps(js))],
