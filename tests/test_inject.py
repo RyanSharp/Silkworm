@@ -339,6 +339,49 @@ def test_inject_racing_close_never_loses_or_doubles():
           set(box["log"]) - {"first", "EOF"} == set(taken))
 
 
+def test_inject_at_start_waits_for_first_prompt():
+    print("\na message sent as the run starts goes in after its own prompt")
+    d, bin_, env = _fake("fold")
+    box = {}
+
+    def on_start(h):
+        box["h"] = h
+
+        def send():
+            box["inj"] = h.inject("early")
+        t = threading.Thread(target=send, daemon=True)
+        t.start()
+        # Let it get as far as it can before the prompt is written.
+        for _ in range(200):
+            if h._waiting:
+                break
+            time.sleep(0.005)
+        time.sleep(0.2)
+        box["t"] = t
+
+    def go():
+        try:
+            box["r"] = CR.run_turn("first", binary=str(bin_), cwd=str(d), permission_args=[],
+                                   env=env, interactive=True, on_start=on_start)
+        except Exception as e:      # noqa: BLE001
+            box["e"] = e
+
+    t = threading.Thread(target=go, daemon=True)
+    t.start()
+    for _ in range(500):
+        if "t" in box and not box["t"].is_alive():
+            break
+        time.sleep(0.01)
+    (d / "gate.1").write_text("")
+    t.join(20)
+    log_ = (d / "log").read_text().splitlines() if (d / "log").exists() else []
+    check("run finished", not t.is_alive() and "r" in box, repr(box.get("e")))
+    check("the turn's own prompt is read first", log_[:1] == ["first"], log_)
+    check("the early message is taken whole, after it",
+          log_[1:2] == ["early"] and box.get("inj") is not None
+          and box["inj"].wait(5) == CR.Injection.TAKEN, log_)
+
+
 def test_delivery_counts_midturn_messages():
     print("\na message taken mid-turn is a prompt the session holds")
     d = Path(tempfile.mkdtemp())

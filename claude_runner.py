@@ -307,8 +307,19 @@ def run_turn(
         raise ClaudeError(f"`{binary}` not found — is Claude Code installed and on PATH?")
 
     handle = RunHandle(proc, interactive=interactive)
-    if on_start:
-        on_start(handle)
+    if interactive:
+        # The turn's own prompt goes first: held from before anyone has the
+        # handle until it is written, a message injected meanwhile waits for
+        # it rather than landing ahead of it or inside its JSON line.
+        # (So on_start must not inject: it runs holding this.)
+        handle._io.acquire()
+    try:
+        if on_start:
+            on_start(handle)
+    except BaseException:
+        if interactive:
+            handle._io.release()
+        raise
 
     # A wall-clock cap cannot tell work from a wedge: it kills a legitimate
     # two-hour refactor exactly as readily as a hung process. What distinguishes
@@ -352,8 +363,10 @@ def run_turn(
             # while the run works goes into this turn (claude folds it in at
             # its next step) or, arriving as the answer is being written, a
             # further turn of the same run, with its own result.
-            with handle._lock:
+            try:
                 _write_message(proc.stdin, prompt)
+            finally:
+                handle._io.release()
         else:
             proc.stdin.write(prompt)
             proc.stdin.close()
