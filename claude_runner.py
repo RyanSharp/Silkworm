@@ -22,7 +22,9 @@ log = logging.getLogger("silkworm.runner")
 
 #: How long after a result a message written into the run may go untaken
 #: before the input is closed regardless (RunHandle.close_input). The CLI
-#: takes one at once, as the next turn starts.
+#: takes one at once, as the next turn starts. Closing does not drop it: it
+#: is already in the pipe, and the CLI may still read it before the end of
+#: input. Only the run ending without its echo does (RunHandle.drop_waiting).
 ECHO_GRACE_S = 30.0
 
 
@@ -149,15 +151,18 @@ class RunHandle:
         Unless `force`, only when nothing written is still waiting to be
         taken: such a message will be answered by a further turn of this run,
         so its input must stay open until then. Returns whether it closed.
-        With `force`, everything still waiting is dropped back to the caller."""
+
+        With `force`, it closes all the same, but what is still waiting stays
+        waiting: it was written, so it sits in the pipe ahead of the end of
+        input and the CLI may yet read it and answer it as a further turn.
+        Its echo still settles it TAKEN; only the run ending without one
+        drops it (drop_waiting) -- dropping it here would send it again
+        while the run also answered it."""
         with self._lock:
             if self._waiting and not force:
                 return False
             first = not self._closed
             self._closed = True
-            for inj in self._waiting:
-                inj._settle(Injection.DROPPED)
-            self._waiting.clear()
         if first:
             with self._io:
                 try:
@@ -165,6 +170,16 @@ class RunHandle:
                 except Exception:
                     pass
         return True
+
+    def drop_waiting(self) -> None:
+        """The run is over: whatever was written and never taken goes back
+        to its sender, to be sent the ordinary way. Only once the child is
+        gone and its output read -- before then it may still take one."""
+        with self._lock:
+            self._closed = True
+            for inj in self._waiting:
+                inj._settle(Injection.DROPPED)
+            self._waiting.clear()
 
     def stop(self, grace: float = 5.0) -> None:
         """Stop the turn, escalating to SIGKILL if SIGTERM is ignored.
@@ -403,17 +418,21 @@ def run_turn(
         proc.wait()
     finally:
         finished.set()
-        # Whatever was written and never taken goes back to its sender, to
-        # be sent the ordinary way. A no-op for a run that closed cleanly.
-        handle.close_input(force=True)
-        if sys.exc_info()[0] is not None:
-            handle.ended.set()          # leaving on an error: nothing answered
         # Stopping the watchdog removes the child's only deadline, so if we are
         # leaving while it is still alive (any error path out of the read loop)
         # it would run forever with nobody reading it. Never abandon a child.
+        # Stopped before the input closes: a write blocked on a full stdin
+        # holds the input's lock until the child is gone.
         if proc.poll() is None:
             log.warning("child %s still alive as the turn unwinds — stopping it", proc.pid)
             handle.stop()
+        handle.close_input(force=True)
+        # Whatever was written and never taken goes back to its sender, to
+        # be sent the ordinary way -- now the child can take nothing more.
+        # A no-op for a run that took everything.
+        handle.drop_waiting()
+        if sys.exc_info()[0] is not None:
+            handle.ended.set()          # leaving on an error: nothing answered
         try:
             proc.stdout.close()
             proc.stderr.close()

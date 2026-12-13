@@ -65,6 +65,21 @@ while True:
         break
     if mode == "mute":
         continue                    # takes it without saying so; no answer
+    if mode == "slow":
+        # Gets to the message only once the input has closed: what was
+        # written is still in the pipe, so it is read and answered all the
+        # same -- after the grace timer gave up on it.
+        rest = [line]
+        while True:
+            nxt = lines.get()
+            if nxt is None:
+                break
+            rest.append(nxt)
+        for line in rest:
+            text = take(line)
+            out({"type": "result", "result": "AGAIN " + text, "session_id": "S1",
+                 "total_cost_usd": 0.75, "duration_ms": 5, "num_turns": 1})
+        break
     text = take(line)
     if mode == "late_error":
         out({"type": "result", "result": "usage limit", "is_error": True,
@@ -213,6 +228,29 @@ def test_untaken_message_does_not_hold_run_open():
     check("the message went back: dropped", got["state"] == CR.Injection.DROPPED, got["state"])
     r = box.get("r")
     check("its answer stands", r is not None and r.text == "ANSWER first", repr(r and r.text))
+
+
+def test_message_taken_after_grace_is_not_dropped():
+    print("\na message the CLI reads after the grace timer closed the input is taken, not dropped")
+    old = CR.ECHO_GRACE_S
+    CR.ECHO_GRACE_S = 0.3
+    got = {}
+    try:
+        def during(h, open_gate):
+            got["inj"] = h.inject("still in the pipe")
+            open_gate()
+            got["state"] = got["inj"].wait(10)
+        box = _run("slow", during)
+    finally:
+        CR.ECHO_GRACE_S = old
+    check("the run ended", not box["alive"] and "r" in box, repr(box.get("e")))
+    check("the CLI read and answered it", box["log"].count("still in the pipe") == 1, box["log"])
+    check("so it counts as taken, not sent back",
+          got["state"] == CR.Injection.TAKEN, got["state"])
+    r = box.get("r")
+    check("its answer is in the reply",
+          r is not None and r.text == "ANSWER first\n\nAGAIN still in the pipe", repr(r and r.text))
+    check("run reports everything answered", box["h"].ok)
 
 
 def test_inject_not_offered_by_plain_runs():
