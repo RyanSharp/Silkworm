@@ -462,7 +462,9 @@ def test_companies_tab_draws_the_profiles():
           and "COMPANIES_FIXTURE" in shots)
     node = shutil.which("node")
     if not node:
-        print("  … node not installed — cannot run the page's own javascript")
+        # Couldn't run is not passed: without node none of the page checks
+        # below (syntax, every number from the JSON, escaping) would run.
+        check("node is installed (the Companies tab's own code is run here)", False)
         return
     d = Path(tempfile.mkdtemp())
     (d / "dash.js").write_text(js)
