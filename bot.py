@@ -5807,7 +5807,10 @@ def inject_into_turn(key: str, prompt: str, task_id: str, on_written=None,
     Exactly once: written only while the run will still read it
     (RunHandle.inject), and taken is the CLI's own echo of it. Taken is not
     yet answered: the message counts as delivered only once the run has
-    replied (RunHandle.ok). A run that took it and then failed, timed out or
+    replied to it (Injection.answered -- per message: a further turn that
+    fails sends back only what it was answering, never a message an earlier
+    result of the same run already answered, or that one would be answered
+    twice). A run that took it and then failed, timed out or
     was stopped answered nothing, and the message goes back to the queue --
     the session holds it, but sending it again is the one way it is answered,
     and it is answered once. A message
@@ -5831,6 +5834,7 @@ def inject_into_turn(key: str, prompt: str, task_id: str, on_written=None,
     except Exception:
         log.exception("inject_into_turn: on_written failed for %s", task_id)
     state = inj.wait()
+    echoed = state == Injection.TAKEN
     if state != Injection.TAKEN and sid:
         # Stopped or killed just as the CLI took it: the session may hold it
         # all the same, and then it is not sent again.
@@ -5842,7 +5846,10 @@ def inject_into_turn(key: str, prompt: str, task_id: str, on_written=None,
         except Exception:
             log.exception("inject_into_turn: on_taken failed for %s", task_id)
         handle.ended.wait()
-        if not handle.ok:
+        # Echoed: the run knows which of its results answered it. Found only
+        # in the transcript: the run cannot say, so as before, the run's
+        # overall outcome decides.
+        if not (inj.answered if echoed else handle.ok):
             state = "unanswered"
     if state != Injection.TAKEN:
         task_store.update(task_id, injected=None)

@@ -81,7 +81,9 @@ while True:
                  "total_cost_usd": 0.75, "duration_ms": 5, "num_turns": 1})
         break
     text = take(line)
-    if mode == "late_error":
+    n += 1
+    if mode == "late_error" or (mode == "second_error" and n > 3) \
+            or (mode == "middle_error" and n == 4):
         out({"type": "result", "result": "usage limit", "is_error": True,
              "session_id": "S1", "total_cost_usd": 0.75, "duration_ms": 5, "num_turns": 1})
         continue
@@ -206,6 +208,46 @@ def test_inject_failed_further_turn_keeps_answer():
     check("its answer is the reply", r and r.text == "ANSWER first", repr(r and r.text))
     check("taken, but not answered: ok is false", got["state"] == CR.Injection.TAKEN
           and box["h"].ended.is_set() and not box["h"].ok)
+    check("...and the message itself is unanswered", not got["inj"].answered)
+
+
+def test_failed_further_turn_sends_back_only_its_own_message():
+    print("\na failed further turn leaves answered what an earlier result answered")
+    got = {}
+
+    def during(h, open_gate):
+        got["a"] = h.inject("first extra")
+        got["b"] = h.inject("second extra")
+        open_gate()             # each runs as a further turn; the second fails
+        got["sa"] = got["a"].wait(10)
+        got["sb"] = got["b"].wait(10)
+    box = _run("second_error", during)
+    r = box.get("r")
+    check("run finished with a reply", not box["alive"] and r is not None, repr(box.get("e")))
+    check("both taken", got["sa"] == got["sb"] == CR.Injection.TAKEN, (got["sa"], got["sb"]))
+    check("the answered one is in the reply",
+          r and r.text == "ANSWER first\n\nAGAIN first extra", repr(r and r.text))
+    check("the run as a whole is not all answered", box["h"].ended.is_set() and not box["h"].ok)
+    check("the first message is answered", got["a"].answered is True)
+    check("the second, whose turn failed, is not", got["b"].answered is False)
+
+
+def test_failed_further_turn_not_answered_by_a_later_one():
+    print("\na later further turn's answer does not count for the one that failed before it")
+    got = {}
+
+    def during(h, open_gate):
+        got["i"] = [h.inject(t) for t in ("extra a", "extra b", "extra c")]
+        open_gate()             # a answered, b fails, c (still in the pipe) answered
+        got["s"] = [i.wait(10) for i in got["i"]]
+    box = _run("middle_error", during)
+    r = box.get("r")
+    check("run finished with a reply", not box["alive"] and r is not None, repr(box.get("e")))
+    check("all three taken", got["s"] == [CR.Injection.TAKEN] * 3, got["s"])
+    check("answers for a and c only",
+          r and r.text == "ANSWER first\n\nAGAIN extra a\n\nAGAIN extra c", repr(r and r.text))
+    check("a and c answered, b not",
+          [i.answered for i in got["i"]] == [True, False, True], [i.answered for i in got["i"]])
 
 
 def test_untaken_message_does_not_hold_run_open():
@@ -405,6 +447,7 @@ class _Handle:
         self.written.append(text)
         inj = CR.Injection(text)
         inj._settle(self.state)
+        inj.answered = self.ok and self.state == CR.Injection.TAKEN
         return inj
 
 
@@ -451,6 +494,22 @@ def test_bot_taken_but_unanswered_queues():
     check("told it was taken first", seen == [1])
     check("its task not closed, not marked injected", moves == [] and not ts["T2"].get("injected"))
     check("nothing recorded against the turn", not ts["T1"].get("absorbed"))
+
+
+def test_bot_answered_message_closed_though_later_turn_failed():
+    print("\na message the run answered is closed, though a later further turn failed")
+    h = _Handle(CR.Injection.TAKEN, ok=False)      # the run as a whole: not all answered
+
+    def inject(text):
+        h.written.append(text)
+        inj = CR.Injection(text)
+        inj._settle(CR.Injection.TAKEN)
+        inj.answered = True                         # ...but this one was
+        return inj
+    h.inject = inject
+    fn, ts, moves = _injector(h)
+    check("not queued again", fn("k", "hello", "T2") is True)
+    check("closed done, once", moves == [("T2", "running"), ("T2", "done")], moves)
 
 
 def test_bot_dropped_but_in_session_is_not_resent():
@@ -510,6 +569,7 @@ class _LiveHandle:
         self.sent.append(text)
         inj = CR.Injection(text)
         inj._settle(CR.Injection.TAKEN)
+        inj.answered = self.ok
         return inj
 
 

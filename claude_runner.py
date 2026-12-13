@@ -61,6 +61,12 @@ class Injection:
     answers it) or the run ended without taking it (`DROPPED`: the caller
     sends it the ordinary way, as a turn of its own). Exactly one of those,
     once; `done` is set when it is decided.
+
+    `answered` says whether the run's reply answers it: a successful result
+    followed it, and the run ended with a reply. Per message, not per run: a
+    further turn that fails leaves unanswered only what it was answering, not
+    the messages earlier results already answered. Final once the run's
+    handle has `ended`.
     """
     PENDING, TAKEN, DROPPED = "pending", "taken", "dropped"
 
@@ -69,6 +75,7 @@ class Injection:
         self.at = time.time()
         self.state = Injection.PENDING
         self.done = threading.Event()
+        self.answered = False
 
     def _settle(self, state: str) -> None:
         if self.state == Injection.PENDING:
@@ -100,7 +107,8 @@ class RunHandle:
     _io: threading.Lock = field(default_factory=threading.Lock)
     #: Set as run_turn returns or raises; `ok` says whether everything the
     #: run took was answered -- a message taken by a run that then failed,
-    #: or whose own further turn failed, was not (bot.inject_into_turn).
+    #: or whose own further turn failed, was not. Each taken message's own
+    #: outcome is its Injection.answered (bot.inject_into_turn).
     ended: threading.Event = field(default_factory=threading.Event)
     ok: bool = field(default=False)
 
@@ -135,16 +143,16 @@ class RunHandle:
                 return None if gone else inj
         return inj
 
-    def _taken(self, text: str) -> bool:
+    def _taken(self, text: str) -> "Injection | None":
         """The CLI echoed a message back: it took it. Settles the oldest
-        waiting message with exactly that text."""
+        waiting message with exactly that text, and returns it."""
         with self._lock:
             for inj in self._waiting:
                 if inj.text.strip() == (text or "").strip():
                     self._waiting.remove(inj)
                     inj._settle(Injection.TAKEN)
-                    return True
-        return False
+                    return inj
+        return None
 
     def close_input(self, force: bool = False) -> bool:
         """Close stdin -- the run ends once it has answered what it holds.
@@ -336,6 +344,8 @@ def run_turn(
     texts: list[str] = []
     first_echoed = False
     failed_after = ""       # a further turn's error, after an answer was had
+    unanswered: list = []   # taken since the last result
+    answered: list = []     # taken, then followed by a successful result
     try:
         if interactive:
             # The turn's own prompt. stdin stays open: a message written
@@ -368,7 +378,9 @@ def run_turn(
                     if not first_echoed and said.strip() == prompt.strip():
                         first_echoed = True
                     else:
-                        handle._taken(said)
+                        inj = handle._taken(said)
+                        if inj is not None:
+                            unanswered.append(inj)
                 continue
 
             if etype == "system" and event.get("subtype") == "init":
@@ -399,9 +411,14 @@ def run_turn(
                     # the turn's own answer: that answer stands, and the
                     # message it failed on goes back to be sent again.
                     failed_after = said or "Claude reported an error."
+                    # What this result was answering stays unanswered; what
+                    # earlier results answered stays answered.
+                    unanswered.clear()
                     result.text = "\n\n".join(texts)
                     handle.close_input(force=True)
                     continue
+                answered.extend(unanswered)
+                unanswered.clear()
                 if interactive and not handle.close_input():
                     # Done -- unless a message written meanwhile has not been
                     # taken yet: the run answers it as a further turn, and
@@ -441,10 +458,16 @@ def run_turn(
 
     # Every way out from here: `ok` first, then `ended`, so whoever waits on
     # `ended` reads the outcome (bot.inject_into_turn).
-    handle.ok = bool(saw_result and not handle.stopped and not failed_after)
+    # Read once: a stop landing between deciding the outcome and raising
+    # would count answers the bot then never posts.
+    stopped = handle.stopped
+    replied = bool(saw_result and not stopped)
+    for inj in answered:
+        inj.answered = replied
+    handle.ok = bool(replied and not failed_after)
     handle.ended.set()
 
-    if handle.stopped:
+    if stopped:
         if idle_killed.is_set():
             raise ClaudeTimeout(
                 f"Claude produced no output for {idle_timeout}s and was stopped. "
