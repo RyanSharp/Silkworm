@@ -402,8 +402,11 @@ def test_desktop_sidebar_split_and_url():
 def test_desktop_resizable_panes():
     print("\nthe thread list's width is dragged on its grip, kept, and reset by a double-click")
     o = _drive(DESK_DRIVER)
-    if o is None or "error" in o:
-        check("the page's script ran under the desktop harness", o is None, (o or {}).get("error", ""))
+    if o is None:
+        node_missing("cannot run the page's own javascript")
+        return
+    check("the page's script ran under the desktop harness", "error" not in o, o.get("error", ""))
+    if "error" in o:
         return
     check("a drag marks the page as resizing while it lasts", o["dragging"] and o["listW"]["done"], o)
     check("the list is as wide as the pointer says, and kept",
@@ -420,8 +423,11 @@ def test_desktop_resizable_panes():
 def test_desktop_keyboard_shortcuts():
     print("\nkeys on a laptop: j/k, Enter, e/d, /, ?, Esc -- and none while typing")
     o = _drive(DESK_DRIVER)
-    if o is None or "error" in o:
-        check("the page's script ran under the desktop harness", o is None, (o or {}).get("error", ""))
+    if o is None:
+        node_missing("cannot run the page's own javascript")
+        return
+    check("the page's script ran under the desktop harness", "error" not in o, o.get("error", ""))
+    if "error" in o:
         return
     check("j moves to the next thread (from the open one)", o["j"] == {"sel": True, "prevented": True}, o["j"])
     check("k moves back", o["k"] is True)
@@ -451,8 +457,11 @@ def test_desktop_keyboard_shortcuts():
 def test_desktop_context_menu_and_dialogs():
     print("\nright-click offers a row's own buttons; Settings and the shortcut list are dialogs")
     o = _drive(DESK_DRIVER)
-    if o is None or "error" in o:
-        check("the page's script ran under the desktop harness", o is None, (o or {}).get("error", ""))
+    if o is None:
+        node_missing("cannot run the page's own javascript")
+        return
+    check("the page's script ran under the desktop harness", "error" not in o, o.get("error", ""))
+    if "error" in o:
         return
     c = o["ctx"]
     check("right-click on a task row opens the menu instead of the browser's",
