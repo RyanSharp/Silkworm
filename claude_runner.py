@@ -20,6 +20,9 @@ from pathlib import Path
 log = logging.getLogger("silkworm.runner")
 
 
+#: The reply for a turn that succeeded and said nothing.
+NO_OUTPUT = "(no output)"
+
 #: How long after a result a message written into the run may go untaken
 #: before the input is closed regardless (RunHandle.close_input). The CLI
 #: takes one at once, as the next turn starts. Closing does not drop it: it
@@ -430,6 +433,13 @@ def run_turn(
                     result.text = "\n\n".join(texts)
                     handle.close_input(force=True)
                     continue
+                if unanswered and not said.strip():
+                    # It answered messages sent in, with nothing to say. Still
+                    # their answer -- sending one again could redo whatever
+                    # the turn did for it -- but say so, as a turn that says
+                    # nothing does, or the message closes with no reply.
+                    texts.append(NO_OUTPUT)
+                    result.text = "\n\n".join(texts)
                 answered.extend(unanswered)
                 unanswered.clear()
                 if interactive and not handle.close_input():
@@ -498,5 +508,5 @@ def run_turn(
         )
 
     if not result.text:
-        result.text = "(no output)"
+        result.text = NO_OUTPUT
     return result

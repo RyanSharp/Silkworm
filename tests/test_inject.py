@@ -87,8 +87,8 @@ while True:
         out({"type": "result", "result": "usage limit", "is_error": True,
              "session_id": "S1", "total_cost_usd": 0.75, "duration_ms": 5, "num_turns": 1})
         continue
-    out({"type": "result", "result": "AGAIN " + text, "session_id": "S1",
-         "total_cost_usd": 0.75, "duration_ms": 5, "num_turns": 1})
+    out({"type": "result", "result": "" if mode == "empty_further" else "AGAIN " + text,
+         "session_id": "S1", "total_cost_usd": 0.75, "duration_ms": 5, "num_turns": 1})
 log.write("EOF\n"); log.flush()
 '''
 
@@ -248,6 +248,23 @@ def test_failed_further_turn_not_answered_by_a_later_one():
           r and r.text == "ANSWER first\n\nAGAIN extra a\n\nAGAIN extra c", repr(r and r.text))
     check("a and c answered, b not",
           [i.answered for i in got["i"]] == [True, False, True], [i.answered for i in got["i"]])
+
+
+def test_empty_further_turn_answers_visibly():
+    print("\na further turn that succeeds saying nothing answers its message, visibly")
+    got = {}
+
+    def during(h, open_gate):
+        got["inj"] = h.inject("just do it quietly")
+        open_gate()             # answered by a further turn whose result is empty
+        got["state"] = got["inj"].wait(10)
+    box = _run("empty_further", during)
+    r = box.get("r")
+    check("run finished with a reply", not box["alive"] and r is not None, repr(box.get("e")))
+    check("taken", got["state"] == CR.Injection.TAKEN, got["state"])
+    check("answered: not sent again", got["inj"].answered is True and box["h"].ok)
+    check("the reply shows it got an empty answer",
+          r and r.text == "ANSWER first\n\n" + CR.NO_OUTPUT, repr(r and r.text))
 
 
 def test_untaken_message_does_not_hold_run_open():
