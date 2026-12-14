@@ -5815,8 +5815,9 @@ def inject_into_turn(key: str, prompt: str, task_id: str, on_written=None,
     the session holds it, but sending it again is the one way it is answered,
     and it is answered once. A message
     written but never echoed is looked for in the transcript before it is
-    sent again -- a run stopped just as it took one -- and recorded on the
-    task as written into the session, so a restart that hands the task to
+    sent again -- a run stopped just as it took one -- and then counts as
+    answered only if a reply follows it there, whatever the run's overall
+    outcome; it is recorded on the task as written into the session, so a restart that hands the task to
     the runner checks the session before it runs it (execute_task)."""
     handle = RUNNING.get(key)
     into = getattr(handle, "conversation_task", "")
@@ -5835,10 +5836,12 @@ def inject_into_turn(key: str, prompt: str, task_id: str, on_written=None,
         log.exception("inject_into_turn: on_written failed for %s", task_id)
     state = inj.wait()
     echoed = state == Injection.TAKEN
+    found = None
     if state != Injection.TAKEN and sid:
         # Stopped or killed just as the CLI took it: the session may hold it
         # all the same, and then it is not sent again.
-        if delivery.find(harvester.find_transcript(sid), prompt, inj.at):
+        found = delivery.find(harvester.find_transcript(sid), prompt, inj.at)
+        if found:
             state = Injection.TAKEN
     if state == Injection.TAKEN:
         try:
@@ -5847,9 +5850,17 @@ def inject_into_turn(key: str, prompt: str, task_id: str, on_written=None,
             log.exception("inject_into_turn: on_taken failed for %s", task_id)
         handle.ended.wait()
         # Echoed: the run knows which of its results answered it. Found only
-        # in the transcript: the run cannot say, so as before, the run's
-        # overall outcome decides.
-        if not (inj.answered if echoed else handle.ok):
+        # in the transcript: the run cannot say, and its overall outcome is
+        # no evidence -- it may have succeeded on what it was already
+        # answering and stopped before this one -- so the transcript decides:
+        # answered only if a real reply follows the message there. Not found
+        # again (None) is no evidence either: queued, never closed unanswered.
+        if echoed:
+            answered = inj.answered
+        else:
+            answered = delivery.carried(harvester.find_transcript(sid),
+                                        found.get("uuid") or "") is True
+        if not answered:
             state = "unanswered"
     if state != Injection.TAKEN:
         task_store.update(task_id, injected=None)

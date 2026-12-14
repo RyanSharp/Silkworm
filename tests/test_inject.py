@@ -555,17 +555,47 @@ def test_bot_answered_message_closed_though_later_turn_failed():
     check("closed done, once", moves == [("T2", "running"), ("T2", "done")], moves)
 
 
-def test_bot_dropped_but_in_session_is_not_resent():
-    print("\na message dropped as the run died, yet in the session, is not sent again")
+def _midturn_transcript(*after):
+    """A transcript holding the mid-turn message "hello", then `after`."""
     d = Path(tempfile.mkdtemp())
     path = d / "t.jsonl"
-    path.write_text(json.dumps({"type": "attachment", "uuid": "q1",
-                                "timestamp": datetime.now(timezone.utc).isoformat(),
-                                "attachment": {"type": "queued_command", "prompt": "hello",
-                                               "commandMode": "prompt"}}) + "\n")
-    fn, ts, moves = _injector(_Handle(CR.Injection.DROPPED), transcript=path)
-    check("treated as taken", fn("k", "hello", "T2") is True)
-    check("closed, not queued", ("T2", "done") in moves)
+    now = datetime.now(timezone.utc).isoformat()
+    lines = [{"type": "attachment", "uuid": "q1", "timestamp": now,
+              "attachment": {"type": "queued_command", "prompt": "hello",
+                             "commandMode": "prompt"}}, *after]
+    path.write_text("".join(json.dumps(e) + "\n" for e in lines))
+    return path
+
+
+_REPLY = {"type": "assistant", "uuid": "a1",
+          "message": {"model": "claude-opus-5-5", "content": [{"type": "text", "text": "hi"}]}}
+
+
+def test_bot_dropped_but_in_session_is_not_resent():
+    print("\na message dropped as the run died, yet in the session and replied to, is not sent again")
+    for name, ok in (("run succeeded", True), ("run failed", False)):
+        fn, ts, moves = _injector(_Handle(CR.Injection.DROPPED, ok=ok),
+                                  transcript=_midturn_transcript(_REPLY))
+        check(f"{name}: treated as answered", fn("k", "hello", "T2") is True)
+        check(f"{name}: closed, not queued", ("T2", "done") in moves, moves)
+
+
+def test_bot_in_session_without_reply_is_queued():
+    print("\na message found only in the session, with no reply after it, is queued though the run succeeded")
+    for name, after in (("nothing after it", ()),
+                        ("only a synthetic stand-in after it",
+                         ({"type": "assistant", "uuid": "a1",
+                           "message": {"model": "<synthetic>", "content": []}},)),
+                        ("only a later prompt after it",
+                         ({"type": "user", "uuid": "u2",
+                           "timestamp": datetime.now(timezone.utc).isoformat(),
+                           "message": {"content": "later"}},))):
+        fn, ts, moves = _injector(_Handle(CR.Injection.DROPPED, ok=True),
+                                  transcript=_midturn_transcript(*after))
+        check(f"{name}: queued", fn("k", "hello", "T2") is False)
+        check(f"{name}: not closed, not marked injected",
+              moves == [] and not ts["T2"].get("injected"), (moves, ts["T2"]))
+        check(f"{name}: nothing recorded against the turn", not ts["T1"].get("absorbed"))
 
 
 def test_handle_prompt_wiring():
