@@ -10,6 +10,7 @@ messages/commands into threads. Stdlib only; binds 127.0.0.1 only.
 """
 
 import gzip
+import http.client
 import hashlib
 import json
 import os
@@ -371,6 +372,18 @@ def bot_call(path: str, payload: dict, timeout: float = 1.0) -> dict:
     return answer
 
 
+def bot_get(path: str, timeout: float = 10) -> tuple:
+    """GET a bot route (a LocalServer `get`): (status, body), (0, b"") if the
+    bot can't be reached."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{BOT_PORT}{path}", timeout=timeout) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, b""
+    except Exception:
+        return 0, b""
+
+
 def bot_failure() -> str:
     """"unknown" or "offline" for this thread's last empty bot_call;
     "offline" if it said nothing (a stand-in bot_call)."""
@@ -388,6 +401,49 @@ SEND_UNKNOWN = {"ok": False, "unknown": True,
 #: How long /api/send waits on the bot (which waits WEB_COMMAND_WAIT_S on a
 #: command, and WEB_REPEAT_WAIT_S on a repeat still under way).
 SEND_WAIT_S = 20
+
+
+# --- Talk mode: a spoken question, relayed to the bot's /voice -------------
+
+#: A clip the bot's speech service made, as the bot names it (voice.audio_url),
+#: and as this page serves it (/api/talk/audio/<id>.wav).
+TALK_AUDIO_RE = re.compile(r"/api/talk/audio/([0-9a-f]{8,32})\.wav")
+#: How long /api/talk waits on the bot between lines. The bot says "wait"
+#: every couple of seconds while a turn runs (voice.HEARTBEAT_S), so a
+#: silence this long is a bot gone, not a long turn.
+TALK_IDLE_S = 30
+
+
+def bot_stream(path: str, payload: dict, timeout: float = TALK_IDLE_S):
+    """POST `payload` to a streamed bot route (a LocalServer `stream` route)
+    and yield its NDJSON lines, raw bytes, as they come. Raises OSError if the
+    bot can't be reached. Closing the generator closes the connection, which
+    the bot takes as hanging up (voice.VoiceTurn.emit stops the turn)."""
+    conn = http.client.HTTPConnection("127.0.0.1", int(BOT_PORT), timeout=timeout)
+    try:
+        body = json.dumps(payload).encode()
+        conn.request("POST", path, body=body, headers={"Content-Type": "application/json"})
+        resp = conn.getresponse()
+        if resp.status != 200:
+            raise OSError(f"the bot answered {resp.status}")
+        while True:
+            line = resp.readline()
+            if not line:
+                return
+            if line.strip():
+                yield line if line.endswith(b"\n") else line + b"\n"
+    finally:
+        conn.close()
+
+
+def talk_line(obj: dict) -> bytes:
+    return (json.dumps(obj) + "\n").encode()
+
+
+def talk_payload(payload: dict) -> dict:
+    """What /api/talk passes to the bot: the audio and the thread, nothing
+    else the page sent (dashboard_owner is this server's to add)."""
+    return {"audio": str(payload.get("audio") or ""), "key": str(payload.get("key") or "")}
 
 
 def send_answer(answer: dict) -> dict:
@@ -2346,6 +2402,45 @@ class Handler(BaseHTTPRequestHandler):
         self._send(401, b"unauthorized", "text/plain")
         return False
 
+    def _relay_talk(self, body: dict) -> None:
+        """Stream the bot's /voice answer to the page line by line. The page
+        hanging up (barge-in, the call ended) closes the bot's connection
+        too, which stops the turn. Every answer ends with a "done" line, ours
+        if the bot never said one."""
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Accel-Buffering", "no")
+        self.send_header("X-Silkworm-Build", BUILD)
+        self.end_headers()
+        self.close_connection = True
+        done = False
+        lines = bot_stream("/voice", body)
+        try:
+            for line in lines:
+                if b'"stage": "done"' in line or b'"stage":"done"' in line:
+                    done = True
+                self.wfile.write(line)
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            return                     # the page hung up: closing `lines` hangs up on the bot
+        except OSError as e:
+            if not done:
+                err = "bot is offline" if isinstance(e, ConnectionRefusedError) else f"lost the bot: {e}"
+                try:
+                    self.wfile.write(talk_line({"stage": "done", "error": err, "timings": {}}))
+                except OSError:
+                    pass
+            return
+        finally:
+            lines.close()
+        if not done:
+            try:
+                self.wfile.write(talk_line({"stage": "done", "error": "the bot stopped answering",
+                                            "timings": {}}))
+            except OSError:
+                pass
+
     def _owner(self) -> tuple:
         """(owner, "") when this request is verifiably the owner's -- through
         serve, as VIZ_TAILSCALE_LOGIN, past the cross-site checks, from
@@ -2561,6 +2656,16 @@ class Handler(BaseHTTPRequestHandler):
                     "Cache-Control": "private, max-age=86400"})
                 return
             self._send_download(p)
+        elif TALK_AUDIO_RE.fullmatch(url.path):
+            # A clip of what Silkworm says (or an acknowledgement), from the
+            # bot, which asks its speech service (bot.handle_voice_audio).
+            aid = TALK_AUDIO_RE.fullmatch(url.path).group(1)
+            status, body = bot_get(f"/voice/audio/{aid}.wav")
+            if status == 200:
+                self._send(200, body, "audio/wav", {"Cache-Control": "private, max-age=3600",
+                                                    "X-Content-Type-Options": "nosniff"})
+            else:
+                self._send(404, b"no such clip", "text/plain")
         elif url.path == "/thumb":
             p = allowed_download(qs.get("path", [""])[0])
             if p and p.suffix.lower() in INLINE_VIDEOS:
@@ -2673,6 +2778,22 @@ class Handler(BaseHTTPRequestHandler):
             # and attached files travel inside the request.
             answer = bot_call("/web-message", payload, timeout=SEND_WAIT_S)
             self._json(send_answer(answer))
+        elif url.path == "/api/talk":
+            # Talk mode: one spoken question (16 kHz WAV, base64), streamed
+            # back as the bot's NDJSON (bot.handle_voice). Vouched for exactly
+            # as /api/send: the bot opens your grant only on what is said here.
+            body = talk_payload(payload)
+            owner, why = self._owner()
+            if owner:
+                body["dashboard_owner"] = owner
+            elif proxied(self.headers):
+                log_owner_refusal(why)
+            self._relay_talk(body)
+        elif url.path == "/api/talk-cancel":
+            # Barge-in or hang-up: stop that voice turn (bot.handle_voice_cancel).
+            answer = bot_call("/voice-cancel", {"id": str(payload.get("id") or "")[:64]},
+                              timeout=5)
+            self._json(answer or {"ok": False, "error": "bot is offline"})
         elif url.path == "/api/plan":
             # The operator's plan card, and its Run / Not now buttons: an
             # answer to the plan only on the owner this route vouches for,
@@ -3358,6 +3479,48 @@ PAGE = r"""<!doctype html>
                              font-size: var(--fs-md); text-decoration: none; display: inline-flex;
                              align-items: center; justify-content: center; }
   #filesheet .acts button[disabled] { opacity: .6; }
+  /* Talk mode: a call with the thread -- what was heard and said, and one
+     big button. Full screen on a phone; a column down the middle on a laptop. */
+  #talkview { position: fixed; inset: 0; z-index: 66; background: var(--bg); display: none;
+              justify-content: center; overscroll-behavior: contain; }
+  #talkview.open { display: flex; }
+  #talkview .tkbox { display: flex; flex-direction: column; width: min(calc(var(--sp-8) * 16), 100%);
+                     height: 100dvh; box-sizing: border-box;
+                     padding: env(safe-area-inset-top) var(--sp-4) env(safe-area-inset-bottom); }
+  #talkview .tkhead { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-3) 0; }
+  #talkview .tkhead button { min-width: var(--tap, 36px); min-height: var(--tap, 36px); border-radius: var(--r-pill);
+                             border: 0; background: var(--fill-1); color: var(--gold);
+                             font-size: var(--fs-xl); line-height: 1; }
+  #talkview .tktitle { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+  #talkview .tktitle b { font-size: var(--fs-lg); }
+  #talkview .tktitle span { color: var(--muted); font-size: var(--fs-sm); overflow: hidden;
+                            text-overflow: ellipsis; white-space: nowrap; }
+  #tklog { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-2);
+           padding: var(--sp-2) 0; overscroll-behavior: contain; }
+  /* flex: none and a fit-content width: in a scrolling column WebKit otherwise
+     sizes a bubble that may break anywhere to one letter's width */
+  #tklog .tk { flex: none; width: fit-content; max-width: 85%; box-sizing: border-box;
+               padding: var(--bubble-pad, var(--sp-2) var(--sp-3)); border-radius: var(--r-lg);
+               font-size: var(--fs-base); overflow-wrap: break-word; }
+  #tklog .tk.tku { align-self: flex-end; background: var(--silk); color: var(--on-silk); }
+  #tklog .tk.tks { align-self: flex-start; background: var(--panel); border: 1px solid var(--line); }
+  #tklog .tk.tkn { align-self: flex-start; color: var(--muted); font-style: italic; font-size: var(--fs-sm);
+                  padding: 0 var(--sp-3); }
+  #tklog .tk.tkn.bad { color: var(--bad); font-style: normal; }
+  #tklog .tkempty { color: var(--muted); text-align: center; margin: auto 0; font-size: var(--fs-md); }
+  #talkview .tkstate { text-align: center; color: var(--muted); font-size: var(--fs-md); min-height: 1.4em;
+                       margin-top: var(--sp-2); }
+  #talkview .tkstate.bad { color: var(--bad); }
+  #talkview .tkorb { display: block; margin: var(--sp-3) auto var(--sp-2); width: calc(var(--sp-8) * 3.5);
+                     height: calc(var(--sp-8) * 3.5); border-radius: 50%; border: 1px solid var(--line);
+                     background: var(--panel); color: var(--ink); font-size: var(--fs-lg);
+                     font-weight: var(--fw-semi); }
+  #talkview .tkorb.incall { background: var(--accent); color: var(--on-accent); border-color: var(--accent-deep); }
+  #talkview .tkorb.listening { box-shadow: 0 0 0 var(--sp-15) var(--accent-soft); }
+  #talkview .tkorb.speaking { box-shadow: 0 0 0 var(--sp-15) var(--accent-line); }
+  #talkview .tknote { text-align: center; color: var(--quiet); font-size: var(--fs-xs); margin-bottom: var(--sp-2); }
+  #talkview .tktimes { text-align: center; color: var(--quiet); font: var(--fs-2xs) var(--mono); min-height: 1.2em;
+                        margin-bottom: var(--sp-2); }
   /* the viewer: one image or video at the screen's size */
   #mview { position: fixed; inset: 0; z-index: 60; background: var(--viewer); display: flex;
            flex-direction: column; opacity: 0; visibility: hidden; overscroll-behavior: contain;
@@ -4859,6 +5022,8 @@ PAGE = r"""<!doctype html>
     #chathead .cst { flex: none; }
     #chathead .cst.run { color: var(--ok); }
     #chathead .cst.bad { color: var(--bad); }
+    #chathead .csub .ctalk { border: 1px solid var(--line); border-radius: var(--r-pill); padding: 0 var(--sp-25); }
+    #chathead .csub .ctalk.op { border-color: var(--accent-line); color: var(--accent); }
     #chathead .csub .cstop { margin-left: auto; border: 1px solid var(--line); border-radius: var(--r-pill);
                              padding: 0 var(--sp-25); }
     #chathead .cinfo { grid-column: 3; grid-row: 1; align-self: start; width: var(--tap); padding: 0;
@@ -5165,6 +5330,19 @@ PAGE = r"""<!doctype html>
 </div>
 <div id="filesheet" role="dialog" aria-modal="true" aria-label="file" aria-hidden="true"
      onclick="if(event.target.id==='filesheet')closeFileSheet()"><div class="fsbox" id="fsbox"></div></div>
+<div id="talkview" role="dialog" aria-modal="true" aria-label="Talk" aria-hidden="true">
+  <div class="tkbox">
+    <div class="tkhead">
+      <button onclick="closeTalk()" title="back to the thread" aria-label="close Talk">‹</button>
+      <div class="tktitle"><b>Talk</b><span id="tkthread"></span></div>
+    </div>
+    <div id="tklog" aria-live="polite"></div>
+    <div id="tkstate" class="tkstate"></div>
+    <button id="tkorb" class="tkorb" onclick="talkToggle()">Start</button>
+    <div id="tktimes" class="tktimes"></div>
+    <div class="tknote">Speech is turned to text on the mini. What you say and its full reply land in the thread.</div>
+  </div>
+</div>
 <div id="taskmodal" onclick="if(event.target.id==='taskmodal')toggleTasks()">
   <div class="box">
     <button class="ghost xclose" onclick="toggleTasks()" title="close">✕</button>
@@ -6920,6 +7098,378 @@ function closeFileSheet() {
   if (el.setAttribute) el.setAttribute("aria-hidden", "true");
   setHTML(document.getElementById("fsbox"), "");
 }
+// --- Talk mode ---
+// A call with a thread: an energy detector in an AudioWorklet decides when
+// you start and stop talking; what you said goes to /api/talk as 16 kHz WAV
+// (the bot's /voice: transcribed on the mini, sent into the thread as a typed
+// message would be); the reply streams back as NDJSON lines, each spoken clip
+// played in order. Talking over it stops the audio and cancels the turn
+// (barge-in). The call is the page's only way to the microphone and only
+// starts on a tap, which is what lets iOS open the mic and the speaker.
+//: The mic's blocks (128 samples, under 3 ms) are gathered into frames of
+//: this length in the worklet, so the counts below are in real time.
+const TALK_FRAME_MS = 20;
+const TALK_VAD = {
+  on: 0.02,            // loud enough to be speech (RMS of a frame)
+  off: 0.012,          // quiet enough to be a pause
+  startFrames: 3,      // this many loud 20 ms frames in a row (60 ms) start an utterance
+  preRollMs: 300,      // ...kept from just before, so the first syllable isn't cut
+  endMs: 700,          // this much quiet ends it
+  speakingBoost: 2.5,  // while Silkworm speaks, its own voice leaks past echo cancellation
+  maxMs: 55000,        // an utterance is cut here (the bot takes at most 60 s)
+};
+// When the page goes to the background on a phone, iOS stops its microphone.
+const TALK_HIDDEN_NOTE = "Call ended: the phone stops the microphone when the dashboard isn't on screen. Tap Start to call again.";
+// The voice-activity detector: push() each frame of the mic (a Float32Array),
+// and whether Silkworm is speaking; it answers "start" when you begin talking,
+// "end" when you have stopped, else null. take() hands over the utterance's
+// frames, pre-roll first.
+function makeVad(frameMs, opts) {
+  const o = Object.assign({}, TALK_VAD, opts || {});
+  const preMax = Math.max(1, Math.ceil(o.preRollMs / frameMs));
+  let talking = false, loud = 0, quietMs = 0, heardMs = 0, pre = [], chunks = [], capped = false;
+  return {
+    get talking() { return talking; },
+    // The last utterance was cut at maxMs, not ended by a pause: what starts
+    // next is the same speaker going on, not someone talking over a reply.
+    get capped() { return capped; },
+    push(samples, speaking) {
+      let e = 0;
+      for (let i = 0; i < samples.length; i++) e += samples[i] * samples[i];
+      const rms = Math.sqrt(e / (samples.length || 1));
+      if (!talking) {
+        pre.push(samples);
+        if (pre.length > preMax) pre.shift();
+        loud = rms > (speaking ? o.on * o.speakingBoost : o.on) ? loud + 1 : 0;
+        if (loud < o.startFrames) return null;
+        talking = true; quietMs = 0; heardMs = pre.length * frameMs;
+        chunks = pre; pre = [];
+        return "start";
+      }
+      chunks.push(samples);
+      heardMs += frameMs;
+      quietMs = rms < o.off ? quietMs + frameMs : 0;
+      if (quietMs < o.endMs && heardMs < o.maxMs) return null;
+      capped = quietMs < o.endMs;
+      talking = false; loud = 0; quietMs = 0;
+      return "end";
+    },
+    take() { const c = chunks; chunks = []; return c; },
+    reset() { talking = false; loud = 0; quietMs = 0; heardMs = 0; pre = []; chunks = []; capped = false; },
+  };
+}
+// Frames at `rate` to a 16 kHz mono 16-bit WAV (bytes): each output sample
+// the average of the input samples it stands for.
+function wav16k(chunks, rate) {
+  const n = chunks.reduce((a, c) => a + c.length, 0), all = new Float32Array(n);
+  let o = 0;
+  for (const c of chunks) { all.set(c, o); o += c.length; }
+  const ratio = rate / 16000, len = Math.floor(n / ratio), pcm = new Int16Array(len);
+  for (let i = 0; i < len; i++) {
+    const a = Math.floor(i * ratio), b = Math.max(a + 1, Math.floor((i + 1) * ratio));
+    let sum = 0;
+    for (let j = a; j < b && j < n; j++) sum += all[j];
+    const v = Math.max(-1, Math.min(1, sum / (b - a)));
+    pcm[i] = Math.round(v * 0x7fff);
+  }
+  const buf = new ArrayBuffer(44 + len * 2), d = new DataView(buf);
+  const w = (p, str) => { for (let i = 0; i < str.length; i++) d.setUint8(p + i, str.charCodeAt(i)); };
+  w(0, "RIFF"); d.setUint32(4, 36 + len * 2, true); w(8, "WAVEfmt "); d.setUint32(16, 16, true);
+  d.setUint16(20, 1, true); d.setUint16(22, 1, true); d.setUint32(24, 16000, true); d.setUint32(28, 32000, true);
+  d.setUint16(32, 2, true); d.setUint16(34, 16, true); w(36, "data"); d.setUint32(40, len * 2, true);
+  new Int16Array(buf, 44).set(pcm);
+  return new Uint8Array(buf);
+}
+function bytesToBase64(u8) {
+  let s = "";
+  for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+// A streamed NDJSON body, one parsed object per line to onEvent as each
+// arrives: a line split across reads is joined, a last line with no newline
+// still counts, and a line that isn't a JSON object is skipped.
+async function readNdjson(body, onEvent) {
+  const reader = body.getReader(), dec = new TextDecoder();
+  let rest = "";
+  const one = line => {
+    line = line.trim();
+    if (!line) return;
+    let ev;
+    try { ev = JSON.parse(line); } catch (e) { return; }
+    if (ev && typeof ev === "object" && !Array.isArray(ev)) onEvent(ev);
+  };
+  for (;;) {
+    const {value, done} = await reader.read();
+    if (done) break;
+    rest += dec.decode(value, {stream: true});
+    let i;
+    while ((i = rest.indexOf("\n")) >= 0) { one(rest.slice(0, i)); rest = rest.slice(i + 1); }
+  }
+  one(rest + dec.decode());
+}
+// A clip as the bot names it (/voice/audio/<id>.wav), as this page serves it.
+function talkAudioUrl(audio) {
+  const m = /^\/voice\/audio\/([0-9a-f]{8,32})\.wav$/.exec(String(audio || ""));
+  return m ? `/api/talk/audio/${m[1]}.wav` : "";
+}
+const talk = {open: false, key: "", inCall: false, ctx: null, stream: null, node: null, vad: null,
+              controller: null, turnId: "", gen: 0, playing: [], playEnd: 0, chain: Promise.resolve(),
+              pending: 0, session: null,
+              lines: [], state: "", bad: false, reply: null, mark: null, times: ""};
+function talkIsOpen() { return talk.open; }
+function talkSay(cls, text) {
+  const line = {cls, text: String(text || "")};
+  talk.lines.push(line);
+  if (talk.lines.length > 200) talk.lines.shift();
+  drawTalk();
+  return line;
+}
+function talkState(text, bad) { talk.state = text; talk.bad = !!bad; drawTalk(); }
+function drawTalk() {
+  const el = document.getElementById("talkview");
+  if (!el || !talk.open) return;
+  const s = (typeof sessions !== "undefined" && Array.isArray(sessions)) ? sessions.find(x => x.key === talk.key) : null;
+  const title = talk.key && talk.key === operatorHome ? "Operator" : (s && s.title) || (active && active.key === talk.key && active.title) || "this thread";
+  document.getElementById("tkthread").textContent = title + " · speech stays on the mini";
+  const log = document.getElementById("tklog");
+  setHTML(log, talk.lines.length ? talk.lines.map(l =>
+      `<div class="tk ${l.cls}">${esc(l.text)}</div>`).join("")
+    : `<div class="tkempty">Tap Start, then just talk. Pause and it answers out loud; talk over it to interrupt.</div>`);
+  if (log.scrollHeight !== undefined) log.scrollTop = log.scrollHeight;
+  const st = document.getElementById("tkstate");
+  st.textContent = talk.state || (talk.inCall ? "Listening" : "Tap Start to begin a call");
+  st.classList.toggle("bad", talk.bad);
+  const orb = document.getElementById("tkorb");
+  const opening = !talk.inCall && !!talk.ctx;
+  orb.textContent = talk.inCall ? "End" : opening ? "Cancel" : "Start";
+  orb.setAttribute("aria-label", talk.inCall ? "End the call" : opening ? "Stop opening the call" : "Start a call");
+  orb.classList.toggle("incall", talk.inCall);
+  orb.classList.toggle("listening", !!(talk.vad && talk.vad.talking));
+  orb.classList.toggle("speaking", talkSpeaking());
+  document.getElementById("tktimes").textContent = talk.times;
+}
+// Opens Talk on thread `key`: the open thread's, else the operator's home.
+function openTalk(key) {
+  key = key || (active && active.key) || operatorHome || "";
+  if (!key) { toast("Open a thread to talk in (or start the operator with !operator)"); return; }
+  if (talk.open && talk.key !== key && (talk.inCall || talk.ctx)) talkEnd("Call ended");
+  if (talk.key !== key) { talk.lines = []; talk.times = ""; talk.state = ""; talk.bad = false; }
+  talk.key = key; talk.open = true;
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  const el = document.getElementById("talkview");
+  el.classList.add("open");
+  el.setAttribute("aria-hidden", "false");
+  drawTalk();
+}
+function closeTalk() {
+  // A call still opening (the mic asked for, not yet given) ends too.
+  if (talk.inCall || talk.ctx) talkEnd("Call ended");
+  talk.open = false;
+  const el = document.getElementById("talkview");
+  if (el) { el.classList.remove("open"); el.setAttribute("aria-hidden", "true"); }
+  // What was said is in the thread now: read it again.
+  if (active && active.key === talk.key && typeof loadTranscript === "function") loadTranscript();
+}
+// Speaking: a clip playing, or one still on its way (the gap between two
+// clips is still the reply, and talking into it is barging in).
+function talkSpeaking() { return !!(talk.ctx && (talk.ctx.currentTime < talk.playEnd || talk.pending > 0)); }
+function talkStopPlayback() {
+  for (const s of talk.playing) { try { s.stop(); } catch (e) { /* ended already */ } }
+  talk.playing = []; talk.playEnd = 0;
+}
+// One clip, after every clip before it. A clip of a turn since cancelled
+// (talk.gen moved on) is dropped, fetched or not.
+function talkQueue(audio, gen) {
+  const url = talkAudioUrl(audio);
+  if (!url || !talk.ctx) return talk.chain;
+  const ctx = talk.ctx;
+  talk.pending++;
+  const got = fetch(url).then(r => r.ok ? r.arrayBuffer() : Promise.reject(new Error("clip " + r.status)))
+    .then(b => ctx.decodeAudioData(b));
+  const done = () => { if (gen === talk.gen) talk.pending = Math.max(0, talk.pending - 1); };
+  talk.chain = talk.chain.then(() => got).then(buf => {
+    done();
+    if (gen !== talk.gen || !talk.inCall || ctx !== talk.ctx) return;
+    const src = ctx.createBufferSource();
+    src.buffer = buf; src.connect(ctx.destination);
+    const at = Math.max(ctx.currentTime + 0.02, talk.playEnd);
+    src.start(at);
+    talk.playEnd = at + buf.duration;
+    talk.playing.push(src);
+    src.onended = () => { talk.playing = talk.playing.filter(x => x !== src); drawTalk(); };
+    if (talk.mark && talk.mark.first_audio === undefined) talk.mark.first_audio = Math.round(performance.now() - talk.mark.t0 + (at - ctx.currentTime) * 1000);
+    drawTalk();
+  }).catch(e => { done(); if (gen === talk.gen) talkSay("tkn bad", "Couldn't play a clip: " + e.message); });
+  return talk.chain;
+}
+// Barge-in and hanging up: the bot is told first (it stops the turn within
+// a second), then the stream is dropped and its clips with it.
+// A turn whose id hasn't come yet (the bot names it in its first line) is
+// not dropped: its stream is read on until the id comes, so the bot is told
+// before it sends the words into the thread (talkSend).
+function talkCancelId(id) {
+  fetch("/api/talk-cancel", {method: "POST", keepalive: true,
+    headers: {"Content-Type": "application/json"}, body: JSON.stringify({id})}).catch(() => {});
+}
+function talkCancel() {
+  const id = talk.turnId;
+  talk.turnId = "";
+  talk.gen++;
+  talk.pending = 0;
+  // The cancelled turn's clips no longer hold up the next turn's.
+  talk.chain = Promise.resolve();
+  if (id) talkCancelId(id);
+  if (talk.controller && id) { try { talk.controller.abort(); } catch (e) { /* gone */ } }
+  talk.controller = null;
+  talk.reply = null;
+}
+function talkEvent(ev, gen) {
+  if (gen !== talk.gen) return;
+  const st = ev.stage;
+  if (st === "start") talk.turnId = String(ev.id || "");
+  else if (st === "stt") talkSay("tku", ev.text || "(nothing heard)");
+  else if (st === "ack") talkQueue(ev.audio, gen);
+  else if (st === "status") { talkSay("tkn", ev.text); talkQueue(ev.audio, gen); }
+  else if (st === "sentence") {
+    if (!talk.reply) talk.reply = talkSay("tks", "");
+    talk.reply.text += (talk.reply.text ? " " : "") + (ev.text || "");
+    talkQueue(ev.audio, gen);
+    talkState("Speaking — talk over it to interrupt");
+  } else if (st === "error") talkSay("tkn bad", ev.error || "something went wrong");
+  else if (st === "done") {
+    if (ev.error && ev.error !== "heard nothing") talkSay("tkn bad", ev.error);
+    else if (ev.error) talkSay("tkn", "(didn't catch that)");
+    const t = ev.timings || {};
+    const bits = [["heard", t.stt_done], ["first words", t.first_sentence_audio], ["all", t.total]]
+      .filter(([, v]) => typeof v === "number").map(([k, v]) => `${k} ${(v / 1000).toFixed(1)}s`);
+    if (talk.mark && talk.mark.first_audio !== undefined) bits.unshift(`you heard it after ${(talk.mark.first_audio / 1000).toFixed(1)}s`);
+    talk.times = bits.join(" · ");
+    talk.turnId = "";
+  }
+}
+// One utterance, to the bot; its answer, as it comes.
+async function talkSend(wav) {
+  talkCancel();
+  const gen = talk.gen, controller = new AbortController();
+  talk.controller = controller;
+  talk.mark = {t0: performance.now()};
+  talkState("Thinking…");
+  try {
+    const r = await fetch("/api/talk", {method: "POST", signal: controller.signal,
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({key: talk.key, audio: bytesToBase64(wav)})});
+    if (!r.ok || !r.body) throw new Error(r.status === 403 || r.status === 401
+      ? "the dashboard refused it (" + r.status + ")" : "the dashboard answered " + r.status);
+    await readNdjson(r.body, ev => {
+      if (gen === talk.gen) return talkEvent(ev, gen);
+      // Cancelled before the bot said which turn this is: tell it now, then go.
+      if (ev.stage === "start" && ev.id) { talkCancelId(String(ev.id)); controller.abort(); }
+    });
+  } catch (e) {
+    if (e.name !== "AbortError" && gen === talk.gen) talkSay("tkn bad", "Couldn't send it: " + e.message);
+  } finally {
+    if (talk.controller === controller) talk.controller = null;
+    if (gen === talk.gen && talk.inCall) {
+      // Back to listening once the last clip has played.
+      talk.chain.then(() => { if (gen === talk.gen && talk.inCall && !talk.controller) talkState("Listening"); });
+    }
+  }
+}
+// One frame of the microphone, from the worklet.
+function talkFrame(samples) {
+  if (!talk.inCall || !talk.vad) return;
+  const capped = talk.vad.capped;
+  const heard = talk.vad.push(samples, talkSpeaking());
+  if (heard === "start") {
+    if (talkSpeaking() || ((talk.controller || talk.turnId) && !capped)) {
+      talkStopPlayback();
+      talkCancel();
+      talkSay("tkn", "(you talked over it — it stopped)");
+    }
+    talkState("Hearing you…");
+  } else if (heard === "end") {
+    talkSend(wav16k(talk.vad.take(), talk.ctx.sampleRate));
+  }
+  const orb = document.getElementById("tkorb");
+  if (orb) { orb.classList.toggle("listening", talk.vad.talking); orb.classList.toggle("speaking", talkSpeaking()); }
+}
+const TALK_WORKLET = `class Tap extends AudioWorkletProcessor {
+  constructor(o) { super(); this.n = (o.processorOptions && o.processorOptions.frame) || 960;
+    this.buf = new Float32Array(this.n); this.at = 0; }
+  process(inputs) {
+    const ch = inputs[0] && inputs[0][0];
+    if (!ch) return true;
+    for (let i = 0; i < ch.length; i++) {
+      this.buf[this.at++] = ch[i];
+      if (this.at === this.n) { this.port.postMessage(this.buf.slice(0)); this.at = 0; }
+    }
+    return true;
+  }
+}
+registerProcessor("silkworm-tap", Tap);`;
+// The tap on Start: the user gesture iOS needs to open the speaker and the mic.
+async function talkStart() {
+  if (talk.inCall || talk.ctx) return;               // in a call, or one opening
+  // Made in the tap itself, before any await: Safari unlocks audio only there.
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    talkState("This browser can't record here (it needs the dashboard over https)", true);
+    return;
+  }
+  if (navigator.audioSession) {
+    try { talk.session = navigator.audioSession.type; navigator.audioSession.type = "play-and-record"; }
+    catch (e) { /* older Safari */ }
+  }
+  const ctx = new Ctx();
+  if (ctx.resume) ctx.resume().catch(() => {});
+  talk.ctx = ctx;
+  talkState("Opening the microphone…");
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({audio:
+      {echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1}});
+    talk.stream = stream;
+    await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([TALK_WORKLET], {type: "text/javascript"})));
+    if (talk.ctx !== ctx) { stream.getTracks().forEach(t => t.stop()); return; }   // ended meanwhile
+    const frame = Math.round(ctx.sampleRate * TALK_FRAME_MS / 1000);
+    const node = new AudioWorkletNode(ctx, "silkworm-tap", {processorOptions: {frame}});
+    ctx.createMediaStreamSource(stream).connect(node);
+    talk.node = node;
+    talk.vad = makeVad(frame / ctx.sampleRate * 1000);
+    node.port.onmessage = ({data}) => talkFrame(data);
+    talk.inCall = true;
+    talkState("Listening");
+  } catch (e) {
+    if (talk.ctx !== ctx) return;                    // ended while it opened: said already
+    talkEnd("");
+    talkState(e && e.name === "NotAllowedError"
+      ? "Microphone blocked: allow it for this site in Settings, then tap Start"
+      : "Microphone: " + ((e && e.message) || e), true);
+  }
+}
+function talkEnd(why) {
+  talk.inCall = false;
+  talkStopPlayback();
+  talkCancel();
+  if (talk.node) { try { talk.node.port.onmessage = null; talk.node.disconnect(); } catch (e) { /* gone */ } }
+  if (talk.stream) talk.stream.getTracks().forEach(t => t.stop());
+  if (talk.ctx && talk.ctx.close) talk.ctx.close().catch(() => {});
+  talk.node = null; talk.stream = null; talk.ctx = null; talk.vad = null;
+  talk.chain = Promise.resolve();
+  if (talk.session !== null && navigator.audioSession) {
+    try { navigator.audioSession.type = talk.session; } catch (e) { /* older Safari */ }
+  }
+  talk.session = null;
+  talkState(why === undefined ? "Call ended" : why);
+}
+function talkToggle() {
+  if (talk.inCall || talk.ctx) talkEnd("Call ended");
+  else talkStart();
+}
+// iOS stops a home-screen app's microphone when it goes to the background:
+// end the call, and say so, rather than seem to listen to nothing.
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && talk.inCall) { talkEnd(TALK_HIDDEN_NOTE); talkSay("tkn", "Call ended when the dashboard left the screen."); }
+});
 // A line the harness wrote: its mark, what it was, the time; it opens onto
 // the raw text it stands for.
 const EVENT_MARK = {ok: "✓", bad: "!", info: "•", wake: "⏱", resume: "↻"};
@@ -7365,6 +7915,15 @@ function mviewTouchEnd() {
   document.addEventListener("mouseup", () => { drag = null; });
 })();
 document.addEventListener("keydown", e => {
+  // Talk mode is over everything: Escape leaves it, and nothing under it acts.
+  if (talkIsOpen() && !fileSheetOpen()) {
+    if (e.key === "Escape") {
+      closeTalk();
+      if (e.preventDefault) e.preventDefault();
+    }
+    if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+    return;
+  }
   // Only the sheet's: what is under it (a viewer, a task page) stays open.
   if (fileSheetOpen()) {
     if (e.key === "Escape") {
@@ -7512,7 +8071,8 @@ function chatHead(s, live, nFiles) {
     <button class="cinfo" onclick="document.body.classList.toggle('threadinfo')" title="thread details: resume, Slack, model, reset" aria-label="thread details">⋯</button>
     <div class="csub">${state}${queued ? `<span class="cst">· ${queued} queued</span>` : ""}${
       nFiles ? `<button class="cattach" onclick="openDrawer()" title="attachments" aria-label="Attachments (${nFiles})">📎 ${nFiles}</button>` : ""}${
-      s.project ? projLink(s.project, s.project, "cproj") : ""}${
+      s.project ? projLink(s.project, s.project, "cproj") : ""}<button class="ctalk${
+      s.key === operatorHome ? " op" : ""}" onclick="openTalk()" title="talk to it out loud" aria-label="Talk">🎙 Talk</button>${
       running ? `<button class="cstop" onclick="cmdSend('!stop')">■ Stop</button>` : ""}</div>`;
 }
 function drawChatHead() {
@@ -7526,6 +8086,7 @@ function transcriptHead(s) {
     <button class="act" onclick="navigator.clipboard.writeText(document.getElementById('cmd').textContent);toast('Copied')">Copy resume cmd</button>
     ${s.slack_link ? `<button class="ghost" onclick="window.open('${esc(s.slack_link)}')">Open in Slack</button>` : ""}
     ${threadFiles().length ? `<button class="ghost tattach" onclick="openDrawer()">📎 Attachments (${threadFiles().length})</button>` : ""}
+    <button class="ghost ttalk" onclick="openTalk()" title="a spoken call with this thread">🎙 Talk</button>
     ${s.running ? `<button class="ghost" onclick="cmdSend('!stop')">■ Stop</button>` : ""}
     ${s.checked_out ? `<button class="ghost" onclick="cmdSend('!takeover')">Take over</button>
                        <button class="ghost" onclick="cmdSend('!back')">Reclaim</button>` : ""}
@@ -13772,6 +14333,8 @@ if (window.history && history.state && (history.state.reading || history.state.m
   history.replaceState(null, "");
 if (window.addEventListener)
   window.addEventListener("popstate", () => {
+    // Talk, too: back leaves the call.
+    if (talkIsOpen()) closeTalk();
     // A file's sheet goes with whatever back leaves (it has no entry of its own).
     if (fileSheetOpen()) closeFileSheet();
     // The viewer's first: back closes it, and stays in the thread.
@@ -13789,6 +14352,7 @@ if (window.addEventListener)
 //                                         open, or its newest message with files in view
 //     [&media=<path>]                     ...one of its images or videos in the viewer
 //     [&file=<path>]                      ...one of its other files, in its sheet
+//     [&talk=1]                           ...Talk mode on it (a spoken call)
 //   ?view=inbox | threads                 the phone's home on Needs you (the default), or the list
 //   ?view=stats | tasks[&tab=all] | projects | learnings
 //   ?view=project&slug=<slug>[&sec=<section>]  the project's own page, at a section
@@ -13839,6 +14403,8 @@ async function openLink(q) {
     const want = q.get("media");
     if (threadFiles().some(f => f.path === want && isMedia(f))) openMedia(want, "thread");
   }));
+  // &talk=1: Talk mode on the thread.
+  if (thread && q.get("talk")) whenFilesRead(thread, () => instantly(() => openTalk(thread)));
   // &file=<path>: one of the thread's own files (only those), in its sheet.
   if (thread && q.get("file")) whenFilesRead(thread, () => instantly(() => {
     const want = q.get("file");

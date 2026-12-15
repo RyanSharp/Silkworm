@@ -635,6 +635,45 @@ def inject_label(viz: Path, label: str, tap_ms: int = 8000) -> None:
                    + "</script>" + src[i:])
 
 
+#: Talk mode mid-call, for the "talk-call" view: with #talkshot (a fragment,
+#: so it is no deep link of the page's own), once Talk has
+#: opened, a sample exchange is written into its log and the button shown as
+#: in a call -- drawn by the page's own drawTalk. No microphone, no audio, no
+#: request: the simulator can't be tapped, so a real call can't be started.
+#: The words are invented, for the layout only.
+TALK_SHOT_JS = """(function () {
+  if (location.hash !== "#talkshot") return;
+  let tries = 0;
+  const t = setInterval(() => {
+    if (++tries > 80) return clearInterval(t);
+    if (typeof talk === "undefined" || !talk.open) return;
+    clearInterval(t);
+    talk.lines = [
+      {cls: "tku", text: "Has the Fathom update been approved yet?"},
+      {cls: "tkn", text: "Checking App Store status…"},
+      {cls: "tks", text: "Yes. The latest Fathom update is approved and has been live since Monday."},
+      {cls: "tku", text: "Okay, and anything else that needs me?"},
+      {cls: "tkn", text: "(you talked over it — it stopped)"},
+      {cls: "tku", text: "Never mind. What's running right now?"},
+      {cls: "tks", text: "Two tasks are running: the Mondays copy rewrite and a trader data refresh. Nothing is waiting on you."},
+    ];
+    talk.inCall = true;
+    talk.times = "you heard it after 3.1s · heard 0.3s · first words 2.9s · all 6.4s";
+    talk.state = "Speaking — talk over it to interrupt";
+    drawTalk();
+    document.getElementById("tkorb").classList.add("speaking");
+  }, 250);
+})();"""
+
+
+def inject_talk_shot(viz: Path) -> None:
+    """The copy's page can show Talk mid-call (TALK_SHOT_JS, #talkshot)."""
+    src = viz.read_text()
+    marker = "\n<script>\n"
+    i = src.index(marker, src.index("PAGE = r\"\"\""))
+    viz.write_text(src[:i] + "\n<script>" + TALK_SHOT_JS + "</script>" + src[i:])
+
+
 def start_dashboard(source: Path, home: Path, tmp: Path, bot_port: int, port: int,
                     trader_live: bool = False, probe: bool = False, label: str = "",
                     tap_ms: int = 8000):
@@ -645,6 +684,7 @@ def start_dashboard(source: Path, home: Path, tmp: Path, bot_port: int, port: in
         inject_probe(tmp / "visualizer.py", bot_port, probe if isinstance(probe, Path) else PROBE_JS)
     if label:
         inject_label(tmp / "visualizer.py", label, tap_ms)
+    inject_talk_shot(tmp / "visualizer.py")
     if (source / "assets").is_dir():
         shutil.copytree(source / "assets", tmp / "assets")
     # operator.json: whose thread the list pins (the operator's home).
@@ -977,6 +1017,10 @@ def views(ex: dict, project: str) -> list[tuple[str, str]]:
           if ex.get("media_mov") else []),
         # A thread with no session yet is what a new thread is until its first
         # turn writes: the page draws it from the key alone.
+        # Talk mode (a spoken call) on the operator's thread, or any: as it
+        # opens, and mid-call with a sample exchange (TALK_SHOT_JS).
+        ("talk", f"/?thread={quote(ex.get('operator') or ex['thread'])}&talk=1"),
+        ("talk-call", f"/?thread={quote(ex.get('operator') or ex['thread'])}&talk=1#talkshot"),
         ("thread-new", f"/?thread={quote(NEW_THREAD)}"),
         ("search", "/?q=" + quote("tailscale")),
         # A task id's first characters: the id match first, then mentions.
