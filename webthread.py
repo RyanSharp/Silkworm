@@ -170,6 +170,12 @@ def thread_state(turns: list[dict], running: bool) -> dict:
              "at": t.get("updated") or t.get("created") or 0}
         if t.get("state") in (tasks.FAILED, tasks.CANCELLED, tasks.BLOCKED):
             r["why"] = _why(t)
+        elif t.get("state") == tasks.QUEUED:
+            # Sent while a turn ran: going into it now, or why it could not.
+            if t.get("injected"):
+                r["into"] = "taken" if t["injected"].get("taken") else "sending"
+            elif (t.get("not_injected") or {}).get("why"):
+                r["why"] = str(t["not_injected"]["why"])[:200]
         return r
     queued = [row(t) for t in convo if t.get("state") == tasks.QUEUED]
     now = [row(t) for t in convo if t.get("state") == tasks.RUNNING]

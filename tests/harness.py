@@ -105,7 +105,8 @@ SHARED_HELPERS = ("send_back", "review_addendum", "task_base", "unmerged_survey"
                   "user_grant", "record_user_decision", "outage_summary",
                   "dashboard_owner", "grant_starter", "plan_guard_refused", "release_lift",
                   "recommend_task", "_switched_note", "stale_review",
-                  "reverify_on_land", "filing_waits", "park_for_deps")
+                  "reverify_on_land", "filing_waits", "park_for_deps",
+                  "not_injectable", "not_injected")
 
 
 #: What a lifted function gets for a bot.py global that is not a module and
@@ -934,7 +935,8 @@ def _web_bot(tmp: Path):
     inject = _bot_func("inject_into_turn", **shared, Injection=Injection,
                        delivery=__import__("delivery"),
                        harvester=types.SimpleNamespace(find_transcript=lambda s: None),
-                       task_state=_task_state_for(ts), log=logging.getLogger("t"))
+                       task_state=_task_state_for(ts), log=logging.getLogger("t"),
+                       time=time)
     prompt_fn = _bot_func(
         "handle_prompt", **shared, inject_into_turn=inject,
         INJECTED_LINE=":inbox_tray: sent into the running turn",

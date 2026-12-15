@@ -55,8 +55,38 @@ if mode == "fold":
         if line is None:
             break
         said.append(take(line))
+if mode == "background":
+    # As the real CLI does with an agent or background shell still going:
+    # the answer comes, the process stays up for the work.
+    out({"type": "system", "subtype": "background_tasks_changed",
+         "tasks": [{"task_id": "b1", "task_type": "local_agent"}]})
 out({"type": "result", "result": "ANSWER " + " | ".join(said), "session_id": "S1",
      "total_cost_usd": 0.5, "duration_ms": 10, "num_turns": 1})
+if mode == "background":
+    # Messages written meanwhile are further turns; gate 2 ends the work,
+    # and the CLI runs a turn of its own for its result.
+    notified = False
+    while True:
+        try:
+            line = lines.get(timeout=0.05)
+        except queue.Empty:
+            line = ""
+        if line is None:
+            break
+        if line:
+            text = take(line)
+            out({"type": "system", "subtype": "init", "session_id": "S1"})
+            out({"type": "result", "result": "AGAIN " + text, "session_id": "S1",
+                 "total_cost_usd": 0.75, "duration_ms": 5, "num_turns": 1})
+        elif not notified and os.path.exists(f"{gate}.2"):
+            notified = True
+            out({"type": "system", "subtype": "task_notification", "task_id": "b1"})
+            out({"type": "system", "subtype": "background_tasks_changed", "tasks": []})
+            out({"type": "system", "subtype": "init", "session_id": "S1"})
+            out({"type": "result", "result": "NOTIFIED", "session_id": "S1",
+                 "total_cost_usd": 0.9, "duration_ms": 5, "num_turns": 1})
+    log.write("EOF\n"); log.flush()
+    sys.exit(0)
 # Then a further turn for anything still to come, until stdin closes.
 n = 2
 while True:
@@ -312,6 +342,70 @@ def test_message_taken_after_grace_is_not_dropped():
     check("run reports everything answered", box["h"].ok)
 
 
+def test_inject_while_background_work_runs():
+    print("\na turn that answered but still has background work going takes a message sent in")
+    got = {}
+
+    def during(h, open_gate):
+        open_gate()             # it answers, with an agent still going
+        for _ in range(500):
+            if h.background:
+                break
+            time.sleep(0.01)
+        time.sleep(0.3)         # well past its result
+        got["bg"] = h.background
+        got["why"] = h.refusal()
+        got["inj"] = h.inject("also check the join case")
+        got["state"] = got["inj"].wait(10) if got["inj"] else None
+        open_gate(2)            # the agent finishes
+    box = _run("background", during)
+    r = box.get("r")
+    check("the run saw its background work", got["bg"] == 1, got["bg"])
+    check("it would take a message", got["why"] == "", got["why"])
+    check("written into the run, not refused", got["inj"] is not None)
+    check("the CLI took it", got["state"] == CR.Injection.TAKEN, got["state"])
+    check("answered as a further turn, and the work's own turn still runs",
+          r and r.text == "ANSWER first\n\nAGAIN also check the join case\n\nNOTIFIED",
+          repr(r and r.text))
+    check("delivered exactly once", box["log"].count("also check the join case") == 1, box["log"])
+    check("run finished once the work's turn answered", not box["alive"] and box["log"][-1:] == ["EOF"],
+          box["log"])
+    check("everything answered", box["h"].ok and got["inj"] and got["inj"].answered)
+
+
+def test_background_end_closes_input_without_message():
+    print("\nwith nothing sent in, the run ends once its background work's turn answers")
+    got = {}
+
+    def during(h, open_gate):
+        open_gate()
+        for _ in range(500):
+            if h.background:
+                break
+            time.sleep(0.01)
+        open_gate(2)
+    box = _run("background", during)
+    r = box.get("r")
+    check("ended", not box["alive"] and "r" in box, str(box.get("e")))
+    check("both answers in the reply", r and r.text == "ANSWER first\n\nNOTIFIED", repr(r and r.text))
+    check("a closed run says why it refuses",
+          box["h"].inject("late") is None and box["h"].refusal(), box["h"].refusal())
+
+
+def test_refusal_reasons():
+    print("\na handle says why it would refuse a message")
+    h = CR.RunHandle(proc=types.SimpleNamespace(poll=lambda: None), interactive=False)
+    check("not interactive", "does not take" in h.refusal(), h.refusal())
+    h = CR.RunHandle(proc=types.SimpleNamespace(poll=lambda: None, stdin=io.StringIO()),
+                     interactive=True)
+    check("open: none", h.refusal() == "")
+    h.close_input(why="the running turn has answered and is finishing")
+    check("closed after its answer", h.refusal() == "the running turn has answered and is finishing",
+          h.refusal())
+    h = CR.RunHandle(proc=types.SimpleNamespace(poll=lambda: 0), interactive=True)
+    check("exited", "ended" in h.refusal(), h.refusal())
+
+
 def test_inject_not_offered_by_plain_runs():
     print("\nruns that read no more input refuse injection")
     h = RunHandle(proc=None)
@@ -536,12 +630,25 @@ def test_bot_falls_back_to_queue():
         ok = fn("k", "hello", "T2")
         check(f"{name}: queued", ok is False)
         check(f"{name}: task untouched", moves == [] and not ts["T2"].get("injected"), ts["T2"])
+        why = (ts["T2"].get("not_injected") or {}).get("why") or ""
+        check(f"{name}: says why it was not sent in", len(why) > 10, ts["T2"])
     # A wake-up's run carries no conversation task: never injected into.
     h = _Handle(CR.Injection.TAKEN)
     h.conversation_task = ""
     fn, ts, moves = _injector(h)
     check("a run that is not your conversation's: queued",
           fn("k", "hello", "T2") is False and h.written == [])
+    check("...saying so", "queued task" in (ts["T2"].get("not_injected") or {}).get("why", ""), ts["T2"])
+    fn, ts, moves = _injector(types.SimpleNamespace(stopped=False, checkout_wait=True))
+    check("a turn waiting on a landing: queued, saying so",
+          fn("k", "hello", "T2") is False
+          and "landing" in (ts["T2"].get("not_injected") or {}).get("why", ""), ts["T2"])
+    h = _Handle(None)
+    h.refusal = lambda: "the running turn has answered and is finishing"
+    fn, ts, moves = _injector(h)
+    fn("k", "hello", "T2")
+    check("the handle's own reason is what it says",
+          (ts["T2"].get("not_injected") or {}).get("why") == "the running turn has answered and is finishing", ts["T2"])
 
 
 def test_bot_taken_but_unanswered_queues():
@@ -728,3 +835,47 @@ def test_handle_prompt_commands_never_injected():
         check("a command is never written into the turn", h.sent == [], h.sent)
     finally:
         lock.release()
+
+
+def test_dashboard_says_why_a_message_queued():
+    print("\na queued message says whether it is going into the running turn, or why not")
+    import webthread
+    import tasks as T
+    base = {"driver": "inline", "source": "ui", "state": T.QUEUED}
+    turns = [dict(base, id="a", source_ref="1.1"),
+             dict(base, id="b", source_ref="1.2",
+                  not_injected={"why": "the running turn has answered and is finishing", "at": 1}),
+             dict(base, id="c", source_ref="1.3", injected={"into": "T1", "at": 1})]
+    rows = {r["id"]: r for r in webthread.thread_state(turns, True)["queued"]}
+    check("plain queued: no reason", "why" not in rows["a"] and "into" not in rows["a"], rows["a"])
+    check("not sent in: the reason", rows["b"].get("why") ==
+          "the running turn has answered and is finishing", rows["b"])
+    check("being sent in: marked", rows["c"].get("into") == "sending" and "why" not in rows["c"], rows["c"])
+    turns[2]["injected"]["taken"] = True
+    rows = {r["id"]: r for r in webthread.thread_state(turns, True)["queued"]}
+    check("taken by the turn: marked so", rows["c"].get("into") == "taken", rows["c"])
+    page = Path(BASE / "visualizer.py").read_text()
+    check("the queued note is the one shown, in the bubble and for others' messages",
+          'if (t.state === "queued") return [queuedNote(t), false];' in page
+          and "queuedNote(t), false," in page)
+    # The page's own code, run.
+    i, j = page.index("const QUEUED_NOTE"), page.index("function outBubble")
+    js = page[i:j] + """
+const rows = JSON.parse(process.argv[2]);
+console.log(JSON.stringify(rows.map(queuedNote)));"""
+    path = Path(tempfile.mkdtemp()) / "q.js"
+    path.write_text(js)
+    if not shutil.which("node"):
+        node_missing("cannot run queuedNote")
+        return
+    out = subprocess.run(["node", str(path), json.dumps(
+        [{"state": "queued"}, {"state": "queued", "why": "the running turn has answered and is finishing"},
+         {"state": "queued", "into": "sending"}, {"state": "queued", "into": "taken"}])],
+        capture_output=True, text=True)
+    notes = json.loads(out.stdout or "null") or []
+    check("plain queued reads as before", notes[:1] == ["queued — runs when the turn in progress finishes"],
+          out.stdout + out.stderr)
+    check("not sent in: says why", len(notes) > 1 and notes[1].endswith(
+        "not sent into the running turn: the running turn has answered and is finishing"), notes)
+    check("being sent in, then taken: each says so", notes[2:] ==
+          ["sending into the running turn…", "sent into the running turn — its reply answers it"], notes)

@@ -365,6 +365,12 @@ FIELDS: dict[str, tuple] = {
     # The turn whose request carried this one's delivered prompt -- the one
     # that answered it -- or "a later turn" when only the transcript says so.
     "carried_into": ("",   "task id of the turn that answered this one's prompt, or \"a later turn\""),
+    # A message sent while a turn ran in its thread (bot.inject_into_turn):
+    # written into that turn, or -- when it could not be -- why not, which the
+    # dashboard shows beside it instead of a bare "queued".
+    "injected":     (None, "{into, session_id, at, prompt}: written into the turn running then"),
+    "not_injected": (None, "{why, at}: why it was not sent into the turn running then"),
+    "absorbed":     (list, "[{task, at}] messages this turn took while it ran"),
     "parent":      (None,  "task that spawned this one"),
     "root":        (None,  "top-level task this belongs to"),
     "blocked_on":  (list,  "task ids that must finish first"),

@@ -114,6 +114,14 @@ class RunHandle:
     #: outcome is its Injection.answered (bot.inject_into_turn).
     ended: threading.Event = field(default_factory=threading.Event)
     ok: bool = field(default=False)
+    #: Background work the CLI says is still going (its
+    #: `background_tasks_changed` events): agents, background shells. While
+    #: any is, a turn that has answered is not over -- the CLI stays up and
+    #: runs a further turn when each finishes -- so its input stays open and
+    #: a message sent meanwhile goes into it.
+    background: int = field(default=0)
+    #: Why the input was closed, for refusal().
+    _closed_why: str = field(default="")
 
     def inject(self, text: str) -> "Injection | None":
         """Write `text` into the running turn as a new user message. None when
@@ -146,6 +154,19 @@ class RunHandle:
                 return None if gone else inj
         return inj
 
+    def refusal(self) -> str:
+        """Why inject would refuse a message now, in words for the person
+        whose message it is ("" if it would take one)."""
+        if not self.interactive:
+            return "the running turn does not take messages sent in"
+        if self.stopped:
+            return "the running turn is being stopped"
+        if self._exited():
+            return "the running turn has just ended"
+        if self._closed:
+            return self._closed_why or "the running turn has answered and is finishing"
+        return ""
+
     def _taken(self, text: str) -> "Injection | None":
         """The CLI echoed a message back: it took it. Settles the oldest
         waiting message with exactly that text, and returns it."""
@@ -157,7 +178,7 @@ class RunHandle:
                     return inj
         return None
 
-    def close_input(self, force: bool = False) -> bool:
+    def close_input(self, force: bool = False, why: str = "") -> bool:
         """Close stdin -- the run ends once it has answered what it holds.
         Unless `force`, only when nothing written is still waiting to be
         taken: such a message will be answered by a further turn of this run,
@@ -174,6 +195,8 @@ class RunHandle:
                 return False
             first = not self._closed
             self._closed = True
+            if first:
+                self._closed_why = why
         if first:
             with self._io:
                 try:
@@ -187,6 +210,8 @@ class RunHandle:
         to its sender, to be sent the ordinary way. Only once the child is
         gone and its output read -- before then it may still take one."""
         with self._lock:
+            if not self._closed:
+                self._closed_why = "the running turn has just ended"
             self._closed = True
             for inj in self._waiting:
                 inj._settle(Injection.DROPPED)
@@ -360,6 +385,29 @@ def run_turn(
     failed_after = ""       # a further turn's error, after an answer was had
     unanswered: list = []   # taken since the last result
     answered: list = []     # taken, then followed by a successful result
+    # Between a result and whatever the CLI does next: the turn has answered.
+    # Read by the finishing timer off the reader thread; a bool is enough.
+    between = [False]
+
+    def finish_input(why: str) -> None:
+        """The turn has answered and nothing more is coming of its own
+        accord: close its input so the CLI ends -- unless a message written
+        meanwhile has not been taken yet: the run answers it as a further
+        turn, and another result follows. The closing and the writing share
+        a lock, so nothing slips in after this. The CLI takes such a message
+        at once; one it never says it took must not hold the input open
+        until the idle limit kills a turn that has finished."""
+        if not handle.close_input(why=why):
+            t = threading.Timer(ECHO_GRACE_S, handle.close_input,
+                                kwargs={"force": True, "why": why})
+            t.daemon = True
+            t.start()
+
+    def finish_if_idle() -> None:
+        # Background work ended and the CLI started no further turn for it
+        # (it always has, live; this is the backstop).
+        if between[0] and not handle.background:
+            finish_input("the running turn has answered and is finishing")
     try:
         if interactive:
             # The turn's own prompt. stdin stays open: a message written
@@ -399,6 +447,23 @@ def run_turn(
                             unanswered.append(inj)
                 continue
 
+            if etype == "system" and event.get("subtype") == "background_tasks_changed":
+                # The whole list each time: what is still going.
+                handle.background = len(event.get("tasks") or [])
+                if interactive and between[0] and not handle.background:
+                    # The last of it ended with the turn already answered:
+                    # the CLI runs a further turn for its result, whose own
+                    # result then closes the input. Should none come, close
+                    # it all the same, once it plainly is not coming.
+                    t = threading.Timer(ECHO_GRACE_S, finish_if_idle)
+                    t.daemon = True
+                    t.start()
+                continue
+
+            if etype == "assistant" or (etype == "system"
+                                        and event.get("subtype") == "init"):
+                between[0] = False      # the CLI is at work on a turn
+
             if etype == "system" and event.get("subtype") == "init":
                 result.session_id = event.get("session_id")
                 if on_init and result.session_id:
@@ -431,7 +496,8 @@ def run_turn(
                     # earlier results answered stays answered.
                     unanswered.clear()
                     result.text = "\n\n".join(texts)
-                    handle.close_input(force=True)
+                    handle.close_input(force=True, why="the running turn failed "
+                                       "after answering, and is ending")
                     continue
                 if unanswered and not said.strip():
                     # It answered messages sent in, with nothing to say. Still
@@ -442,17 +508,16 @@ def run_turn(
                     result.text = "\n\n".join(texts)
                 answered.extend(unanswered)
                 unanswered.clear()
-                if interactive and not handle.close_input():
-                    # Done -- unless a message written meanwhile has not been
-                    # taken yet: the run answers it as a further turn, and
-                    # another result follows. The closing and the writing
-                    # share a lock, so nothing slips in after this. The CLI
-                    # takes such a message at once; one it never says it took
-                    # must not hold the input open until the idle limit kills
-                    # a turn that has finished.
-                    t = threading.Timer(ECHO_GRACE_S, handle.close_input, kwargs={"force": True})
-                    t.daemon = True
-                    t.start()
+                between[0] = True
+                if interactive and not handle.background:
+                    finish_input("the running turn has answered and is finishing")
+                # Background work still going (an agent, a background
+                # shell): the CLI stays up for it, and runs a further turn
+                # when it ends, so this turn is not over -- the thread stays
+                # busy as long -- and its input stays open: a message you
+                # send meanwhile goes into it instead of waiting behind it
+                # (2026-12-14: one sat queued ten minutes behind an agent).
+                # The further turn's own result closes it.
 
         stderr = proc.stderr.read()
         proc.wait()
@@ -466,7 +531,7 @@ def run_turn(
         if proc.poll() is None:
             log.warning("child %s still alive as the turn unwinds — stopping it", proc.pid)
             handle.stop()
-        handle.close_input(force=True)
+        handle.close_input(force=True, why="the running turn has just ended")
         # Whatever was written and never taken goes back to its sender, to
         # be sent the ordinary way -- now the child can take nothing more.
         # A no-op for a run that took everything.

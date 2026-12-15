@@ -431,7 +431,7 @@ def _checkout_wait():
     and /release all said nothing was running, and the wait could not be ended.
     Has the one method they call, stop().
     """
-    waiter = types.SimpleNamespace(stopped=False)
+    waiter = types.SimpleNamespace(stopped=False, checkout_wait=True)
 
     def stop() -> None:
         with _checkout_switched:
@@ -5793,6 +5793,34 @@ server.start()
 INJECTED_LINE = ":inbox_tray: _Sent into the running turn — answered in its reply._"
 
 
+def not_injectable(handle) -> str:
+    """Why the run in RUNNING for a thread is not one a message can be sent
+    into, in words for the person whose message it is; "" if it is."""
+    if handle is None:
+        return "the turn ahead of it has not started its run yet"
+    if getattr(handle, "checkout_wait", False) is True:
+        return "the turn ahead of it is waiting for a landing to finish"
+    if not getattr(handle, "conversation_task", ""):
+        return ("the thread is busy with a queued task's run, a scheduled "
+                "check-in or a review, which take no messages sent in")
+    if not getattr(handle, "interactive", False):
+        return "the operator's turn takes no messages sent in"
+    return ""
+
+
+def not_injected(key: str, task_id: str, why: str) -> bool:
+    """A message not sent into the running turn: it queues behind it, and
+    says why -- in the log and on its task, which the dashboard shows beside
+    it in place of a bare "queued". Always False, for inject_into_turn."""
+    log.info("thread=%s: %s not sent into the running turn: %s; queued behind it",
+             key, task_id, why)
+    try:
+        task_store.update(task_id, not_injected={"why": why, "at": time.time()})
+    except Exception:
+        log.exception("could not record why %s was not sent in", task_id)
+    return False
+
+
 def inject_into_turn(key: str, prompt: str, task_id: str, on_written=None,
                      on_taken=None) -> bool:
     """Hand `prompt` to the turn running in thread `key` now, instead of
@@ -5821,11 +5849,15 @@ def inject_into_turn(key: str, prompt: str, task_id: str, on_written=None,
     the runner checks the session before it runs it (execute_task)."""
     handle = RUNNING.get(key)
     into = getattr(handle, "conversation_task", "")
-    if not into or not getattr(handle, "interactive", False):
-        return False
+    why = not_injectable(handle)
+    if why:
+        return not_injected(key, task_id, why)
     inj = handle.inject(prompt)
     if inj is None:
-        return False
+        refusal = getattr(handle, "refusal", None)
+        return not_injected(key, task_id, (callable(refusal) and refusal())
+                            or "the running turn could not take it")
+    log.info("thread=%s: %s written into running turn %s", key, task_id, into)
     sid = (((store.get(key) or {}).get("pending") or {}).get("session_id")
            or (task_store.get(into) or {}).get("session_id") or "")
     task_store.update(task_id, injected={"into": into, "session_id": sid,
@@ -5844,6 +5876,12 @@ def inject_into_turn(key: str, prompt: str, task_id: str, on_written=None,
         if found:
             state = Injection.TAKEN
     if state == Injection.TAKEN:
+        # In the session now: the dashboard says so, rather than "sending"
+        # for as long as the turn runs on (background work can keep it
+        # going for many minutes after it answered).
+        task_store.update(task_id, injected={"into": into, "session_id": sid,
+                                             "at": inj.at, "prompt": prompt,
+                                             "taken": True})
         try:
             on_taken and on_taken()
         except Exception:
@@ -5864,9 +5902,10 @@ def inject_into_turn(key: str, prompt: str, task_id: str, on_written=None,
             state = "unanswered"
     if state != Injection.TAKEN:
         task_store.update(task_id, injected=None)
-        log.info("thread=%s: the running turn did not answer %s (%s); queueing it",
-                 key, task_id, state)
-        return False
+        return not_injected(key, task_id, {
+            "unanswered": "the running turn took it but ended without answering it",
+            Injection.DROPPED: "the running turn ended before it took it",
+        }.get(state, f"the running turn did not answer it ({state})"))
     task_store.update(task_id, session_id=sid or None,
                       result={"text": "Sent into the running turn.",
                               "injected_into": into})

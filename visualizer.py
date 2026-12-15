@@ -7726,6 +7726,14 @@ function prune(items, turns) {
   return items.filter((it, i) => i > cut || waiting(it));
 }
 const QUEUED_NOTE = "queued — runs when the turn in progress finishes";
+// A message sent while a turn runs goes into it (bot.inject_into_turn); one
+// that is still queued says which: being sent in, or why it could not be.
+function queuedNote(t) {
+  if (t && t.into === "taken") return "sent into the running turn — its reply answers it";
+  if (t && t.into) return "sending into the running turn…";
+  if (t && t.why) return "queued — not sent into the running turn: " + t.why;
+  return QUEUED_NOTE;
+}
 function outBubble(it, note, bad, who) {
   const files = it.files && it.files.length
     ? `<div class="fchips">${it.files.map(n =>
@@ -7737,7 +7745,7 @@ function outBubble(it, note, bad, who) {
 function promptNote(it, t) {
   if (!it.ref) return ["sending…", false];
   if (!t) return ["sent", false];
-  if (t.state === "queued") return [QUEUED_NOTE, false];
+  if (t.state === "queued") return [queuedNote(t), false];
   if (t.state === "running") return ["starting…", false];
   if (t.state === "failed") return ["⚠ failed" + (t.why ? ": " + t.why : ""), true];
   if (t.state === "cancelled") return ["stopped" + (t.why ? " — " + t.why : ""), true];
@@ -7769,7 +7777,7 @@ function liveHtml(s, live, items) {
   // from the dashboard open elsewhere. The thread runs one turn at a time.
   for (const t of turns)
     if (t.state === "queued" && !items.some(i => i.ref === t.ref))
-      h += outBubble({kind: "prompt", text: t.title, files: []}, QUEUED_NOTE, false,
+      h += outBubble({kind: "prompt", text: t.title, files: []}, queuedNote(t), false,
                      t.source === "slack" ? "you · slack" : "you · queued");
   // Working: a reply-shaped bubble of three breathing dots where the reply
   // will be, which the reply's own bubble -- rising in -- takes the place
