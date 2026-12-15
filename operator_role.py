@@ -933,16 +933,129 @@ def plan_answer(text: str, entries, passed: bool = False) -> str:
     return "decline" if plan_declines(text, words) else ""
 
 
-def plan_refusal(grant: dict | None, n, name: str, args, live: dict | None) -> str:
+def _clock(t) -> str:
+    try:
+        return time.strftime("%Y-%m-%d %H:%M", time.localtime(float(t)))
+    except (TypeError, ValueError, OverflowError, OSError):
+        return "?"
+
+
+def plan_state(view: dict | None) -> str:
+    """The recorded plan as it stands, in one line (State.plan_view's copy):
+    its id, when it was recorded, and what became of it -- waiting, answered
+    (on the dashboard's card or by which message, and what each entry came
+    to), declined, spent, expired, replaced, cleared.
+
+    The operator is told this every turn (context) and in a refusal
+    (plan_refusal), because its own notes go stale: on 2026-12-12 and again
+    on 2026-12-14 the user ran the plan from its card on the dashboard hours
+    before, the operator -- going by its notes -- told them it still waited
+    for their "yes", their "yes" was refused, and it put the refusal down to
+    their unrelated messages having used the plan up."""
+    if not view:
+        return "no ops plan has been recorded"
+    head = f"{view.get('id') or '?'} (recorded {_clock(view.get('at'))})"
+    ents = []
+    for e in view.get("entries") or []:
+        cmd = " ".join([str(e.get("name") or "?"), *[str(a) for a in e.get("args") or []]])
+        res = (e.get("result") or {}).get("state")
+        done = (f"ran: {res}" if res in ("ok", "failed") else f"{res}" if res
+                else "ran" if e.get("used") else "not run")
+        ents.append(f"{e.get('n')}. `{cmd}` ({done})")
+    entries = "; ".join(ents)
+    status = view.get("status") or ""
+    answered = str(view.get("answered") or "")
+    if view.get("declined"):
+        how = (f"declined on the dashboard by {view.get('answered_by') or 'the user'}"
+               if view.get("answered_via") == VIA_DASHBOARD
+               else "declined from the CLI" if answered.startswith("cli:")
+               else "declined by the user's message")
+        # A message's answer is its ts; a press records answered_at.
+        at = view.get("answered_at") or (answered if answered[:1].isdigit() else None)
+        what = f"{how} at {_clock(at)}: nothing in it runs"
+    elif answered.startswith("dashboard:"):
+        what = (f"answered on the dashboard by {view.get('answered_by') or 'the user'} "
+                f"at {_clock(view.get('answered_at'))} -- they chose "
+                f"{', '.join(map(str, view.get('chosen') or [])) or 'nothing'}; it is not "
+                "waiting for a yes, so do not ask them for one")
+    elif answered.startswith("cli:"):
+        what = f"answered from the CLI at {_clock(view.get('answered_at'))}"
+    elif answered:
+        what = (f"answered by the user's message of {_clock(answered)}; no later "
+                "message answers it")
+    elif status == "spent":
+        what = "every entry has run"
+    elif status == "expired":
+        what = "expired unanswered; record it again to ask"
+    elif status == "replaced":
+        what = "replaced: the operator's home moved to another thread"
+    elif status == "waiting":
+        what = (f"waiting for the user's answer until {_clock(view.get('expires_at'))} "
+                "(a yes or entry numbers in this thread, or Run all on its card)")
+    else:
+        what = status or "unknown"
+    cleared = ("; then cleared off the dashboard, so nothing more of it runs"
+               if view.get("dismissed") else "")
+    return f"{head}: {what}{cleared}. {entries}".rstrip(". ") + "."
+
+
+def _no_plan_why(grant: dict, view: dict | None) -> str:
+    """Which of the reasons a message of yours carries no plan is this one,
+    read off the recorded plan now (plan_state)."""
+    if not view:
+        return "no plan has been recorded"
+    try:
+        before = float(view.get("at") or 0) < float(grant.get("ts") or 0)
+    except (TypeError, ValueError):
+        before = True
+    answered = str(view.get("answered") or "")
+    if not before:
+        return "the plan was recorded after their message, so it is no answer to it"
+    if view.get("declined"):
+        return "the plan had already been declined"
+    if answered.startswith(("dashboard:", "cli:")):
+        where = "on its dashboard card" if answered.startswith("dashboard:") else "from the CLI"
+        try:
+            when = ("before this message"
+                    if float(view.get("answered_at") or 0) < float(grant.get("ts") or 0)
+                    else "while this message was on its way")
+        except (TypeError, ValueError):
+            when = "already"
+        return (f"the plan had already been answered {where} ({when}), and only what was "
+                "chosen there runs -- each entry's outcome is below; there is nothing left "
+                "for a yes, so tell them what became of it rather than asking again")
+    if view.get("dismissed"):
+        return "the plan had been cleared off the dashboard"
+    if answered and answered != str(grant.get("ts") or ""):
+        return "an earlier message of theirs had already answered it"
+    if view.get("status") in ("expired", "replaced", "spent"):
+        return f"the plan is {view['status']}"
+    return ("this message is no answer to it -- it neither says yes or entry numbers "
+            "nor says no; the plan still waits for one")
+
+
+#: plan_refusal's `view` when the caller did not read the recorded plan.
+_UNREAD = object()
+
+
+def plan_refusal(grant: dict | None, n, name: str, args, live: dict | None,
+                 view=_UNREAD) -> str:
     """Why entry `n` of the plan your message answered may not run as `name
     args`, or "" if it may. `live` is the pending plan now (State.plan): the
-    grant's must still be it -- not expired, not replaced."""
+    grant's must still be it -- not expired, not replaced. `view`: the
+    recorded plan (State.plan_view), so a message that carries no plan is
+    told which reason it is, and what became of the plan (plan_state)."""
     if not grant:
         return ("refused: running an op from a plan needs the user's answer -- a turn "
                 "they started with their own message (Slack or the dashboard) in the "
                 "operator's thread")
     gp = grant.get("plan") or None
     if not gp:
+        if view is not _UNREAD:
+            return (f"refused: no plan was waiting for the user's message: "
+                    f"{_no_plan_why(grant, view)}. The plan now: {plan_state(view)} "
+                    "To ask again, record one (`ops plan`) and ask them, or have their "
+                    "message name the op.")
         return ("refused: no plan was waiting for the user's message (none was recorded "
                 "before it, an earlier message of theirs already answered it, or this "
                 "one is no answer to it -- it neither says yes or entry numbers nor "
@@ -1262,8 +1375,9 @@ class State:
             if answered and answered != str(ts):
                 return None
             if not answered:
-                if not plan_answer(text, snap["entries"],
-                                   passed=bool(data["plan"].get("passed"))):
+                how = plan_answer(text, snap["entries"],
+                                  passed=bool(data["plan"].get("passed")))
+                if not how:
                     # No answer: the plan waits -- but a bare "ok" after
                     # this is about this, not the plan (_ACK).
                     if str(ts) not in data["plan"].setdefault("passed", []):
@@ -1271,6 +1385,11 @@ class State:
                         self._save(data)
                     return None
                 data["plan"]["answered"] = str(ts)
+                # A no says so on the plan, as Not now on its card does, so
+                # what the operator is told of it (plan_state) is "declined",
+                # not "answered" with its entries still to run.
+                if how == "decline":
+                    data["plan"]["declined"] = True
                 self._save(data)
             return dict(snap, answered=str(ts))
 
@@ -1779,7 +1898,8 @@ def tail(path, lines: int = 12) -> list[str]:
 
 def context(project_recs, brief_for, status: dict | None, landings, deploys,
             holds: dict, released: dict, notes: str,
-            budget: int = CONTEXT_MAX, health_rows=None, health_actions=None) -> str:
+            budget: int = CONTEXT_MAX, health_rows=None, health_actions=None,
+            plan=_UNREAD) -> str:
     """What an operator turn is told about the world, within `budget` chars.
 
     Sections in the order they matter. When the whole is over budget the
@@ -1790,6 +1910,11 @@ def context(project_recs, brief_for, status: dict | None, landings, deploys,
     sections = []
     sections.append(("Your notes (keep them current with `operator notes --set`)",
                      notes.strip() or "(none yet)"))
+    if plan is not _UNREAD:
+        # Straight after the notes, which it outranks: the user may have
+        # answered the plan on its dashboard card since they were written.
+        sections.append(("The ops plan, as recorded now (trust this over your notes)",
+                         plan_state(plan)))
     if status is None:
         sections.append(("silkworm status --json", "(could not be read this turn)"))
     else:

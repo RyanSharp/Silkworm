@@ -1151,6 +1151,90 @@ def test_ops_plan_runs_on_a_plain_yes():
         check(f"at most {O.MAX_PLAN} ops in a plan", not out["ok"], out)
 
 
+def test_ops_plan_waits_through_two_questions_then_runs_on_yes():
+    import ops as OPS
+    import operator_role as O
+    print("\nplans: 2026-12-14 -- two unrelated messages, then 'yes'")
+    w = _ops_world()
+    PLAN = ("trader-launchd-reinstall", "com.traderjoe.pooldata", "--op", "tailscale-on")
+
+    def ran():
+        c = _calls(w)
+        return (any(x.startswith("launchctl bootstrap") for x in c),
+                any(x.startswith("tailscale serve --bg") for x in c))
+
+    def run_both(g):
+        r1 = _plan_run(w, g, 1, "trader-launchd-reinstall", "com.traderjoe.pooldata")
+        r2 = _plan_run(w, g, 2, "tailscale-on")
+        return ran(), r1.stderr + r2.stderr
+
+    with _fake_path(w):
+        _plan_record(w, *PLAN)
+        for text in ("did we ever discuss adding voice chat?",
+                     "I want to get to live conversation"):
+            g = _plan_turn(w, text)
+            got, err = run_both(g)
+            check(f"{text!r} runs nothing, and leaves the plan waiting",
+                  got == (False, False) and "no answer to it" in err
+                  and (w.state.plan_view() or {}).get("status") == "waiting", err)
+        g = _plan_turn(w, "yes")
+        got, err = run_both(g)
+        check("the 'yes' after them runs the whole plan", got == (True, True), err)
+        runs = [x for x in OPS.read_log(w.log, 100) if x.get("plan_entry")
+                and not x.get("refused")]
+        check("both entries ran on that yes", [x["plan_entry"] for x in runs] == [1, 2], runs)
+
+        # What really happened on 2026-12-14 (and 12-12): the plan had been run
+        # from its dashboard card at 11:18; the operator, going by its notes,
+        # asked for a "yes" anyway, and blamed the refusal on the messages.
+        w.calls.write_text("")
+        _plan_record(w, *PLAN)
+        pid = w.state.plan()["id"]
+        answered, why = w.state.answer_plan_from_dashboard(pid, [1, 2], by="RyanSharp@github",
+                                                           via="dashboard (test)")
+        check("Run all on the card answers it", answered and not why, why)
+        for n in (1, 2):
+            w.state.use_plan_entry(pid, n, answer=answered["answered"])
+        _plan_turn(w, "did we ever discuss adding voice chat?")
+        g = _plan_turn(w, "yes")
+        r = _plan_run(w, g, 1, "trader-launchd-reinstall", "com.traderjoe.pooldata")
+        check("a yes after the card ran it runs nothing again", ran() == (False, False),
+              r.stderr)
+        check("and the refusal says it was answered on its card, not used up by messages",
+              r.returncode == 1 and "already been answered" in r.stderr
+              and "dashboard card" in r.stderr and "do not ask them for one" in r.stderr
+              and "RyanSharp@github" in r.stderr, r.stderr)
+        ctx = O.context([], lambda rec: "", {}, [], [], {}, {}, "Plan (12-14): waiting",
+                        plan=w.state.plan_view())
+        check("every operator turn is told the plan's state, ahead of its stale notes",
+              "The ops plan, as recorded now" in ctx and "answered on the dashboard" in ctx
+              and ctx.index("The ops plan") < ctx.index("silkworm status"), ctx[:600])
+        check("no plan at all says so",
+              O.plan_state(None) == "no ops plan has been recorded")
+
+        # A "no" typed in the thread is a decline, said as one.
+        _plan_record(w, *PLAN)
+        _plan_turn(w, "no thanks")
+        v = w.state.plan_view()
+        check("a typed no records the plan declined, as Not now does",
+              v.get("declined") and "declined by the user's message" in O.plan_state(v)
+              and "?" not in O.plan_state(v).split(":", 1)[1][:40], O.plan_state(v))
+        g = _plan_turn(w, "yes")
+        r = _plan_run(w, g, 1, "trader-launchd-reinstall", "com.traderjoe.pooldata")
+        check("and the yes after it is told the plan was declined",
+              r.returncode == 1 and "already been declined" in r.stderr
+              and "record one (`ops plan`)" in r.stderr, r.stderr)
+
+        # Answered by a message, then its card cleared: nothing more runs.
+        _plan_record(w, "tailscale-on", "--op", "trader-launchd-reinstall",
+                     "com.traderjoe.pooldata")
+        _plan_turn(w, "do 1")
+        w.state.dismiss_plan(by="RyanSharp@github", via="dashboard (test)")
+        v = w.state.plan_view()
+        check("a plan cleared after its answer says it was cleared",
+              "cleared off the dashboard" in O.plan_state(v), O.plan_state(v))
+
+
 def test_plan_answer_reads_answers_only():
     import operator_role as O
     print("\nplans: only a message that answers the plan (yes, entries, or no) spends it")

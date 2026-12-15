@@ -5602,7 +5602,10 @@ def handle_ops(payload: dict) -> dict:
     entry_n, plan_id, why = payload.get("plan_entry"), "", ""
     if entry_n not in (None, ""):
         live = OPERATOR.plan() if in_turn else None
-        why = (operator_role.plan_refusal(grant, entry_n, plan.name, plan.args, live)
+        # The recorded plan too, so a refusal says what became of it (run
+        # from its card hours ago, say) rather than leave the operator to guess.
+        why = (operator_role.plan_refusal(grant, entry_n, plan.name, plan.args, live,
+                                          view=OPERATOR.plan_view())
                if in_turn else "refused: --plan-entry is for a turn answering a plan")
         if not why:
             plan_id, entry_n = live["id"], int(entry_n)
@@ -10015,7 +10018,8 @@ def operator_context(now: float | None = None) -> str:
         operator_role.recent_landings(records, now),
         operator_role.tail(BASE_DIR / "logs" / "deploy-after-turn.log"),
         holds, released, operator_role.read_notes(OPERATOR_NOTES),
-        health_rows=health_rows(), health_actions=health_action)
+        health_rows=health_rows(), health_actions=health_action,
+        plan=OPERATOR.plan_view(now))
 
 
 def sweep_feedback(tid: str, fresh: bool = False) -> list:
