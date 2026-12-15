@@ -554,3 +554,88 @@ class Turns:
             return False
         turn.stop()
         return True
+
+
+# --- Talk reports: what the phone's debug overlay sends back ---------------
+#
+# The dashboard's Talk view (visualizer.py, talkReport) keeps, per turn, when
+# each line reached the phone (ms after the utterance was sent) and the bot's
+# own timings; /api/talk-report appends each report as a line of
+# logs/talk-reports.jsonl. `silkworm voice report` reads them back.
+
+#: The largest report kept (a report holds at most 50 turns).
+TALK_REPORT_MAX = 200_000
+
+
+def clean_talk_report(report) -> dict:
+    """A report as /api/talk-report keeps it, or {} if it isn't one: a JSON
+    object of at most TALK_REPORT_MAX bytes with a list of turns."""
+    if not isinstance(report, dict) or not isinstance(report.get("turns", []), list):
+        return {}
+    try:
+        size = len(json.dumps(report))
+    except (TypeError, ValueError):
+        return {}
+    if size > TALK_REPORT_MAX:
+        return {}
+    return report
+
+
+def _num(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _median(xs: list):
+    xs = sorted(x for x in xs if _num(x))
+    if not xs:
+        return None
+    m = len(xs) // 2
+    return xs[m] if len(xs) % 2 else (xs[m - 1] + xs[m]) / 2
+
+
+def summarize_talk_reports(reports: list) -> dict:
+    """Medians across the answered turns of `reports`, each from when the
+    utterance was sent: when the first clip (the ack) and the reply's first
+    sentence were heard on the phone, how much of each the mini took (its
+    ack_sent and first_sentence_audio) and the rest -- the tailnet, upload and
+    playback; and the reply heard after you stopped talking (plus the quiet
+    the detector waits). Counts of false starts, starts while it spoke,
+    barge-ins. Each report holds only the turns since the last one sent."""
+    reports = [r for r in reports if isinstance(r, dict)]
+    turns, rtt = [], []
+    counts = {"utterances": 0, "heardNothing": 0, "startsWhileSpeaking": 0, "bargeIns": 0}
+    routes, phones = set(), set()
+    for r in reports:
+        c = r.get("counts") if isinstance(r.get("counts"), dict) else {}
+        for k in counts:
+            if isinstance(c.get(k), int) and not isinstance(c.get(k), bool):
+                counts[k] += c[k]
+        rtt += [x for x in (r.get("rtt") if isinstance(r.get("rtt"), list) else []) if _num(x)]
+        if r.get("route"):
+            routes.add(str(r["route"]))
+        env = r.get("env") if isinstance(r.get("env"), dict) else {}
+        phones.add("home-screen app" if env.get("standalone") else "Safari" if env else "?")
+        turns += [t for t in (r.get("turns") if isinstance(r.get("turns"), list) else []) if isinstance(t, dict)]
+    answered = [t for t in turns if t.get("outcome") == "answered"]
+    ack, ack_net, reply, mini, net, after = [], [], [], [], [], []
+    for t in answered:
+        sv = t.get("server") if isinstance(t.get("server"), dict) else {}
+        h, rp = t.get("heardAfterMs"), t.get("replyHeardMs")
+        if _num(h):
+            ack.append(h)
+            if _num(sv.get("ack_sent")):
+                ack_net.append(h - sv["ack_sent"])
+        if _num(rp):
+            reply.append(rp)
+            if _num(t.get("endMs")):
+                after.append(rp + t["endMs"])
+            if _num(sv.get("first_sentence_audio")):
+                mini.append(sv["first_sentence_audio"])
+                net.append(rp - sv["first_sentence_audio"])
+    return {"reports": len(reports), "turns": len(turns), "answered": len(answered),
+            "routes": sorted(routes), "where": sorted(phones), "counts": counts,
+            "rtt_ms": _median(rtt), "ack_heard_ms": _median(ack), "ack_network_ms": _median(ack_net),
+            "reply_heard_ms": _median(reply), "reply_heard_after_you_stopped_ms": _median(after),
+            "mini_first_audio_ms": _median(mini), "network_and_playback_ms": _median(net),
+            "outcomes": {o: sum(1 for t in turns if t.get("outcome") == o)
+                         for o in sorted({str(t.get("outcome")) for t in turns})}}

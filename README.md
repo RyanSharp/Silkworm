@@ -1998,7 +1998,20 @@ silkworm voice install      # once the models are in ~/.cache/silkworm-voice (it
 silkworm voice status       # loaded, answering, whisper up, Kokoro loaded
 silkworm voice probe q.wav --fresh       # speech path alone: a toolless turn, no thread touched
 silkworm voice probe q.wav [--key K]     # through the bot, into thread K (default the operator's)
+silkworm voice report [--json]           # what the phone's Talk debug overlay measured
 ```
+
+Tuning on the phone: Talk's **debug** button (or `&talkdebug=1` on a Talk
+link) opens an overlay with the mic's level against the start and pause
+thresholds, sliders for them (kept in that browser only, used from the next
+frame), a choice of iOS sound route (`play-and-record`, `playback`, `auto`,
+`none`), what the mic granted (echo cancellation can be asked for and not
+given), the round trip to the mini, counts of false starts, starts while
+Silkworm was speaking, and barge-ins, and each stage's timing for the last
+turn. **Send report** appends it all to `logs/talk-reports.jsonl` on the mini
+(owner only); `silkworm voice report` splits first-audio latency into the
+mini's share and the tailnet's. The test steps are in
+`docs/talk-phone-checklist.md`.
 
 The bot's `/voice` route (loopback) takes `{audio: base64 16 kHz mono WAV,
 key?}` and sends the transcription exactly as a dashboard message, through

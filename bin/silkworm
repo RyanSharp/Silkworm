@@ -53,6 +53,8 @@
     silkworm tailscale [status|on|off]  serve the dashboard to your tailnet (never Funnel)
     silkworm voice [status|install|uninstall]  Talk mode's local speech service
                                     (whisper.cpp + Kokoro, launchd com.silkworm.voice)
+    silkworm voice report [--json]  what the phone's Talk debug overlay measured
+                                    (logs/talk-reports.jsonl): medians and counts
     silkworm voice probe <q.wav> [--key K | --fresh]
                                     one spoken round trip, timings per stage: through
                                     the bot into thread K (default the operator's), or
@@ -706,8 +708,10 @@ def do_voice(argv: list) -> int:
     sub = argv[0] if argv else "status"
     if sub == "probe":
         return voice_probe(argv[1:])
+    if sub == "report":
+        return voice_report(argv[1:])
     if sub not in ("status", "install", "uninstall"):
-        print("usage: silkworm voice [status | install | uninstall | probe <q.wav> "
+        print("usage: silkworm voice [status | install | uninstall | report [--json] | probe <q.wav> "
               "[--key K | --fresh]]", file=sys.stderr)
         return 2
     print(f"{WORM} voice {sub}")
@@ -746,6 +750,49 @@ def do_voice(argv: list) -> int:
         check(f"Kokoro loaded, {h.get('acks', 0)} acknowledgements rendered",
               bool(h.get("kokoro")) and h.get("acks", 0) > 0)
     return 0 if ok else 1
+
+
+def voice_report(argv: list) -> int:
+    """silkworm voice report [--json]: the Talk reports the phone sent
+    (the dashboard's debug overlay, Send report), summed up."""
+    import voice
+    path = LOGS / "talk-reports.jsonl"
+    reports = []
+    if path.exists():
+        for line in path.read_text(errors="replace").splitlines():
+            try:
+                rep = json.loads(line).get("report")
+            except (ValueError, AttributeError):
+                continue
+            if isinstance(rep, dict):
+                reports.append(rep)
+            else:
+                continue
+    s = voice.summarize_talk_reports(reports)
+    if "--json" in argv:
+        print(json.dumps(s, indent=1))
+        return 0
+    print(f"{WORM} voice report")
+    if not reports:
+        print(f"  no reports yet: in Talk, tap debug, make a few calls, then Send report ({path})")
+        return 0
+
+    def ms(v):
+        return "—" if v is None else f"{v / 1000:.2f} s"
+    c = s["counts"]
+    print(f"  {s['reports']} report(s), {s['turns']} turn(s), {s['answered']} answered;"
+          f" {', '.join(s['where'])}; route {', '.join(s['routes']) or '?'}")
+    print(f"  ack heard after the send:            {ms(s['ack_heard_ms'])}"
+          f" (of which the tailnet and playback {ms(s['ack_network_ms'])})")
+    print(f"  reply heard after you stopped:       {ms(s['reply_heard_after_you_stopped_ms'])}"
+          f" (after the send: {ms(s['reply_heard_ms'])})")
+    print(f"    the mini, to first reply audio:    {ms(s['mini_first_audio_ms'])}")
+    print(f"    the tailnet, upload and playback:  {ms(s['network_and_playback_ms'])}"
+          f" (round trip {ms(s['rtt_ms'])})")
+    print(f"  utterances {c['utterances']}, heard nothing {c['heardNothing']},"
+          f" began while it spoke {c['startsWhileSpeaking']}, talked over it {c['bargeIns']}")
+    print(f"  outcomes: {s['outcomes']}")
+    return 0
 
 
 def voice_probe(argv: list) -> int:

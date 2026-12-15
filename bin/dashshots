@@ -662,6 +662,19 @@ TALK_SHOT_JS = """(function () {
     talk.state = "Speaking — talk over it to interrupt";
     drawTalk();
     document.getElementById("tkorb").classList.add("speaking");
+    // With &talkdebug=1: the overlay filled with a sample turn (invented
+    // numbers, for the layout only).
+    if (talk.debug) {
+      talk.env = {route: "play-and-record", session: "play-and-record", sampleRate: 48000, outputLatency: 0.012,
+                  mic: {echoCancellation: true, noiseSuppression: true}, standalone: true, permission: "granted"};
+      talk.micAsks = 1; talk.rtt = [48, 52, 61];
+      talk.counts = {utterances: 3, heardNothing: 0, bargeIns: 1, startsWhileSpeaking: 1};
+      talk.recs = [{outcome: "answered", utterMs: 1840, endMs: 700, sendMs: 120, heardAfterMs: 520, replyHeardMs: 3100,
+        arrived: {start: 140, stt: 430, ack: 470, sentence: 2900, done: 6300},
+        server: {stt_done: 260, ack_sent: 310, first_sentence_audio: 2650, total: 6100},
+        heard: "Okay, and anything else that needs me?"}];
+      drawTalkDebug();
+    }
   }, 250);
 })();"""
 
@@ -1021,6 +1034,8 @@ def views(ex: dict, project: str) -> list[tuple[str, str]]:
         # opens, and mid-call with a sample exchange (TALK_SHOT_JS).
         ("talk", f"/?thread={quote(ex.get('operator') or ex['thread'])}&talk=1"),
         ("talk-call", f"/?thread={quote(ex.get('operator') or ex['thread'])}&talk=1#talkshot"),
+        # ...with its debug overlay open (the phone checklist's view).
+        ("talk-debug", f"/?thread={quote(ex.get('operator') or ex['thread'])}&talk=1&talkdebug=1#talkshot"),
         ("thread-new", f"/?thread={quote(NEW_THREAD)}"),
         ("search", "/?q=" + quote("tailscale")),
         # A task id's first characters: the id match first, then mentions.
