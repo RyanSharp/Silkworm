@@ -51,6 +51,12 @@
     silkworm status                 health check: services, bot, visualizer, hooks
     silkworm restart                restart the services
     silkworm tailscale [status|on|off]  serve the dashboard to your tailnet (never Funnel)
+    silkworm voice [status|install|uninstall]  Talk mode's local speech service
+                                    (whisper.cpp + Kokoro, launchd com.silkworm.voice)
+    silkworm voice probe <q.wav> [--key K | --fresh]
+                                    one spoken round trip, timings per stage: through
+                                    the bot into thread K (default the operator's), or
+                                    --fresh: a toolless turn here, no thread touched
     silkworm ops list | log | run <name> [args] [--notes N] [--plan-entry N]
                                     named operations on this machine (ops.py): the
                                     operator runs these on your word
@@ -629,6 +635,201 @@ def do_tailscale(argv: list) -> int:
         print(f"  {Y}note:{N} VIZ_TAILSCALE_LOGIN is not set, so the dashboard refuses "
               "every tailnet request until you add it to .env")
     return 0 if sub == "off" else (0 if tailscale_status(ts) else 1)
+
+
+VOICE_LABEL = "com.silkworm.voice"
+VOICE_CACHE = Path.home() / ".cache" / "silkworm-voice"
+VOICE_PY = VOICE_CACHE / "venv" / "bin" / "python"
+VOICE_SETUP = f"""  Set up once (models ~1.3 GB, all local):
+    brew install whisper-cpp
+    python3.12 -m venv {VOICE_CACHE}/venv
+    {VOICE_PY} -m pip install kokoro-onnx soundfile numpy
+    mkdir -p {VOICE_CACHE}/models   # then into it:
+      ggml-small.en.bin   https://huggingface.co/ggerganov/whisper.cpp
+      kokoro-v1.0.onnx, voices-v1.0.bin   https://github.com/thewh1teagle/kokoro-onnx/releases"""
+
+
+def voice_port() -> str:
+    return os.environ.get("SILKWORM_VOICE_PORT") or env_file_value("SILKWORM_VOICE_PORT") or "8946"
+
+
+def voice_plist() -> str:
+    """Kept alive: unlike the watchdog it is a server, and it owns its
+    whisper-server child (stopped with it). Its own Python: the packages
+    are not the bot's."""
+    code = live.code_dir(REPO)
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>{VOICE_LABEL}</string>
+    <key>ProgramArguments</key>
+    <array><string>{VOICE_PY}</string><string>{code / 'speech_service.py'}</string>
+           <string>--port</string><string>{voice_port()}</string></array>
+    <key>WorkingDirectory</key><string>{REPO}</string>
+    <key>EnvironmentVariables</key>
+    <dict><key>PATH</key><string>{LaunchdManager._path_env()}</string></dict>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+    <key>ThrottleInterval</key><integer>30</integer>
+    <key>StandardOutPath</key><string>{LOGS / 'voice.log'}</string>
+    <key>StandardErrorPath</key><string>{LOGS / 'voice.err.log'}</string>
+</dict>
+</plist>
+"""
+
+
+def voice_health(timeout: float = 3) -> dict:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{voice_port()}/health",
+                                    timeout=timeout) as r:
+            return json.loads(r.read())
+    except Exception:
+        return {}
+
+
+def voice_missing() -> list:
+    """What the service needs on this machine and does not have."""
+    need = [(VOICE_PY, "the voice venv"),
+            (VOICE_CACHE / "models" / "ggml-small.en.bin", "whisper model"),
+            (VOICE_CACHE / "models" / "kokoro-v1.0.onnx", "Kokoro model"),
+            (VOICE_CACHE / "models" / "voices-v1.0.bin", "Kokoro voices")]
+    out = [f"{what} ({path})" for path, what in need if not Path(path).exists()]
+    if not shutil.which("whisper-server") and not Path("/opt/homebrew/bin/whisper-server").exists():
+        out.append("whisper-server (brew install whisper-cpp)")
+    return out
+
+
+def do_voice(argv: list) -> int:
+    """silkworm voice [status | install | uninstall | probe ...]. argv
+    excludes the subcommand."""
+    sub = argv[0] if argv else "status"
+    if sub == "probe":
+        return voice_probe(argv[1:])
+    if sub not in ("status", "install", "uninstall"):
+        print("usage: silkworm voice [status | install | uninstall | probe <q.wav> "
+              "[--key K | --fresh]]", file=sys.stderr)
+        return 2
+    print(f"{WORM} voice {sub}")
+    if sys.platform != "darwin":
+        print(f"  {R}✘{N} macOS only for now")
+        return 1
+    mgr = LaunchdManager()
+    plist = mgr.AGENTS / f"{VOICE_LABEL}.plist"
+    if sub == "uninstall":
+        mgr._stop(VOICE_LABEL)
+        plist.unlink(missing_ok=True)
+        print(f"  {G}✔{N} {VOICE_LABEL} removed")
+        return 0
+    if sub == "install":
+        missing = voice_missing()
+        if missing:
+            for m in missing:
+                print(f"  {R}✘{N} missing: {m}")
+            print(VOICE_SETUP)
+            return 1
+        LOGS.mkdir(exist_ok=True)
+        mgr.AGENTS.mkdir(parents=True, exist_ok=True)
+        mgr._stop(VOICE_LABEL)
+        plist.write_text(voice_plist())
+        mgr._start(plist)
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline and not voice_health().get("ok"):
+            time.sleep(1)
+    h = voice_health()
+    check(f"{VOICE_LABEL} loaded", mgr.loaded(VOICE_LABEL),
+          "not installed -- silkworm voice install")
+    ok = check(f"speech service answering on :{voice_port()}", bool(h.get("ok")),
+               f"see {LOGS / 'voice.err.log'}")
+    if h:
+        check(f"whisper-server up ({h.get('model')})", bool(h.get("whisper")))
+        check(f"Kokoro loaded, {h.get('acks', 0)} acknowledgements rendered",
+              bool(h.get("kokoro")) and h.get("acks", 0) > 0)
+    return 0 if ok else 1
+
+
+def voice_probe(argv: list) -> int:
+    """One spoken round trip from a recorded question, printing each event
+    and the timings. Through the bot (/voice) into a thread, or --fresh: a
+    toolless claude turn run here, with the same VoiceTurn, touching no
+    thread -- to measure the speech path alone."""
+    import base64
+    import voice
+    args = [a for a in argv if not a.startswith("--")]
+    key = argv[argv.index("--key") + 1] if "--key" in argv else ""
+    if key in args:
+        args.remove(key)
+    if len(args) != 1:
+        print("usage: silkworm voice probe <q.wav> [--key K | --fresh]", file=sys.stderr)
+        return 2
+    wav = Path(args[0]).read_bytes()
+    try:
+        voice.check_wav(wav)
+    except ValueError as e:
+        print(f"  {R}✘{N} {e}")
+        return 2
+    t0 = time.monotonic()
+
+    def show(e: dict) -> bool:
+        line = {k: v for k, v in e.items() if k not in ("timings",)}
+        print(f"  {time.monotonic() - t0:6.2f}s  " + json.dumps(line))
+        if e.get("stage") == "done":
+            print("  timings: " + json.dumps(e.get("timings") or {}))
+        return True
+    if "--fresh" not in argv:
+        payload = json.dumps({"audio": base64.b64encode(wav).decode(), "key": key}).encode()
+        req = urllib.request.Request(f"http://127.0.0.1:{bot_port()}/voice", data=payload,
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=600) as r:
+                for line in r:
+                    if line.strip():
+                        show(json.loads(line))
+        except OSError as e:
+            print(f"  {R}✘{N} bot unreachable: {e}")
+            return 3
+        return 0
+    import claude_runner
+    import threading
+    scratch = VOICE_CACHE / "scratchcwd"
+    scratch.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ)
+    # The bot's token (a task worktree has no .env: its main checkout's).
+    import health_probes as _hp
+    env_path = _hp.checkout_file(_hp.SYSTEM, ".env")
+    token = envfile.value(env_path, "CLAUDE_CODE_OAUTH_TOKEN") if env_path else None
+    if token and not env.get("CLAUDE_CODE_OAUTH_TOKEN"):
+        env["CLAUDE_CODE_OAUTH_TOKEN"] = token
+
+    def deliver(text: str, hooks: dict) -> dict:
+        def run():
+            try:
+                claude_runner.run_turn(
+                    hooks["prefix"] + "\n\n" + text, binary=shutil.which("claude") or "claude",
+                    cwd=scratch, permission_args=["--tools", ""],
+                    extra_args=["--no-session-persistence"], env=env,
+                    on_text=hooks["on_text"], on_activity=hooks["on_activity"],
+                    on_start=hooks["on_start"], idle_timeout=120)
+            except claude_runner.ClaudeError as e:
+                print(f"  turn: {e}")
+            finally:
+                hooks["done"].set()
+        threading.Thread(target=run, daemon=True).start()
+        return {"ok": True, "key": "(fresh)", "ref": ""}
+    speech = voice.Speech(int(voice_port()))
+    turn = voice.VoiceTurn(speech, show)
+    try:
+        acks = speech.acks()
+    except voice.SpeechError as e:
+        print(f"  {R}✘{N} {e}")
+        return 3
+    try:
+        recs = jsonstore.load(REPO / "projects.json", default={}, repair=False) or {}
+    except Exception:                        # noqa: BLE001 - only the hint is lost
+        recs = {}
+    titles = [(r.get("title") or slug) for slug, r in recs.items() if isinstance(r, dict)]
+    turn.run(wav, vocab=voice.vocab_prompt(titles), deliver=deliver, acks=acks)
+    return 0
 
 
 PUSH_ACTIONS = ("status", "test", "forget-all")
@@ -3643,6 +3844,8 @@ def main() -> None:
         sys.exit(do_release(args[1:]))            # args[0] is the subcommand
     elif cmd == "tailscale":
         sys.exit(do_tailscale(args[1:]))          # args[0] is the subcommand
+    elif cmd == "voice":
+        sys.exit(do_voice(args[1:]))              # args[0] is the subcommand
     elif cmd == "ops":
         sys.exit(do_ops(args[1:]))                # args[0] is the subcommand
     elif cmd == "publish":

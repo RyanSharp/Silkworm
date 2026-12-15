@@ -728,15 +728,15 @@ def test_handle_prompt_wiring():
     tree = ast.parse(src)
     hp = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "handle_prompt")
     body = ast.get_source_segment(src, hp)
-    check("injection guarded against !commands",
-          'if lock.locked() and not text.startswith("!"):' in body)
+    check("injection guarded against !commands (and spoken questions: test_voice.py)",
+          'if lock.locked() and not text.startswith("!") and not voice_hooks:' in body)
     i_inj = body.index("inject_into_turn(key, own")
     check("tried before the turn queues behind the lock",
           i_inj < body.index("with lock, guard, using_checkout"))
     check("sends the message alone, not the thread context",
           "inject_into_turn(key, prompt" not in body)
     check("conversation turns are interactive, the operator's not",
-          "interactive=role_name != roles.OPERATOR" in body)
+          "interactive=role_name != roles.OPERATOR and not voice_hooks" in body)
     check("on_start marks the run as this conversation's",
           "handle.conversation_task = task_id" in body)
     ex = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "execute_task")

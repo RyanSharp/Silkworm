@@ -1983,6 +1983,64 @@ the players, without their pictures). The `thread-videos` and
 `thread-videos-drawer` views photograph the tiles, and `viewer-image`,
 `viewer-mp4` and `viewer-mov` the viewer on each.
 
+## Talk mode: speaking to Silkworm (backend)
+
+The bot can take a spoken question and answer it out loud, all on this
+machine. This is phase 1: the backend. The dashboard's Talk button comes
+later. Nothing leaves the mini: speech-to-text is whisper.cpp
+(`ggml-small.en`), text-to-speech is Kokoro-82M (Apache-2.0) via
+kokoro-onnx. Both run in a local speech service, `speech_service.py`, kept
+running by launchd as `com.silkworm.voice` under its own Python, because
+those packages are not the bot's.
+
+```bash
+silkworm voice install      # once the models are in ~/.cache/silkworm-voice (it says what's missing)
+silkworm voice status       # loaded, answering, whisper up, Kokoro loaded
+silkworm voice probe q.wav --fresh       # speech path alone: a toolless turn, no thread touched
+silkworm voice probe q.wav [--key K]     # through the bot, into thread K (default the operator's)
+```
+
+The bot's `/voice` route (loopback) takes `{audio: base64 16 kHz mono WAV,
+key?}` and sends the transcription exactly as a dashboard message, through
+`handle_prompt`. It goes into thread `key`, which defaults to the operator's
+home thread. It follows the same grant rule as `/web-message` (a
+`dashboard_owner` counts only on a connection the visualizer opened), and
+uses the same task, session and thread lock. So what you said lands in the
+thread as a typed message would. Only the turn's prompt carries an extra
+instruction: answer in two or three short spoken sentences, with no markdown
+or ids, and say a few words before using a tool.
+
+The route streams newline-delimited JSON:
+
+| event | what it is |
+|---|---|
+| `start` | `id`, for `/voice-cancel {id}` |
+| `stt` | what was heard |
+| `ack` | a pre-rendered "On it." clip, right after transcription |
+| `sent` | the thread and message ref, as `/web-message` answers |
+| `sentence` | each sentence of the reply as it is written (long ones a clause at a time), with its `audio` URL (`GET /voice/audio/<id>.wav` on the bot) |
+| `status` | a spoken line for a tool that has run 4 s with nothing said |
+| `wait` | every 2 s of quiet, so the page knows it is still going |
+| `done` | per-stage `timings` in ms (also in the bot log), or `error` |
+
+The reply streams because `claude_runner.run_turn(on_text=...)` asks for
+`--include-partial-messages`. `/voice-cancel`, or the page hanging up, stops
+the run within a second (SIGTERM, then SIGKILL after 0.8 s). A spoken
+question never goes into a running turn. It waits its turn, and its run takes
+no typed messages either, so nothing typed is read aloud. The speaker never
+says tool-call markup or file paths. After 24 sentences it says "There's more
+in the thread." and stops.
+
+Measured on the M4 (2026-12-15), through the bot's routing with scratch
+stores and a toolless turn:
+
+| stage | time |
+|---|---|
+| transcription | about 0.3 s |
+| acknowledgement sent | 0.31–0.35 s |
+| first reply audio | 2.5–3.3 s |
+| Kokoro synthesis | 0.25 s for "On it.", 0.4–0.5 s for a short sentence |
+
 ## Notes & limits
 
 - The bot runs Claude as *you*, on *your* machine. In the default `skip` mode

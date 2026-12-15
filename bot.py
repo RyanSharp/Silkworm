@@ -7,6 +7,8 @@ bootstrap, Slack approval buttons, per-channel working dirs, session hygiene,
 and a user allowlist.
 """
 
+import base64
+import binascii
 import contextlib
 import json
 import logging
@@ -78,6 +80,7 @@ import taskchanges
 import procs
 import push
 import webthread
+import voice
 import envfile
 import dashowner
 import projects
@@ -2693,7 +2696,103 @@ def handle_web_message(payload: dict, client=None, server=None) -> dict:
     return answer
 
 
-def deliver_web_message(payload: dict) -> dict:
+#: Talk mode: the local speech service (speech_service.py, launchd
+#: com.silkworm.voice) and the voice turns under way, for /voice-cancel.
+VOICE_PORT = int(os.environ.get("SILKWORM_VOICE_PORT", str(voice.DEFAULT_PORT)))
+SPEECH = voice.Speech(VOICE_PORT)
+VOICE_TURNS = voice.Turns()
+_VOICE_ACKS: list = []
+
+
+def voice_acks() -> list:
+    """The pre-rendered acknowledgements, asked of the speech service once
+    (and again after it was not there)."""
+    if not _VOICE_ACKS:
+        try:
+            _VOICE_ACKS.extend(SPEECH.acks())
+        except voice.SpeechError as e:
+            log.warning("voice: no acknowledgements: %s", e)
+    return list(_VOICE_ACKS)
+
+
+def voice_vocab() -> str:
+    """Whisper's prompt: the words you say to Silkworm, and every project's
+    title (archived ones too: you still name them)."""
+    try:
+        titles = [p.get("title") or p.get("slug") for p in project_store.all()]
+    except Exception:
+        log.exception("voice: could not read project titles")
+        titles = []
+    return voice.vocab_prompt(titles)
+
+
+def handle_voice(payload: dict, emit, client=None, server=None) -> None:
+    """Route for /voice -- a question spoken in the dashboard's Talk mode,
+    answered as speech, streamed (a LocalServer `stream` route).
+
+    `{audio: base64 16 kHz mono WAV, key?, dashboard_owner?}`. Transcribed by
+    the speech service, then sent exactly as a dashboard message is
+    (deliver_web_message, so handle_prompt): into thread `key`, by default
+    the operator's home thread; the same grant rules (a `dashboard_owner`
+    kept only on a connection the visualizer opened, as /web-message), the
+    same task, session and thread lock. What it says lands in the thread as
+    a typed message does. Streams NDJSON events (voice.VoiceTurn): start {id},
+    stt, ack, status, sentence {text, audio}, done {timings}. /voice-cancel
+    with that id, or hanging up, stops the turn."""
+    payload = dict(payload or {})
+    owner = payload.get("dashboard_owner")
+    if owner is not None:
+        ok, why = dashowner.from_visualizer(client, server, WEB_PEER_PROBE)
+        if not ok or not isinstance(owner, dict):
+            log.warning("voice: dashboard_owner dropped -- %s", why)
+            owner = None
+
+    def refuse(why: str) -> None:
+        emit({"stage": "done", "error": why, "timings": {}})
+    try:
+        wav = base64.b64decode(str(payload.get("audio") or ""), validate=True)
+        voice.check_wav(wav)
+    except (ValueError, binascii.Error) as e:
+        return refuse(str(e) or "send audio as base64 WAV")
+    key = str(payload.get("key") or "") or OPERATOR.thread()
+    if not key:
+        return refuse("no thread to talk in: name one, or start the operator (!operator)")
+    if not THREAD_KEY_RE.fullmatch(key):
+        return refuse("unknown thread")
+
+    def deliver(text: str, hooks: dict) -> dict:
+        message = {"key": key, "text": text}
+        if owner:
+            message["dashboard_owner"] = owner
+        return deliver_web_message(message, voice_hooks=hooks)
+
+    turn = voice.VoiceTurn(SPEECH, emit)
+    VOICE_TURNS.add(turn)
+    try:
+        timings = turn.run(wav, vocab=voice_vocab(), deliver=deliver, acks=voice_acks())
+        log.info("voice turn %s in %s: %s", turn.id, key, json.dumps(timings))
+    finally:
+        VOICE_TURNS.remove(turn)
+
+
+def handle_voice_cancel(payload: dict) -> dict:
+    """Route for /voice-cancel -- stop voice turn `id` (its claude run within
+    about a second; voice.VoiceTurn.stop)."""
+    return {"ok": VOICE_TURNS.cancel(str((payload or {}).get("id") or ""))}
+
+
+def handle_voice_audio(path: str) -> tuple:
+    """GET /voice/audio/<id>.wav -- a clip the speech service made."""
+    m = re.fullmatch(r"/voice/audio/([0-9a-f]{8,32})\.wav", path.split("?", 1)[0])
+    if not m:
+        return 404, "text/plain", b"not found"
+    try:
+        return 200, "audio/wav", SPEECH.audio(m.group(1))
+    except voice.SpeechError as e:
+        return 404, "text/plain", str(e).encode()
+
+
+def deliver_web_message(payload: dict, voice_hooks: dict | None = None) -> dict:
     """One dashboard message, delivered (handle_web_message decides whether
     it is a new one).
 
@@ -2721,6 +2820,10 @@ def deliver_web_message(payload: dict) -> dict:
     message's ts, the source_ref of the task its turn becomes, which is how
     the page follows it from sent to queued to running (handle_thread_state).
     A command is waited on (WEB_COMMAND_WAIT_S) and its replies come back.
+
+    `voice_hooks`, from handle_voice only (a JSON caller cannot send one):
+    a spoken question's hooks into its turn (handle_prompt), and
+    voice_hooks["done"], set once handle_prompt has returned.
     """
     text = (payload.get("text") or "").strip()
     new = bool(payload.get("new"))
@@ -2814,9 +2917,14 @@ def deliver_web_message(payload: dict) -> dict:
                      # Who the dashboard vouched sent it, if it could
                      # (dashowner.verify); checked again in dashboard_owner.
                      "_web_owner": owner}
+            if voice_hooks:
+                event["_voice"] = voice_hooks
             handle_prompt(event, say, app.client)
         except Exception:
             log.exception("web message failed for %s", key)
+        finally:
+            if voice_hooks and voice_hooks.get("done") is not None:
+                voice_hooks["done"].set()
 
     worker = threading.Thread(target=run, daemon=True, name="web-message")
     worker.start()
@@ -5737,6 +5845,9 @@ server.route("/status", handle_status)
 server.route("/drain", handle_drain)
 server.route("/tell", handle_tell)
 server.route("/web-message", handle_web_message, peer=True)
+server.route("/voice", handle_voice, peer=True, stream=True)
+server.route("/voice-cancel", handle_voice_cancel)
+server.get("/voice/audio/", handle_voice_audio)
 server.route("/thread-state", handle_thread_state)
 server.route("/push", handle_push)
 server.route("/register-terminal", handle_register_terminal)
@@ -6025,6 +6136,14 @@ def handle_prompt(event: dict, say, client) -> None:
     # The message alone, as a turn already running in this thread takes it:
     # that turn has the thread's context already.
     own = (text or "(see the attached files)") + webthread.attachment_note(attached)
+    # A question spoken in Talk mode (handle_voice): the same message, turn,
+    # task and thread as a typed one, with its hooks -- the reply's text as
+    # it streams, the tools it starts, the run's handle to stop it -- and an
+    # instruction to answer for the ear, in the prompt only (the thread, the
+    # task and the echo carry what you said).
+    voice_hooks = (event.get("_voice") or {}) if event.get("_web") else {}
+    if voice_hooks.get("prefix"):
+        prompt = voice_hooks["prefix"] + "\n\n" + prompt
 
     # Stable per-thread outbox path: this string ends up in --append-system-prompt,
     # and prompt caching is a byte-exact prefix match — a path that changes every
@@ -6079,7 +6198,9 @@ def handle_prompt(event: dict, say, client) -> None:
     # A turn already running in this thread that can take more input takes
     # this message now, mid-turn, rather than answering it after (!commands
     # never come here: they were handled above).
-    if lock.locked() and not text.startswith("!"):
+    # Not a spoken one: its answer is to be heard, and a message taken into a
+    # running turn is answered inside that turn's reply, which nobody speaks.
+    if lock.locked() and not text.startswith("!") and not voice_hooks:
         def written() -> None:
             if not event.get("_web"):       # web prompts have a synthetic ts
                 store.update(key, last_msg_ts=msg_ts)
@@ -6127,8 +6248,12 @@ def handle_prompt(event: dict, say, client) -> None:
             def on_activity(name: str, tool_input: dict) -> None:
                 worked[0] = True
                 progress.update(f":hourglass_flowing_sand: `{name}` {describe_tool(name, tool_input)[:120]}")
+                if voice_hooks.get("on_activity"):
+                    voice_hooks["on_activity"](name, tool_input)
 
             def on_start(handle) -> None:
+                if voice_hooks.get("on_start"):
+                    voice_hooks["on_start"](handle)
                 mine[0] = handle
                 # Says this is your conversation's turn, which may take a
                 # message you send while it runs (inject_into_turn).
@@ -6149,10 +6274,14 @@ def handle_prompt(event: dict, say, client) -> None:
                 timeout=CLAUDE_TIMEOUT, idle_timeout=CLAUDE_IDLE_TIMEOUT,
                 on_init=on_init, on_activity=on_activity, on_start=on_start,
                 new_session_id=running_sid,
+                # The reply as it is written, for a spoken question only.
+                on_text=voice_hooks.get("on_text"),
                 # Your messages sent while it runs go into it. Not the
                 # operator's: its grant is opened for the message that started
                 # the turn, and a later one must not run under it.
-                interactive=role_name != roles.OPERATOR,
+                # Nor a spoken question's: what it answers is spoken, and a
+                # typed message taken into it would be read aloud as its reply.
+                interactive=role_name != roles.OPERATOR and not voice_hooks,
             )
             # The outbox dir is shared by every turn in this thread, so its
             # whole lifecycle (create -> upload -> remove) stays inside the lock.

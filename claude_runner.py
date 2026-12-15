@@ -251,6 +251,15 @@ class RunHandle:
             return False
 
 
+def _unwritten(handle: "RunHandle", err: OSError) -> None:
+    """The prompt could not be written: the child is already gone. Stopped
+    before it was (a cancel that landed as the run started) or died at once;
+    either way the run's output says which -- ClaudeStopped, or "exited
+    without a result" with its stderr -- not a bare BrokenPipeError."""
+    if not handle.stopped:
+        log.warning("could not write the prompt to pid %s: %s", handle.proc.pid, err)
+
+
 def _write_message(stream, text: str) -> None:
     """One user message, as --input-format stream-json reads it."""
     stream.write(json.dumps({"type": "user",
@@ -272,6 +281,51 @@ def _replay_text(event: dict) -> str | None:
     return None
 
 
+#: What on_text is handed when a block of the reply's text is complete: a
+#: paragraph break, so a listener cutting sentences need not wait for more
+#: text (or the turn's end) to know the last one has ended.
+BLOCK_END = "\n\n"
+
+
+def text_delta(event: dict) -> str | None:
+    """The text a stream_event adds to the reply as it is written
+    (--include-partial-messages): a content_block_delta's text_delta. None
+    for everything else -- tool input being written, thinking, the start and
+    stop of blocks, and the full `assistant` message the CLI sends once a
+    message is complete, which repeats what the deltas already said."""
+    if event.get("type") != "stream_event":
+        return None
+    ev = event.get("event") or {}
+    if ev.get("type") != "content_block_delta":
+        return None
+    delta = ev.get("delta") or {}
+    if delta.get("type") != "text_delta":
+        return None
+    text = delta.get("text")
+    return text if isinstance(text, str) and text else None
+
+
+class TextStream:
+    """The reply's text, from stream_event lines, as on_text hears it: each
+    delta, and BLOCK_END when a text block that said something stops."""
+
+    def __init__(self):
+        self._open = set()       # indices of text blocks with text so far
+
+    def read(self, event: dict) -> str | None:
+        if event.get("parent_tool_use_id"):
+            return None          # a subagent's own writing, not the reply
+        said = text_delta(event)
+        ev = event.get("event") or {} if event.get("type") == "stream_event" else {}
+        if said:
+            self._open.add(ev.get("index"))
+            return said
+        if ev.get("type") == "content_block_stop" and ev.get("index") in self._open:
+            self._open.discard(ev.get("index"))
+            return BLOCK_END
+        return None
+
+
 def run_turn(
     prompt: str,
     *,
@@ -289,6 +343,7 @@ def run_turn(
     on_init=None,      # fn(session_id)
     on_activity=None,  # fn(tool_name, tool_input)
     on_start=None,     # fn(RunHandle)
+    on_text=None,      # fn(delta): the reply's text as it is written
     clock=time.monotonic,  # what "now" is to the deadlines; tests drive it
     poll: float | None = None,  # seconds between watchdog checks; None = derive
     interactive: bool = False,  # keep stdin open: RunHandle.inject works
@@ -299,6 +354,12 @@ def run_turn(
         # and the CLI echoes each one back as it takes it: that echo is how a
         # message injected mid-turn is known to be in the session.
         cmd += ["--input-format", "stream-json", "--replay-user-messages"]
+    if on_text:
+        # The reply as it is written, token by token, as stream_event lines
+        # (text_delta): what Talk mode speaks a sentence at a time, before
+        # the turn has finished. Only when asked for: it multiplies the
+        # output every other turn would read and drop.
+        cmd += ["--include-partial-messages"]
     cmd += permission_args
     if model:
         cmd += ["--model", model]
@@ -379,6 +440,7 @@ def run_turn(
     watchdog.start()
 
     result = TurnResult()
+    stream = TextStream()
     saw_result = False
     texts: list[str] = []
     first_echoed = False
@@ -416,11 +478,16 @@ def run_turn(
             # further turn of the same run, with its own result.
             try:
                 _write_message(proc.stdin, prompt)
+            except OSError as e:
+                _unwritten(handle, e)
             finally:
                 handle._io.release()
         else:
-            proc.stdin.write(prompt)
-            proc.stdin.close()
+            try:
+                proc.stdin.write(prompt)
+                proc.stdin.close()
+            except OSError as e:
+                _unwritten(handle, e)
 
         for line in proc.stdout:
             # Any output at all counts as being alive -- including lines we do
@@ -435,6 +502,18 @@ def run_turn(
             except json.JSONDecodeError:
                 continue
             etype = event.get("type")
+
+            if etype == "stream_event":
+                # Only the deltas are read; the complete `assistant` message
+                # that follows repeats them and is never handed to on_text.
+                said = stream.read(event)
+                if said and on_text:
+                    try:
+                        on_text(said)
+                    except Exception:
+                        # The listener's trouble, never the turn's.
+                        log.exception("on_text failed")
+                continue
 
             if interactive and etype == "user" and event.get("isReplay"):
                 said = _replay_text(event)
