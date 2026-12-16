@@ -7230,7 +7230,7 @@ function talkRoute() { const r = talkStore("talkRoute"); return TALK_ROUTES.incl
 function makeVad(frameMs, opts) {
   const o = Object.assign({}, TALK_VAD, opts || {});
   let preMax = Math.max(1, Math.ceil(o.preRollMs / frameMs));
-  let talking = false, loud = 0, quietMs = 0, heardMs = 0, pre = [], chunks = [], capped = false;
+  let talking = false, loud = 0, quietMs = 0, heardMs = 0, pre = [], chunks = [], capped = false, sinceCut = 0;
   let level = 0, startedSpeaking = false;
   return {
     get talking() { return talking; },
@@ -7243,8 +7243,10 @@ function makeVad(frameMs, opts) {
     // overlay's sliders), taking effect from the next frame.
     get opts() { return Object.assign({}, o); },
     set(more) { Object.assign(o, more || {}); preMax = Math.max(1, Math.ceil(o.preRollMs / frameMs)); },
-    // The last utterance was cut at maxMs, not ended by a pause: what starts
-    // next is the same speaker going on, not someone talking over a reply.
+    // The last utterance was cut at maxMs, not ended by a pause, and nothing
+    // as long as a pause (endMs) has passed since: what starts now is the
+    // same speaker going on, not someone talking over a reply. Speech after
+    // a pause is a new utterance, as ever.
     get capped() { return capped; },
     push(samples, speaking) {
       let e = 0;
@@ -7252,6 +7254,7 @@ function makeVad(frameMs, opts) {
       const rms = Math.sqrt(e / (samples.length || 1));
       level = rms;
       if (!talking) {
+        if (capped) { sinceCut += frameMs; if (sinceCut >= o.endMs) capped = false; }
         pre.push(samples);
         if (pre.length > preMax) pre.shift();
         loud = rms > (speaking ? o.on * o.speakingBoost : o.on) ? loud + 1 : 0;
@@ -7264,12 +7267,12 @@ function makeVad(frameMs, opts) {
       heardMs += frameMs;
       quietMs = rms < o.off ? quietMs + frameMs : 0;
       if (quietMs < o.endMs && heardMs < o.maxMs) return null;
-      capped = quietMs < o.endMs;
+      capped = quietMs < o.endMs; sinceCut = 0;
       talking = false; loud = 0; quietMs = 0;
       return "end";
     },
     take() { const c = chunks; chunks = []; return c; },
-    reset() { talking = false; loud = 0; quietMs = 0; heardMs = 0; pre = []; chunks = []; capped = false; },
+    reset() { talking = false; loud = 0; quietMs = 0; heardMs = 0; pre = []; chunks = []; capped = false; sinceCut = 0; },
   };
 }
 // Frames at `rate` to a 16 kHz mono 16-bit WAV (bytes): each output sample
@@ -7329,6 +7332,10 @@ function talkAudioUrl(audio) {
 const talk = {open: false, key: "", inCall: false, ctx: null, stream: null, node: null, vad: null,
               controller: null, turnId: "", gen: 0, playing: [], playEnd: 0, chain: Promise.resolve(),
               pending: 0, session: null,
+              // Utterances that go on from one cut at TALK_VAD.maxMs, waiting
+              // for the turn before them to finish (talkSend); afterCap: the
+              // utterance under way began as such a continuation.
+              follow: [], afterCap: false,
               lines: [], state: "", bad: false, reply: null, mark: null, times: "",
               // The debug overlay (talkDebug): each turn as the phone saw it,
               // counts of what the detector did, and the phone's audio setup.
@@ -7402,6 +7409,9 @@ function talkQueue(audio, gen, kind) {
   const url = talkAudioUrl(audio);
   if (!url || !talk.ctx) return talk.chain;
   const ctx = talk.ctx;
+  // The turn this clip belongs to: a held utterance (talkSend's `follows`)
+  // can start its own turn while this one's last clips are still coming.
+  const m = talk.mark;
   talk.pending++;
   const got = fetch(url).then(r => r.ok ? r.arrayBuffer() : Promise.reject(new Error("clip " + r.status)))
     .then(b => ctx.decodeAudioData(b));
@@ -7416,7 +7426,6 @@ function talkQueue(audio, gen, kind) {
     talk.playEnd = at + buf.duration;
     talk.playing.push(src);
     src.onended = () => { talk.playing = talk.playing.filter(x => x !== src); drawTalk(); };
-    const m = talk.mark;
     if (m) {
       const heardAt = Math.round(performance.now() - m.t0 + (at - ctx.currentTime) * 1000);
       // The first clip of all (the ack, usually), and the reply's own first
@@ -7448,6 +7457,7 @@ function talkCancel() {
   talk.turnId = "";
   talk.gen++;
   talk.pending = 0;
+  talk.follow = [];
   // The cancelled turn's clips no longer hold up the next turn's.
   talk.chain = Promise.resolve();
   if (id) talkCancelId(id);
@@ -7502,15 +7512,23 @@ function talkEvent(ev, gen) {
     talkFinish(talk.mark, ev.error === "heard nothing" ? "heard nothing" : ev.error ? "error" : "answered", ev);
   }
 }
-// One utterance, to the bot; its answer, as it comes.
-async function talkSend(wav, info) {
-  talkCancel();
+// One utterance, to the bot; its answer, as it comes. A new utterance
+// replaces the turn under way -- except one that `follows` an utterance cut
+// at TALK_VAD.maxMs: that is the same speaker going on, so the first half's
+// turn is kept (and its reply heard), and this one is sent when that turn
+// has finished (the bot runs a thread's turns one at a time regardless).
+async function talkSend(wav, info, follows) {
+  if (follows && talk.controller) { talk.follow.push([wav, info]); return; }
+  if (follows) talk.reply = null;
+  else talkCancel();
   const gen = talk.gen, controller = new AbortController();
   talk.controller = controller;
   talk.counts.utterances++;
   talk.mark = Object.assign({t0: performance.now(), ev: {}}, info || {});
   const mark = talk.mark;
-  talkState("Thinking…");
+  // A held utterance sent while the turn before it still speaks: leave
+  // "Speaking" up until that reply has played.
+  if (!follows || !talkSpeaking()) talkState("Thinking…");
   try {
     const r = await fetch("/api/talk", {method: "POST", signal: controller.signal,
       headers: {"Content-Type": "application/json"},
@@ -7529,7 +7547,10 @@ async function talkSend(wav, info) {
     if (e.name !== "AbortError") talkFinish(mark, "error", {error: e.message});
   } finally {
     if (talk.controller === controller) talk.controller = null;
-    if (gen === talk.gen && talk.inCall) {
+    if (gen === talk.gen && talk.inCall && talk.follow.length && !talk.controller) {
+      const [nextWav, nextInfo] = talk.follow.shift();
+      talkSend(nextWav, nextInfo, true);
+    } else if (gen === talk.gen && talk.inCall) {
       // Back to listening once the last clip has played.
       talk.chain.then(() => { if (gen === talk.gen && talk.inCall && !talk.controller) talkState("Listening"); });
     }
@@ -7541,6 +7562,7 @@ function talkFrame(samples) {
   const capped = talk.vad.capped;
   const heard = talk.vad.push(samples, talkSpeaking());
   if (heard === "start") {
+    talk.afterCap = capped;
     if (talk.vad.startedSpeaking) talk.counts.startsWhileSpeaking++;
     if (talkSpeaking() || ((talk.controller || talk.turnId) && !capped)) {
       talk.counts.bargeIns++;
@@ -7553,7 +7575,7 @@ function talkFrame(samples) {
   } else if (heard === "end") {
     const startedSpeaking = talk.vad.startedSpeaking, chunks = talk.vad.take(), rate = talk.ctx.sampleRate;
     const utterMs = Math.round(chunks.reduce((a, c) => a + c.length, 0) / rate * 1000);
-    talkSend(wav16k(chunks, rate), {utterMs, startedSpeaking, endMs: talk.vad.opts.endMs});
+    talkSend(wav16k(chunks, rate), {utterMs, startedSpeaking, endMs: talk.vad.opts.endMs}, talk.afterCap);
   }
   // The overlay's meter, ten times a second at most.
   if (talk.debug && performance.now() - talk.meterAt > 100) { talk.meterAt = performance.now(); drawTalkMeter(); }

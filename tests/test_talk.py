@@ -151,6 +151,15 @@ function nd(...evs) { return evs.map(e => JSON.stringify(e) + "\n").join(""); }
     const v4 = makeVad(FRAME_MS, {maxMs: 1000}), s4 = [];
     for (let i = 0; i < Math.ceil(1100 / FRAME_MS); i++) { const r = v4.push(frame(0.05), false); if (r) s4.push(r); }
     out.capped = s4;
+    // Going on at once after the cut is a continuation; speech after a pause isn't.
+    out.cutGoingOn = v4.capped;
+    const v5 = makeVad(FRAME_MS, {maxMs: 1000});
+    for (let i = 0; i < Math.ceil(1000 / FRAME_MS); i++) v5.push(frame(0.05), false);
+    const cutAt = v5.capped;
+    for (let i = 0; i < Math.ceil(700 / FRAME_MS) - 1; i++) v5.push(frame(0), false);
+    const justBefore = v5.capped;
+    v5.push(frame(0), false);
+    out.cutThenPause = {cutAt, justBefore, after: v5.capped};
     v4.reset(); out.resetTalking = v4.talking; out.resetTake = v4.take().length;
   }
 
@@ -372,13 +381,48 @@ function nd(...evs) { return evs.map(e => JSON.stringify(e) + "\n").join(""); }
 
   // --- one long utterance, cut at the limit: going on isn't talking over it ---
   talkCancel(); await tick();                       // what the last step sent, done with
-  _talkAnswer = () => ({ok: true, status: 200, body: streamBody([nd({stage: "start", id: "turnL"})], {at: 1, p: new Promise(() => {})})});
+  let releaseL;
+  const gateL = new Promise(r => { releaseL = r; });
+  _talkAnswer = () => ({ok: true, status: 200, body: streamBody([nd({stage: "start", id: "turnL"})], {at: 1, p: gateL})});
   const nL = _fetched.length, lL = talk.lines.length;
   for (let i = 0; i < Math.ceil(TALK_VAD.maxMs / 20) + 30; i++) mic2(frame(0.05));
   await tick();
-  out.cap = {sent: _fetched.slice(nL).filter(f => f.url === "/api/talk").length,
-             cancels: _fetched.slice(nL).filter(f => f.url === "/api/talk-cancel").length,
-             notes: talk.lines.slice(lL).map(l => l.text)};
+  const talksL = () => _fetched.slice(nL).filter(f => f.url === "/api/talk").length;
+  const cancelsL = () => _fetched.slice(nL).filter(f => f.url === "/api/talk-cancel").length;
+  out.cap = {sent: talksL(), cancels: cancelsL(), notes: talk.lines.slice(lL).map(l => l.text)};
+  // ... and you then stop: the second half is kept until the first half's turn is done
+  _talkAnswer = () => ({ok: true, status: 200, body: streamBody([nd({stage: "start", id: "turnL2"})], {at: 1, p: new Promise(() => {})})});
+  for (let i = 0; i < 40; i++) mic2(frame(0));
+  await tick();
+  out.cap.second = {sent: talksL(), cancels: cancelsL(), turn: talk.turnId, waiting: talk.follow.length};
+  releaseL();
+  await tick(); await tick();
+  out.cap.after = {sent: talksL(), cancels: cancelsL(), turn: talk.turnId, waiting: talk.follow.length,
+                   notes: talk.lines.slice(lL).map(l => l.text)};
+  // --- a cut, then a pause: what you say next replaces the turn as usual ---
+  talkCancel(); await tick();
+  _talkAnswer = () => ({ok: true, status: 200, body: streamBody([nd({stage: "start", id: "turnP"})], {at: 1, p: new Promise(() => {})})});
+  const nP = _fetched.length;
+  for (let i = 0; i < Math.ceil(TALK_VAD.maxMs / 20) + 30 && !talk.vad.capped; i++) mic2(frame(0.05));  // stop right at the cut
+  await tick();
+  out.capPauseCut = talk.vad.capped && !talk.vad.talking;
+  for (let i = 0; i < Math.ceil(TALK_VAD.endMs / 20) + 10; i++) mic2(frame(0));
+  _talkAnswer = () => ({ok: true, status: 200, body: streamBody([nd({stage: "start", id: "turnP2"})], {at: 1, p: new Promise(() => {})})});
+  for (let i = 0; i < 15; i++) mic2(frame(0.05)); for (let i = 0; i < 40; i++) mic2(frame(0));
+  await tick();
+  out.capPause = {sent: _fetched.slice(nP).filter(f => f.url === "/api/talk").length,
+                  cancels: _fetched.slice(nP).filter(f => f.url === "/api/talk-cancel").map(c => JSON.parse(c.opts.body).id),
+                  waiting: talk.follow.length, turn: talk.turnId};
+  // --- a clip is timed against the turn that queued it, not a turn sent after ---
+  talkCancel(); await tick();
+  const mA = {t0: performance.now(), ev: {}};
+  talk.mark = mA;
+  _clips["/api/talk/audio/abababab.wav"] = {delay: 30, duration: 0.1};
+  talkQueue("/voice/audio/abababab.wav", talk.gen, "sentence");
+  const mB = {t0: performance.now(), ev: {}};
+  talk.mark = mB;                                   // a held utterance's turn begins
+  await wait(70); await tick();
+  out.clipMark = {a: mA.reply_audio !== undefined, b: mB.first_audio === undefined && mB.reply_audio === undefined};
   talkEnd("Call ended");
   out.session = _nav.audioSession.type;
 
@@ -462,6 +506,10 @@ def test_talk_vad_state_machine():
     check("you, louder, over it: you start one", o["louder"] == ["start"], o["louder"])
     check("a recording left running is cut at its limit (and the next begins)",
           o["capped"][:2] == ["start", "end"], o["capped"])
+    check("speech straight after the cut is the same speaker going on", o["cutGoingOn"] is True,
+          o["cutGoingOn"])
+    check("a pause as long as endMs after the cut makes the next speech a new utterance",
+          o["cutThenPause"] == {"cutAt": True, "justBefore": True, "after": False}, o["cutThenPause"])
     check("reset forgets it", o["resetTalking"] is False and o["resetTake"] == 0)
 
 
@@ -603,6 +651,16 @@ def test_talk_barge_in_cancels():
     cp = o["cap"]
     check("an utterance cut at the limit is sent, and going on isn't taken as talking over it",
           cp["sent"] == 1 and cp["cancels"] == 0 and not any("talked over" in x for x in cp["notes"]), cp)
+    check("its second half, ended by a pause, waits for the first half's turn and cancels nothing",
+          cp["second"] == {"sent": 1, "cancels": 0, "turn": "turnL", "waiting": 1}, cp["second"])
+    check("then it is sent as its own turn once the first half's is done, still cancelling nothing",
+          cp["after"]["sent"] == 2 and cp["after"]["cancels"] == 0 and cp["after"]["turn"] == "turnL2"
+          and cp["after"]["waiting"] == 0 and not any("talked over" in x for x in cp["after"]["notes"]), cp["after"])
+    pp = o["capPause"]
+    check("after a cut and then a pause, the next utterance replaces the first turn, held nowhere",
+          o["capPauseCut"] and pp == {"sent": 2, "cancels": ["turnP"], "waiting": 0, "turn": "turnP2"}, (o["capPauseCut"], pp))
+    check("a clip still coming when a held utterance's turn starts is timed against its own turn",
+          o["clipMark"] == {"a": True, "b": True}, o["clipMark"])
     r = o["refused"]
     check("a refusal from the dashboard is said on screen",
           r and r["cls"] == "tkn bad" and "403" in r["text"], r)
