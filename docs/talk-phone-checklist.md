@@ -75,7 +75,9 @@ The route box sets how the call asks iOS to play sound, from the next
 ## 7. Latency
 
 - [ ] Ask five short questions that need no tools ("What day is it?", "Say
-      hello"). After each one, check **you heard it** in **Last turn**.
+      hello"). After each one, note **you heard the reply** in **Last turn**:
+      that's the latency to note (**you heard the ack** is only the quick
+      acknowledgement).
 - [ ] Do the same five on Wi-Fi at home and on mobile data, if you can.
 - [ ] Note **round trip to the mini**.
 
