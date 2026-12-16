@@ -6119,6 +6119,16 @@ def handle_prompt(event: dict, say, client) -> None:
 
     # Assemble the prompt: [thread context] + text + [attachment notes]
     prompt = text or "(see the attached files)"
+    # A question spoken in Talk mode (handle_voice): the same message, turn,
+    # task and thread as a typed one, with its hooks -- the reply's text as
+    # it streams, the tools it starts, the run's handle to stop it -- and an
+    # instruction to answer for the ear, in the prompt only (the thread, the
+    # task and the echo carry what you said). The instruction goes right
+    # before the question, after any thread context: ahead of a long history
+    # it sits far from what it governs and the spoken reply drifts long.
+    voice_hooks = (event.get("_voice") or {}) if event.get("_web") else {}
+    if voice_hooks.get("prefix"):
+        prompt = voice_hooks["prefix"] + "\n\n" + prompt
     if session_id is None and thread_ts != msg_ts:
         ctx = thread_context(client, channel, thread_ts, msg_ts)
         if ctx:
@@ -6136,14 +6146,6 @@ def handle_prompt(event: dict, say, client) -> None:
     # The message alone, as a turn already running in this thread takes it:
     # that turn has the thread's context already.
     own = (text or "(see the attached files)") + webthread.attachment_note(attached)
-    # A question spoken in Talk mode (handle_voice): the same message, turn,
-    # task and thread as a typed one, with its hooks -- the reply's text as
-    # it streams, the tools it starts, the run's handle to stop it -- and an
-    # instruction to answer for the ear, in the prompt only (the thread, the
-    # task and the echo carry what you said).
-    voice_hooks = (event.get("_voice") or {}) if event.get("_web") else {}
-    if voice_hooks.get("prefix"):
-        prompt = voice_hooks["prefix"] + "\n\n" + prompt
 
     # Stable per-thread outbox path: this string ends up in --append-system-prompt,
     # and prompt caching is a byte-exact prefix match — a path that changes every

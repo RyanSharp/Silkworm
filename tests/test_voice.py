@@ -459,6 +459,33 @@ def test_a_voice_turn_lands_in_the_thread_like_a_typed_one():
                   [e["stage"] for e in events] == ["done"] and events[0]["error"], str(events))
 
 
+def test_the_voice_rules_sit_right_before_the_question_after_the_history():
+    print("\nhandle_prompt: in a fresh session, the spoken-reply rules follow the thread's history")
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d)
+        speech = FakeSpeech(heard="What needs me today?")
+        bot, handle_voice, _ = _voice_bot(d, speech)
+        prompt_fn = bot.hooks["prompt"]
+        history = "Earlier in this thread:\n" + "a long message about the kitchen.\n" * 400
+        asked = []
+        prompt_fn.__globals__["thread_context"] = lambda *a: (asked.append(a), history)[1]
+        bot.store.update("D1:1.0", title="operator")
+
+        events = []
+        handle_voice({"audio": base64.b64encode(_wav(2)).decode()}, events.append)
+        check("the voice turn streamed through to done",
+              events and events[-1]["stage"] == "done" and not events[-1].get("error"), str(events))
+        check("the thread's history was read in", asked, "thread_context never called")
+        prompt = next(p["prompt"] for p in bot.prompts if "Spoken by voice" in p["prompt"])
+        h, r, q = (prompt.find(history), prompt.find(voice.VOICE_RULES),
+                   prompt.find("What needs me today?"))
+        check("the prompt opens with the history", h == 0, repr(prompt[:80]))
+        check("the rules come after the history, not ahead of it",
+              r > h + len(history) - 1, f"history at {h}, rules at {r}")
+        check("and right before the question, nothing between them",
+              prompt[r:q] == voice.VOICE_RULES + "\n\n", repr(prompt[r - 40:q + 30]))
+
+
 def test_a_voice_turn_waits_behind_a_running_turn_rather_than_being_sent_into_it():
     print("\nhandle_prompt: a spoken question is never sent into the thread's running turn")
     src = (Path(__file__).resolve().parent.parent / "bot.py").read_text()
