@@ -439,9 +439,23 @@ function nd(...evs) { return evs.map(e => JSON.stringify(e) + "\n").join(""); }
   await opening; await second;
   out.closedOpening = {inCall: talk.inCall, ctx: talk.ctx === null, closed: _audio.ctx.state,
                        track: (_mic.tracks[_mic.tracks.length - 1] || {}).stopped, nodes: _audio.nodes.length - nodes0};
+  openTalk();
+
+  // --- the page hidden while the mic is still opening: nothing is left opening ---
+  const made1 = _audio.made, nodes1 = _audio.nodes.length;
+  const opening2 = talkStart();
+  const ctx2 = _audio.ctx;
+  document.hidden = true;
+  for (const l of _docListeners) if (l.type === "visibilitychange") l.fn({});
+  out.hiddenOpening = {made: _audio.made - made1, ctx: talk.ctx === null, closed: ctx2.state, orb: _el("tkorb").textContent,
+                       state: _el("tkstate").textContent};
+  grant();
+  await opening2;
+  document.hidden = false;
+  out.hiddenOpened = {inCall: talk.inCall, ctx: talk.ctx === null,
+                      track: (_mic.tracks[_mic.tracks.length - 1] || {}).stopped, nodes: _audio.nodes.length - nodes1};
   _nav.mediaDevices.getUserMedia = async c => { const t = {stopped: false, stop(){ t.stopped = true; }}; _mic.tracks.push(t);
     return {getTracks: () => [t]}; };
-  openTalk();
 
   // --- Escape leaves Talk, and nothing under it sees the key ---
   await talkStart();
@@ -589,6 +603,12 @@ def test_talk_start_opens_mic_in_the_tap():
     check("closing Talk while the mic opens leaves no call: its mic stopped, audio closed",
           not c["inCall"] and c["ctx"] and c["closed"] == "closed" and c["track"]
           and c["nodes"] == 0, c)
+    ho, hd = o["hiddenOpening"], o["hiddenOpened"]
+    check("hiding the page while the mic opens ends the opening: audio closed, the screen says why",
+          ho["made"] == 1 and ho["ctx"] and ho["closed"] == "closed" and ho["orb"] == "Start"
+          and "stops the microphone" in ho["state"], ho)
+    check("...and the mic granted afterwards is stopped, with no call left behind",
+          not hd["inCall"] and hd["ctx"] and hd["track"] and hd["nodes"] == 0, hd)
     check("ending a call gives iOS back the audio session it had", o["session"] == "auto",
           o["session"])
     d = o["denied"]

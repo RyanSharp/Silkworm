@@ -7847,9 +7847,11 @@ function talkToggle() {
   else talkStart();
 }
 // iOS stops a home-screen app's microphone when it goes to the background:
-// end the call, and say so, rather than seem to listen to nothing.
+// end the call, and say so, rather than seem to listen to nothing. A call
+// still opening (the mic asked for, not yet granted) ends too, or it would
+// go live in the background.
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden && talk.inCall) { talkEnd(TALK_HIDDEN_NOTE); talkSay("tkn", "Call ended when the dashboard left the screen."); }
+  if (document.hidden && (talk.inCall || talk.ctx)) { talkEnd(TALK_HIDDEN_NOTE); talkSay("tkn", "Call ended when the dashboard left the screen."); }
 });
 // A line the harness wrote: its mark, what it was, the time; it opens onto
 // the raw text it stands for.
