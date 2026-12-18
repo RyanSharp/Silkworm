@@ -2432,7 +2432,8 @@ def test_push_settings_wired_into_every_send():
     sent = []
     rig.notifier.event = lambda m: sent.append(m)
     announce = _bot_func("announce_health", PUSH=rig.notifier, push=rig.push,
-                         home_channel=lambda: "", task_store=rig.ts)
+                         home_channel=lambda: "", task_store=rig.ts,
+                         escalate_health=lambda rec: None)
     announce({"project": "trader", "check": "gateway", "summary": "down"}, {"id": "tsk_1"}, True)
     announce({"project": "trader", "check": "gateway", "summary": "up"}, {"id": "tsk_1"}, False)
     check("opening pushes once, with no home channel; passing again does not",

@@ -17,6 +17,15 @@ python = ".venv/bin/python3"
 healthcheck_label = "com.traderjoe.paperhealth"
 # A scheduled dispatch slot this long past with no dispatch line fails.
 dispatch_grace_minutes = 60
+# The Gateway watchdog's log (ops/gateway_watchdog.sh): its relaunches tell a
+# nightly restart from a Gateway that will not come back (monitor.py).
+ibc_log = "data/ibc.log"
+# The daily paper report's launchd job, and the snapshot it appends to.
+report_label = "com.traderjoe.paperreport"
+snapshot = "data/paper_equity.csv"
+# The job logs watched for new tracebacks between probes ("joblogs"); unset,
+# health_probes.CRASH_LOGS. Repeated-failure lines: health_probes.PATTERNS.
+# crash_logs = ["data/paper_report.log", "data/paper_trade.log"]
 
 # Supabase backends: project ref, and where the repo keeps supabase/.
 [supabase.cadence]

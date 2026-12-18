@@ -4,6 +4,8 @@ Run by tests/run.py with every other tests/test_*.py; see tests/harness.py."""
 
 from harness import *  # noqa: F401,F403
 
+import threading
+
 
 # --- project health (health.py) ------------------------------------------------
 
@@ -2112,7 +2114,10 @@ def test_probe_mini_is_checked_and_the_cli_can_probe_now():
                        health_probes=P, project_store=types.SimpleNamespace(
                            all=lambda include_archived=False: [{"slug": "cadence"}],
                            scope_for=lambda s: {}),
-                       announce_health=lambda *a: None)
+                       announce_health=lambda *a: None, recover_health=lambda row: None,
+                       MONITOR=None, HEALTH_LOCK=threading.RLock(), operator_tell=print,
+                       monitor=types.SimpleNamespace(FAST={}, reconcile=lambda *a, **k: []),
+                       daemons=types.SimpleNamespace(dead=lambda: []))
     ns["run_health"]()
     check("the bot's pass runs over every project and the mini",
           [r["slug"] for r in calls.get("recs") or ()] == ["cadence", "mini"], calls)
@@ -2374,7 +2379,8 @@ def test_probe_config_maps_projects_explicitly():
     reg = P.register_all(registry={})
     check("every probe registered under its name",
           sorted(reg) == ["app-store", "backend-drift", "credentials", "disk", "dispatching",
-                          "gateway", "healthcheck", "revision", "tailscale", "testflight"])
+                          "gateway", "healthcheck", "joblogs", "report", "revision",
+                          "silkworm", "tailscale", "testflight"])
     applies = {n: [s for s in ("trader", "cadence", "saga", "mondays", "fathom", "silkswing",
                                "silkworm", "mini", "protein-police") if reg[n].applies({"slug": s})]
                for n in reg}
@@ -2384,7 +2390,8 @@ def test_probe_config_maps_projects_explicitly():
                       "backend-drift": ["cadence", "mondays", "protein-police"],
                       "dispatching": ["trader"], "gateway": ["trader"],
                       "healthcheck": ["trader"], "credentials": ["mini"], "disk": ["mini"],
-                      "tailscale": ["mini"], "revision": ["mini"]},
+                      "tailscale": ["mini"], "revision": ["mini"], "report": ["trader"],
+                      "joblogs": ["trader"], "silkworm": ["mini"]},
           applies)
     import health as H
     saga = {"slug": "saga"}

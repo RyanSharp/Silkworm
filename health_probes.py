@@ -187,6 +187,16 @@ class System:
     def disk_usage(self, path):
         return shutil.disk_usage(path)
 
+    def read_range(self, path, start: int, n: int) -> bytes:
+        """Exactly bytes [start, start+n) of a file (fewer at its end)."""
+        with open(path, "rb") as f:
+            f.seek(start)
+            return f.read(n)
+
+    def stat(self, path):
+        """os.stat: st_size, st_ino, st_mtime. Raises OSError."""
+        return os.stat(path)
+
 
 SYSTEM = System()
 
@@ -266,7 +276,14 @@ from trader.runner import heartbeat as hb
 grace = timedelta(minutes=float(sys.argv[1]))
 out["label"], out["gateway"], out["log"] = ph.LABEL, [ph.GW_HOST, ph.GW_PORT], str(ph.DAEMON_LOG)
 out["daemon"] = list(ph.check_daemon())
-out["gateway_check"] = list(ph.check_gateway())
+# One try, not the healthcheck's four a minute apart: with the port down those
+# take over three minutes, past this snippet's timeout, so the check read
+# "unknown" exactly while Gateway was down. Silkworm's monitor confirms a
+# failure with a second probe instead.
+try:
+    out["gateway_check"] = list(ph.check_gateway(attempts=1))
+except TypeError:
+    out["gateway_check"] = list(ph.check_gateway())
 try:
     beats = hb.read_heartbeats(ph.DAEMON_LOG)
 except OSError as e:
@@ -368,9 +385,11 @@ def make_gateway(sys: System = SYSTEM, config: dict | None = None):
         d_ok, d_msg = (st.get("daemon") or [None, "?"])[:2]
         evidence = [f"gateway: {g_msg}", f"daemon: {d_msg}"]
         if g_ok is False:
+            seen = watchdog_seen(sys, rec, cfg)
             return result(FAIL, f"IB Gateway's API port {host}:{port} is not listening",
-                          evidence + ["ops/gateway_watchdog.sh relaunches it every 2 min; "
-                                      "see data/ibc.log"], fingerprint="port-down")
+                          evidence + ([seen] if seen else [])
+                          + ["ops/gateway_watchdog.sh relaunches it every 2 min; "
+                             "see data/ibc.log"], fingerprint="port-down")
         if d_ok is False and str(d_msg).startswith("launchctl failed"):
             return unknown(f"Gateway {host}:{port} is listening, but whether the daemon is "
                            f"running could not be read ({str(d_msg)[:100]})")
@@ -514,6 +533,373 @@ def make_healthcheck(sys: System = SYSTEM, config: dict | None = None):
                                 f"{last['at']:%Y-%m-%d %H:%M}", evidence)
         return result(OK, f"all {len(last['results'])} of the trader's healthcheck checks OK "
                           f"({last['at']:%Y-%m-%d %H:%M})", evidence)
+    return probe
+
+
+# --- trader: the watchdog's own log ---------------------------------------------
+
+#: ops/gateway_watchdog.sh's line each time it finds the API port down and
+#: relaunches Gateway through IBC: "[2026-12-16 23:46:15] watchdog: Gateway
+#: API 4002 down (>300s / first run) — relaunching via IBC". Local time.
+_RELAUNCH = re.compile(r"^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\] watchdog: Gateway API \d+ down")
+
+
+def watchdog_relaunches(text: str) -> list[datetime]:
+    """The watchdog's relaunch times in an ibc.log text, oldest first."""
+    out = []
+    for line in (text or "").splitlines():
+        m = _RELAUNCH.match(line)
+        if m:
+            try:
+                out.append(datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S"))
+            except ValueError:
+                continue
+    return out
+
+
+def ibc_log_path(rec: dict, cfg: dict) -> Path | None:
+    cwd = _cwd(rec)
+    return cwd / (cfg.get("ibc_log") or "data/ibc.log") if cwd else None
+
+
+def relaunches_since(sys: System, rec: dict, cfg: dict, since: datetime) -> list[datetime] | None:
+    """The watchdog's relaunches at or after `since` (naive local), or None
+    when its log cannot be read."""
+    path = ibc_log_path(rec, cfg)
+    if not path or not sys.exists(path):
+        return None
+    try:
+        text = sys.read_tail(path, 200_000)
+    except OSError:
+        return None
+    return [t for t in watchdog_relaunches(text) if t >= since]
+
+
+def watchdog_seen(sys: System, rec: dict, cfg: dict) -> str:
+    """One evidence line: what the watchdog has done about the port in the
+    last hour -- its relaunches, and whether they keep failing."""
+    now_local = datetime.fromtimestamp(sys.now())
+    got = relaunches_since(sys, rec, cfg, now_local - timedelta(hours=1))
+    if got is None:
+        return ""
+    if not got:
+        return "the watchdog has not relaunched Gateway in the last hour"
+    return (f"the watchdog relaunched Gateway {len(got)} time(s) in the last hour, "
+            f"latest {got[-1]:%Y-%m-%d %H:%M:%S} (local)")
+
+
+# --- trader: the daily report and its snapshot -------------------------------------
+
+#: The report's run counts as missed this long after its scheduled time.
+REPORT_GRACE_MIN = 20
+#: The equity snapshot older than this many days before the report's latest
+#: run fails: a weekend plus a holiday is four.
+SNAPSHOT_MAX_D = 4
+
+
+def _plist(sys: System, rec: dict, label: str) -> dict:
+    path = sys.home() / "Library" / "LaunchAgents" / f"{label}.plist"
+    cwd = _cwd(rec)
+    if not sys.exists(path) and cwd:
+        path = cwd / "ops" / f"{label}.plist"
+    return plistlib.loads(sys.read_bytes(path))
+
+
+def make_report(sys: System = SYSTEM, config: dict | None = None):
+    """The trader's daily paper report ran at its latest scheduled time, and
+    its equity snapshot is current. Whether it *crashed* is joblogs' to say:
+    on 2026-09-21 to 10-02 it ran, wrote its snapshot, then raised NameError,
+    every day, and nothing here would have noticed."""
+    def probe(rec, gh):
+        cfg = (config if config is not None else load_config()).get("trader") or {}
+        label = cfg.get("report_label") or "com.traderjoe.paperreport"
+        cwd = _cwd(rec)
+        if not cwd or not sys.exists(cwd):
+            return unknown("the trader's checkout is not on this machine")
+        try:
+            plist = _plist(sys, rec, label)
+        except (OSError, plistlib.InvalidFileException, ValueError) as e:
+            return unknown(f"the report's launchd job {label} could not be read "
+                           f"({type(e).__name__})")
+        logpath = plist.get("StandardOutPath") or ""
+        slots = plist.get("StartCalendarInterval")
+        if isinstance(slots, dict):
+            slots = [slots]
+        now = sys.now()
+        now_local = datetime.fromtimestamp(now)
+        due = last_scheduled(slots, now_local - timedelta(minutes=REPORT_GRACE_MIN)) \
+            if slots else None
+        evidence, bad, fps = [], [], []
+        if logpath and sys.exists(logpath):
+            try:
+                ran = datetime.fromtimestamp(sys.stat(logpath).st_mtime)
+            except OSError:
+                ran = None
+            if ran is not None:
+                evidence.append(f"{Path(logpath).name} last written {ran:%Y-%m-%d %H:%M}")
+                if due and ran < due - timedelta(minutes=1):
+                    bad.append(f"the report did not run at {due:%a %H:%M} "
+                               f"(its log was last written {ran:%Y-%m-%d %H:%M})")
+                    fps.append(f"missed:{due:%Y-%m-%d}")
+        else:
+            evidence.append(f"the report's log {logpath or '(none in its plist)'} is not there")
+        snap = cwd / (cfg.get("snapshot") or "data/paper_equity.csv")
+        latest = None
+        if sys.exists(snap):
+            try:
+                rows = [ln.split(",", 1)[0] for ln in sys.read_tail(snap, 4000).splitlines()]
+                dates = [datetime.strptime(d, "%Y-%m-%d") for d in rows
+                         if re.fullmatch(r"\d{4}-\d\d-\d\d", d.strip())]
+                latest = max(dates) if dates else None
+            except (OSError, ValueError):
+                latest = None
+        if latest is None:
+            evidence.append(f"no dated row in {snap.name}")
+        else:
+            evidence.append(f"latest equity snapshot {latest:%Y-%m-%d} ({snap.name})")
+            ref = due or now_local
+            if (ref.date() - latest.date()).days > SNAPSHOT_MAX_D:
+                bad.append(f"the equity snapshot is from {latest:%Y-%m-%d}, "
+                           f"{(ref.date() - latest.date()).days} days before the latest report")
+                fps.append(f"snapshot:{latest:%Y-%m-%d}")
+        if bad:
+            return result(FAIL, "; ".join(bad), evidence, fingerprint=",".join(fps))
+        if latest is None and not due:
+            return unknown("neither the report's schedule nor its snapshot could be read")
+        return result(OK, "report ran on schedule" + (f"; snapshot {latest:%Y-%m-%d}"
+                                                      if latest else ""), evidence)
+    return probe
+
+
+# --- trader: crashes in its jobs' logs ----------------------------------------------
+
+TRACEBACK_HEAD = "Traceback (most recent call last):"
+#: A crash counts as over once the log has this many non-blank lines after
+#: it with no traceback, and has been quiet QUIET_S (a run finished cleanly).
+CLEAN_LINES = 5
+QUIET_S = 120
+#: Bytes of a log read per probe at most: what it wrote since the last one.
+READ_CAP = 512_000
+#: The trader's job logs watched for tracebacks, unless health.toml says.
+CRASH_LOGS = ("data/paper_report.log", "data/paper_trade.log", "data/paper_health.log",
+              "data/heartbeat.log", "data/ibc.log", "data/pooldata.log",
+              "data/restart.log", "data/update.log", "data/weekly_summary.log")
+#: Lines that are a failure on their own, or after `repeat` of them within
+#: `window_min`: {file suffix, regex, repeat, window_min, what}. `what` takes
+#: {n} and {w}.
+PATTERNS = (
+    # Once is a benign nightly restart (2026-08-21 23:45 printed it and Gateway
+    # was fine); twice within the half hour is a relaunch that keeps failing.
+    {"file": "ibc.log", "regex": r"process is already running", "repeat": 2,
+     "window_min": 30, "what": "the Gateway relaunch failed {n} times in {w} min: "
+                               "'process is already running'"},
+    {"file": "ibc.log", "regex": r"watchdog: Gateway API \d+ down", "repeat": 3,
+     "window_min": 30, "what": "the watchdog relaunched IB Gateway {n} times in {w} min "
+                               "and it has not stayed up"},
+)
+
+
+def tracebacks(text: str) -> list[dict]:
+    """The tracebacks in a log text, in order: {exc, lines, end, complete}.
+    `exc` is the exception line ("NameError: name 'x' is not defined");
+    `end` the index of the line after it; `complete` False for one whose
+    exception line has not been written yet. Lines are split on newlines
+    only, so their indices match scan_log's bytes."""
+    lines = (text or "").split("\n")
+    out, i = [], 0
+    while i < len(lines):
+        if lines[i].strip().endswith(TRACEBACK_HEAD):
+            j, body = i + 1, [lines[i].strip()]
+            exc = ""
+            while j < len(lines):
+                ln = lines[j]
+                body.append(ln.rstrip())
+                j += 1
+                if ln.strip() and not ln[:1].isspace():
+                    exc = ln.strip()
+                    break
+            out.append({"exc": exc, "lines": body[-12:], "start": i, "end": j,
+                        "complete": bool(exc)})
+            i = j
+            continue
+        i += 1
+    return out
+
+
+def _local(ts: float) -> str:
+    return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
+
+
+def _line_time(line: str) -> float | None:
+    m = re.match(r"^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)", line)
+    if not m:
+        return None
+    try:
+        return datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S").timestamp()
+    except ValueError:
+        return None
+
+
+def scan_log(state: dict | None, size: int, ino: int, mtime: float, read, now: float,
+             patterns=()) -> dict:
+    """One log's watch, advanced by what it gained since `state`.
+
+    `read(start, n)` -> bytes [start, start+n). Returns the new
+    state: {ino, off, crash, clean, hits}. A first look (`state` None) only
+    marks where the log ends: history is not news. A traceback whose
+    exception line is not written yet is left for the next look, so one is
+    never split in two.
+    """
+    if state is None:
+        return {"ino": ino, "off": size, "crash": None, "clean": 0, "hits": {},
+                "first": True}
+    st = {"ino": ino, "off": state.get("off") or 0, "crash": state.get("crash"),
+          "clean": int(state.get("clean") or 0), "hits": dict(state.get("hits") or {})}
+    start = st["off"]
+    if state.get("ino") != ino or size < start:
+        start = 0                                   # rotated or truncated
+    if size > start:
+        n = size - start
+        if n > READ_CAP:
+            start, n = size - READ_CAP, READ_CAP
+        raw = read(start, n)
+        # Offsets in bytes, never re-encoded text: a stray byte decoded with
+        # `replace` grows to three and would walk the offset past the end.
+        raw = raw[:raw.rfind(b"\n") + 1]          # a half-written line waits
+        braw = [ln + b"\n" for ln in raw.split(b"\n")[:-1]]
+        consumed = "".join(b.decode("utf-8", "replace") for b in braw)
+        tbs = tracebacks(consumed)
+        if tbs and not tbs[-1]["complete"]:
+            braw = braw[:tbs[-1]["start"]]
+            consumed = "".join(b.decode("utf-8", "replace") for b in braw)
+            tbs = tbs[:-1]
+        st["off"] = start + sum(len(b) for b in braw)
+        lines = consumed.split("\n")
+        if tbs:
+            last = tbs[-1]
+            st["crash"] = {"exc": last["exc"], "lines": last["lines"], "seen": now}
+            st["clean"] = sum(1 for ln in lines[last["end"]:] if ln.strip())
+        elif st["crash"]:
+            st["clean"] += sum(1 for ln in lines if ln.strip())
+        for p in patterns:
+            rx, hits = re.compile(p["regex"]), list(st["hits"].get(p["regex"]) or [])
+            for ln in lines:
+                if rx.search(ln):
+                    hits.append(_line_time(ln) or now)
+            st["hits"][p["regex"]] = hits
+    for p in patterns:
+        keep = [t for t in st["hits"].get(p["regex"]) or ()
+                if t >= now - float(p.get("window_min") or 60) * 60]
+        st["hits"][p["regex"]] = keep[-50:]
+    if st["crash"] and st["clean"] >= CLEAN_LINES and now - mtime >= QUIET_S:
+        st["crash"] = None                          # a clean run since
+        st["clean"] = 0
+    return st
+
+
+def make_joblogs(sys: System = SYSTEM, config: dict | None = None):
+    """New tracebacks and repeated failures in the trader's job logs since the
+    last probe. Staleness checks look at what a job produced; this looks at
+    whether it fell over doing it -- the report's NameError, the Gateway
+    relaunch that kept failing."""
+    def probe(rec, gh):
+        cfg = (config if config is not None else load_config()).get("trader") or {}
+        cwd = _cwd(rec)
+        if not cwd or not sys.exists(cwd):
+            return unknown("the trader's checkout is not on this machine")
+        if not hasattr(gh, "cached"):
+            return unknown("watches for new tracebacks between the bot's probes; there is "
+                           "no record of earlier reads here")
+        logs = list(cfg.get("crash_logs") or CRASH_LOGS)
+        patterns = list(cfg.get("patterns") or PATTERNS)
+        state = dict(gh.cached("files") or {})
+        now = sys.now()
+        crashes, repeated, seen, first, fps = [], [], 0, 0, []
+        for rel in logs:
+            path = cwd / rel
+            try:
+                stt = sys.stat(path)
+            except OSError:
+                continue
+            seen += 1
+            mine = [p for p in patterns if str(rel).endswith(p.get("file") or "")]
+
+            def read(start, n, path=path):
+                return sys.read_range(path, start, n)
+            try:
+                st = scan_log(state.get(rel), stt.st_size, stt.st_ino, stt.st_mtime, read,
+                              now, mine)
+            except OSError:
+                continue
+            first += 1 if st.pop("first", False) else 0
+            state[rel] = st
+            name = Path(rel).name
+            if st.get("crash"):
+                c = st["crash"]
+                crashes.append((name, c))
+                fps.append(f"crash:{name}:{re.sub(r'[0-9]+', '#', c.get('exc') or '')[:80]}")
+            for p in mine:
+                n = len(st["hits"].get(p["regex"]) or ())
+                if n >= int(p.get("repeat") or 1):
+                    repeated.append((name, p["what"].format(n=n, w=p.get("window_min") or 60)))
+                    fps.append(f"repeat:{name}:{p['regex'][:40]}")
+        gh.cache("files", state)
+        if not seen:
+            return unknown("none of the trader's job logs could be read")
+        if crashes or repeated:
+            parts = [f"{n} crashed: {c.get('exc') or 'a traceback'}" for n, c in crashes]
+            parts += [f"{n}: {w}" for n, w in repeated]
+            evidence = []
+            for n, c in crashes:
+                evidence.append(f"{n} — traceback first seen {_local(c.get('seen') or now)}:")
+                evidence += [f"  {ln}" for ln in (c.get("lines") or [])[-6:]]
+            evidence += [f"{n}: {w}" for n, w in repeated]
+            return result(FAIL, "; ".join(parts), evidence, fingerprint=",".join(sorted(fps)))
+        return result(OK, f"no new traceback in {seen} job log(s)"
+                          + (f" (started watching {first})" if first else ""),
+                      [f"watching: {', '.join(Path(r).name for r in logs)}"])
+    return probe
+
+
+# --- Silkworm itself: the bot's threads and the dashboard ---------------------------
+
+#: daemons.status, set by the bot (its own threads); None elsewhere.
+DAEMONS = None
+
+
+def make_silkworm(sys: System = SYSTEM, config: dict | None = None, daemons_status=None):
+    """The bot's background threads alive, its status server and the
+    dashboard answering. Run inside the bot, so it cannot see the bot gone --
+    that is watchdog.py's, out of band -- but it sees a thread that died
+    (the monitor itself, the queue runner) and a dashboard that stopped."""
+    def probe(rec, gh):
+        bad, evidence, fps = [], [], []
+        for name, port in (("dashboard", sys.env("SILKWORM_VIZ_PORT") or "8790"),
+                           ("bot status server", sys.env("APPROVAL_PORT") or "8787")):
+            up = sys.connect("127.0.0.1", int(port), timeout=3)
+            evidence.append(f"{name} 127.0.0.1:{port} {'answers' if up else 'NOT answering'}")
+            if not up:
+                bad.append(f"the {name} is not answering on :{port}")
+                fps.append(f"{name}-down")
+        status = (daemons_status or DAEMONS)
+        if status:
+            try:
+                st = status()
+            except Exception:                     # noqa: BLE001 - said, not raised
+                st = None
+            if st:
+                dead = st.get("dead") or []
+                evidence.append(f"{st.get('alive', '?')} of {st.get('count', '?')} background "
+                                "threads running")
+                if dead:
+                    names = ", ".join(d.get("name", "?") for d in dead)
+                    bad.append(f"background thread(s) stopped: {names}")
+                    evidence += [f"{d.get('name')}: {str(d.get('reason'))[:160]}" for d in dead]
+                    fps.append("dead:" + names)
+        if bad:
+            return result(FAIL, "; ".join(bad), evidence, fingerprint=",".join(fps))
+        return result(OK, "dashboard and bot answering"
+                          + ("; every background thread running" if status else ""), evidence)
     return probe
 
 
@@ -1558,6 +1944,12 @@ def register_all(sys: System = SYSTEM, config: dict | None = None,
          "the phone can reach the dashboard over Tailscale serve, tailnet-only"),
         ("revision", make_revision(sys), _is_mini,
          "the bot runs a commit (not uncommitted edits) from its pinned checkout"),
+        ("report", make_report(sys, config), _is_trader,
+         "the daily paper report ran on schedule and its equity snapshot is current"),
+        ("joblogs", make_joblogs(sys, config), _is_trader,
+         "new tracebacks and repeated failures in the trader's job logs since the last probe"),
+        ("silkworm", make_silkworm(sys, config), _is_mini,
+         "the dashboard and the bot's status server answer; its background threads run"),
     ]
     for name, probe, applies, about in probes:
         probe = scrubbed(probe)
@@ -1682,7 +2074,10 @@ SHORT = {"backend-drift": lambda rec: "backend current",
          "gateway": lambda rec: "Gateway up", "healthcheck": lambda rec: "healthcheck passes",
          "credentials": lambda rec: "credentials good", "disk": _short_disk,
          "tailscale": lambda rec: "dashboard reachable",
-         "revision": lambda rec: "runs a commit"}
+         "revision": lambda rec: "runs a commit",
+         "report": lambda rec: "report on schedule",
+         "joblogs": lambda rec: "no crashes",
+         "silkworm": lambda rec: "bot and dashboard up"}
 
 
 def projects_with_mini(recs) -> list[dict]:

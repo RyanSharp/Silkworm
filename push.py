@@ -637,6 +637,13 @@ def health_signals(rec: dict) -> list[str]:
     return out
 
 
+def urgent(rec: dict) -> bool:
+    """Whether a health record is one of the URGENT kinds at all (whatever
+    the owner's settings): such a notification is never folded into another."""
+    sigs = set(health_signals(rec or {}))
+    return any(sigs & set(signals) for _, signals in URGENT.values())
+
+
 def health_message(rec: dict, item: dict | None) -> dict | None:
     """The notification a health check's first failure sends (health.surface
     said "opened"), or None. Its line is the check's own one-line summary,

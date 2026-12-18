@@ -1,0 +1,181 @@
+[2026-12-14 23:46:47] watchdog: Gateway API 4002 down (>300s / first run) — relaunching via IBC
+[1;32m+==============================================================================
++
++ IBC version 3.24.1
++
++ Running GATEWAY 10.47
++
++ Diagnostic information is logged in:
++
++ /Users/owner/ibc/logs/ibc-3.24.1_GATEWAY-10.47_Monday.txt
++
++[0m
+[1;32m+
++ IBC terminated by SIGTERM
++
+[1;32m+ GATEWAY 10.47 has finished
++
++==============================================================================[0m
+[2026-12-16 23:46:15] watchdog: Gateway API 4002 down (>300s / first run) — relaunching via IBC
+[1;32m+==============================================================================
++
++ IBC version 3.24.1
++
++ Running GATEWAY 10.47
++
++ Diagnostic information is logged in:
++
++ /Users/owner/ibc/logs/ibc-3.24.1_GATEWAY-10.47_Wednesday.txt
++
++[0m
+[1;32m+
++ IBC terminated by SIGTERM
++
+[1;32m+ GATEWAY 10.47 has finished
++
++==============================================================================[0m
+[2026-12-16 23:52:18] watchdog: Gateway API 4002 down (>300s / first run) — relaunching via IBC
+[1;32m+==============================================================================
++
++ IBC version 3.24.1
++
++ Running GATEWAY 10.47
++
++ Diagnostic information is logged in:
++
++ /Users/owner/ibc/logs/ibc-3.24.1_GATEWAY-10.47_Wednesday.txt
++
++[0m
+[1;32m+
++ IBC terminated by SIGTERM
++
+[1;32m+ GATEWAY 10.47 has finished
++
++==============================================================================[0m
+[2026-12-16 23:58:23] watchdog: Gateway API 4002 down (>300s / first run) — relaunching via IBC
+[1;32m+==============================================================================
++
++ IBC version 3.24.1
++
++ Running GATEWAY 10.47
++
++ Diagnostic information is logged in:
++
++ /Users/owner/ibc/logs/ibc-3.24.1_GATEWAY-10.47_Wednesday.txt
++
++[0m
+[1;32m+
++ IBC terminated by SIGTERM
++
+[1;32m+ GATEWAY 10.47 has finished
++
++==============================================================================[0m
+[2026-12-17 00:04:26] watchdog: Gateway API 4002 down (>300s / first run) — relaunching via IBC
+[1;32m+==============================================================================
++
++ IBC version 3.24.1
++
++ Running GATEWAY 10.47
++
++ Diagnostic information is logged in:
++
++ /Users/owner/ibc/logs/ibc-3.24.1_GATEWAY-10.47_Thursday.txt
++
++[0m
+[1;32m+
++ IBC terminated by SIGTERM
++
+[1;32m+ GATEWAY 10.47 has finished
++
++==============================================================================[0m
+[2026-12-17 00:10:28] watchdog: Gateway API 4002 down (>300s / first run) — relaunching via IBC
+[1;32m+==============================================================================
++
++ IBC version 3.24.1
++
++ Running GATEWAY 10.47
++
++ Diagnostic information is logged in:
++
++ /Users/owner/ibc/logs/ibc-3.24.1_GATEWAY-10.47_Thursday.txt
++
++[0m
+[1;32m+
++ IBC terminated by SIGTERM
++
+[1;32m+ GATEWAY 10.47 has finished
++
++==============================================================================[0m
+[2026-12-17 00:16:31] watchdog: Gateway API 4002 down (>300s / first run) — relaunching via IBC
+[1;32m+==============================================================================
++
++ IBC version 3.24.1
++
++ Running GATEWAY 10.47
++
++ Diagnostic information is logged in:
++
++ /Users/owner/ibc/logs/ibc-3.24.1_GATEWAY-10.47_Thursday.txt
++
++[0m
+[1;32m+
++ IBC terminated by SIGTERM
++
+[1;32m+ GATEWAY 10.47 has finished
++
++==============================================================================[0m
+[2026-12-17 00:22:34] watchdog: Gateway API 4002 down (>300s / first run) — relaunching via IBC
+[1;32m+==============================================================================
++
++ IBC version 3.24.1
++
++ Running GATEWAY 10.47
++
++ Diagnostic information is logged in:
++
++ /Users/owner/ibc/logs/ibc-3.24.1_GATEWAY-10.47_Thursday.txt
++
++[0m
+[1;32m+
++ IBC terminated by SIGTERM
++
+[1;32m+ GATEWAY 10.47 has finished
++
++==============================================================================[0m
+[2026-12-17 00:28:36] watchdog: Gateway API 4002 down (>300s / first run) — relaunching via IBC
+[1;32m+==============================================================================
++
++ IBC version 3.24.1
++
++ Running GATEWAY 10.47
++
++ Diagnostic information is logged in:
++
++ /Users/owner/ibc/logs/ibc-3.24.1_GATEWAY-10.47_Thursday.txt
++
++[0m
+[1;32m+
++ IBC terminated by SIGTERM
++
+[1;32m+ GATEWAY 10.47 has finished
++
++==============================================================================[0m
+[2026-12-17 00:34:39] watchdog: Gateway API 4002 down (>300s / first run) — relaunching via IBC
+[1;32m+==============================================================================
++
++ IBC version 3.24.1
++
++ Running GATEWAY 10.47
++
++ Diagnostic information is logged in:
++
++ /Users/owner/ibc/logs/ibc-3.24.1_GATEWAY-10.47_Thursday.txt
++
++[0m
+[1;32m+
++ IBC terminated by SIGTERM
++
+[1;32m+ GATEWAY 10.47 has finished
++
++==============================================================================[0m
+[2026-12-17 00:40:42] watchdog: Gateway API 4002 down (>300s / first run) — relaunching via IBC

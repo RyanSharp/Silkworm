@@ -219,6 +219,24 @@ class HealthStore:
             self._meta.update(pass_on=now.strftime("%Y-%m-%d"), pass_at=now.timestamp())
             self._save()
 
+    # incidents (monitor.py): {group: record}, while one is open
+    def incidents(self) -> dict:
+        with self._lock:
+            return json.loads(json.dumps(self._meta.get("incidents") or {}))
+
+    def set_incident(self, group: str, inc: dict | None) -> None:
+        with self._lock:
+            mine = dict(self._meta.get("incidents") or {})
+            if inc is None:
+                gone = mine.pop(group, None)
+                if gone:
+                    closed = list(self._meta.get("closed_incidents") or [])[-19:]
+                    self._meta["closed_incidents"] = closed + [gone]
+            else:
+                mine[group] = inc
+            self._meta["incidents"] = mine
+            self._save()
+
     def get(self, slug: str, check: str) -> dict | None:
         with self._lock:
             rec = self._checks.get(key(slug, check))
@@ -415,14 +433,46 @@ def retire(store: HealthStore, task_store, keep: set) -> list[str]:
     return gone
 
 
+def record_result(store: HealthStore, task_store, slug: str, check: str, res: dict, *,
+                  scope=None, now=None, on_open=None, on_close=None,
+                  on_record=None) -> dict | None:
+    """Store one probe's result and bring its needs-you item in line: the one
+    step the daily pass and the continuous monitor (monitor.py) share, so
+    neither opens an item, announces it or closes it differently. The stored
+    row, or None if it could not be recorded."""
+    try:
+        store.record(slug, check, res, now)
+        moved = surface(store, task_store, slug, check, scope=scope)
+    except Exception:
+        log.exception("health: recording %s/%s failed", slug, check)
+        return None
+    row = store.get(slug, check) or {}
+    try:
+        if moved.get("opened") and on_open:
+            on_open(row, moved["opened"])
+        if moved.get("closed") and on_close:
+            on_close(row, moved["closed"])
+    except Exception:
+        log.exception("health: announcing %s/%s failed", slug, check)
+    if on_record:
+        try:
+            on_record(row)
+        except Exception:
+            log.exception("health: after recording %s/%s", slug, check)
+    return row
+
+
 def run_all(store: HealthStore, task_store, project_recs, gh, *,
             registry: dict | None = None, scope_for=None, now=None,
-            on_open=None, on_close=None) -> list[dict]:
+            on_open=None, on_close=None, on_record=None, skip=()) -> list[dict]:
     """Run every applicable check on every project, record it and surface it.
 
     Each step is its own try: one project's failure costs that project's
     result, never the rest. `on_open(record, item)` / `on_close(record, item)`
-    are told of an item opened or closed (the bot announces them)."""
+    are told of an item opened or closed (the bot announces them);
+    `on_record(record)` of every result stored (the monitor closes an
+    incident on it). Checks named in `skip` are not run here but kept: the
+    continuous monitor runs them, confirming a failure before it counts."""
     out, keep = [], set()
     for rec in project_recs:
         if rec.get("archived"):
@@ -430,22 +480,15 @@ def run_all(store: HealthStore, task_store, project_recs, gh, *,
         slug = rec.get("slug") or ""
         for check in checks_for(rec, registry):
             keep.add(key(slug, check.name))
-            res = run_check(check, rec, _bound(gh, store, check.name))
-            try:
-                store.record(slug, check.name, res, now)
-                moved = surface(store, task_store, slug, check.name,
-                                scope=(scope_for(slug) if scope_for else rec.get("scope")))
-            except Exception:
-                log.exception("health: recording %s/%s failed", slug, check.name)
+            if check.name in skip:
                 continue
-            row = store.get(slug, check.name) or {}
-            try:
-                if moved.get("opened") and on_open:
-                    on_open(row, moved["opened"])
-                if moved.get("closed") and on_close:
-                    on_close(row, moved["closed"])
-            except Exception:
-                log.exception("health: announcing %s/%s failed", slug, check.name)
+            res = run_check(check, rec, _bound(gh, store, check.name))
+            row = record_result(store, task_store, slug, check.name, res,
+                                scope=(scope_for(slug) if scope_for else rec.get("scope")),
+                                now=now, on_open=on_open, on_close=on_close,
+                                on_record=on_record)
+            if row is None:
+                continue
             out.append(row)
     try:
         retire(store, task_store, keep)

@@ -1,0 +1,211 @@
+
+Paper-trade report — 2026-08-14
+sleeve                     net_liq   return  drawdown        cash  pos
+----------------------------------------------------------------------
+CreditGatedMomentum        198,164    10.1%     -4.0%     -36,651   15
+CrossAssetTrend             20,367     1.8%     -1.8%       7,562    8
+----------------------------------------------------------------------
+TOTAL                      218,531     9.3%
+
+  CreditGatedMomentum positions:
+    MU                       qty=   16 @   823.03  mark   968.87  uPnL     +2333
+    INTC                     qty=  150 @    90.20  mark   102.77  uPnL     +1886
+    AMD                      qty=   31 @   476.15  mark   508.38  uPnL      +999
+    AMAT                     qty=   28 @   507.67  mark   505.45  uPnL       -62
+    CSCO                     qty=  125 @   115.99  mark   111.71  uPnL      -535
+    UNH                      qty=   37 @   414.40  mark   402.17  uPnL      -453
+    JNJ                      qty=   59 @   256.35  mark   260.29  uPnL      +232
+    XOM                      qty=  101 @   155.32  mark   160.06  uPnL      +478
+    GOOGL                    qty=   42 @   356.13  mark   345.07  uPnL      -465
+    SNDK                     qty=   11 @  1377.40  mark  1615.23  uPnL     +2616
+    NBIS                     qty=   68 @   223.88  mark   273.00  uPnL     +3340
+    GEV                      qty=   14 @  1026.00  mark  1056.68  uPnL      +430
+    CRWV                     qty=  168 @    91.46  mark   105.40  uPnL     +2342
+    AAPL                     qty=   49 @   310.12  mark   305.63  uPnL      -220
+    LLY                      qty=   13 @  1167.74  mark  1178.20  uPnL      +136
+
+  CrossAssetTrend positions:
+    SPY                      qty=    2 @   745.71  mark   776.16  uPnL       +61
+    QQQ                      qty=    2 @   714.22  mark   730.14  uPnL       +32
+    EFA                      qty=   15 @   104.18  mark   108.58  uPnL       +66
+    EEM                      qty=   25 @    65.87  mark    66.57  uPnL       +18
+    DBC                      qty=   60 @    27.76  mark    30.00  uPnL      +134
+    VNQ                      qty=   16 @    98.07  mark    98.79  uPnL       +12
+    IWM                      qty=    5 @   296.05  mark   304.96  uPnL       +45
+    HYG                      qty=   20 @    79.69  mark    79.70  uPnL        +0
+
+Equity history: 31 daily snapshots in data/paper_equity.csv
+   trailing total return +8.1%   max drawdown -3.0%   corr-to-SPY +0.41
+
+Paper-trade report — 2026-08-17
+sleeve                     net_liq   return  drawdown        cash  pos
+----------------------------------------------------------------------
+CreditGatedMomentum        171,013    14.0%     10.2%     -25,789   15
+CrossAssetTrend             51,146     2.3%   -155.7%      38,318    8
+----------------------------------------------------------------------
+TOTAL                      222,159    11.1%
+
+  CreditGatedMomentum positions:
+    MU                       qty=   13 @   823.03  mark  1014.39  uPnL     +2488
+    INTC                     qty=  128 @    90.20  mark   103.96  uPnL     +1761
+    AMD                      qty=   26 @   476.15  mark   506.73  uPnL      +795
+    AMAT                     qty=   24 @   507.67  mark   534.99  uPnL      +656
+    CSCO                     qty=  118 @   115.71  mark   112.96  uPnL      -324
+    UNH                      qty=   33 @   413.80  mark   394.63  uPnL      -633
+    JNJ                      qty=   50 @   256.35  mark   262.30  uPnL      +297
+    XOM                      qty=   82 @   155.32  mark   161.59  uPnL      +514
+    SNDK                     qty=    7 @  1377.40  mark  1782.36  uPnL     +2835
+    NBIS                     qty=   49 @   223.88  mark   268.21  uPnL     +2172
+    GEV                      qty=   12 @  1026.00  mark  1083.72  uPnL      +693
+    AAPL                     qty=   43 @   310.01  mark   305.58  uPnL      -191
+    BAC                      qty=  208 @    63.99  mark    63.99  uPnL        +0
+    NVDA                     qty=   59 @   225.55  mark   225.55  uPnL        +0
+    CVX                      qty=   65 @   203.00  mark   203.00  uPnL        +0
+
+  CrossAssetTrend positions:
+    SPY                      qty=    2 @   745.71  mark   772.99  uPnL       +55
+    QQQ                      qty=    2 @   714.22  mark   730.25  uPnL       +32
+    EFA                      qty=   15 @   104.18  mark   108.47  uPnL       +64
+    EEM                      qty=   25 @    65.87  mark    67.38  uPnL       +38
+    DBC                      qty=   60 @    27.76  mark    30.53  uPnL      +166
+    VNQ                      qty=   16 @    98.07  mark    97.89  uPnL        -3
+    IWM                      qty=    5 @   296.05  mark   303.83  uPnL       +39
+    HYG                      qty=   20 @    79.69  mark    79.61  uPnL        -2
+
+Equity history: 32 daily snapshots in data/paper_equity.csv
+   trailing total return +9.9%   max drawdown -3.0%   corr-to-SPY +0.38
+
+Paper-trade report — 2026-08-18
+sleeve                     net_liq   return  drawdown        cash  pos
+----------------------------------------------------------------------
+CreditGatedMomentum        163,886     9.3%     14.0%     -28,720   14
+CrossAssetTrend             52,619     5.2%   -163.1%      18,570    8
+----------------------------------------------------------------------
+TOTAL                      216,505     8.3%
+
+  CreditGatedMomentum positions:
+    MU                       qty=   14 @   831.49  mark   941.47  uPnL     +1540
+    INTC                     qty=  146 @    91.02  mark    96.17  uPnL      +752
+    AMD                      qty=   29 @   476.96  mark   484.01  uPnL      +204
+    AMAT                     qty=   27 @   508.19  mark   512.39  uPnL      +113
+    CSCO                     qty=  125 @   115.41  mark   111.61  uPnL      -475
+    UNH                      qty=   35 @   412.73  mark   395.07  uPnL      -618
+    JNJ                      qty=   51 @   256.92  mark   270.97  uPnL      +716
+    XOM                      qty=   84 @   155.68  mark   165.35  uPnL      +812
+    SNDK                     qty=    8 @  1408.75  mark  1628.21  uPnL     +1756
+    NBIS                     qty=   56 @   227.56  mark   249.65  uPnL     +1237
+    GEV                      qty=   13 @  1024.41  mark  1005.27  uPnL      -249
+    AAPL                     qty=   45 @   310.04  mark   310.60  uPnL       +25
+    BAC                      qty=  218 @    64.00  mark    64.19  uPnL       +41
+    CVX                      qty=   68 @   203.15  mark   205.61  uPnL      +167
+
+  CrossAssetTrend positions:
+    SPY                      qty=    5 @   761.83  mark   767.91  uPnL       +30
+    QQQ                      qty=    6 @   724.76  mark   718.03  uPnL       -40
+    EFA                      qty=   40 @   106.88  mark   107.40  uPnL       +21
+    EEM                      qty=   65 @    66.84  mark    65.46  uPnL       -90
+    DBC                      qty=  143 @    29.45  mark    30.50  uPnL      +150
+    VNQ                      qty=   45 @    98.02  mark    97.85  uPnL        -8
+    IWM                      qty=   14 @   301.15  mark   300.65  uPnL        -7
+    HYG                      qty=   55 @    79.63  mark    79.56  uPnL        -4
+
+Equity history: 33 daily snapshots in data/paper_equity.csv
+   trailing total return +7.1%   max drawdown -3.0%   corr-to-SPY +0.41
+Traceback (most recent call last):
+  File "/Users/owner/workspace/trader/scripts/paper_report.py", line 199, in <module>
+    main()
+  File "/Users/owner/workspace/trader/scripts/paper_report.py", line 195, in main
+    _tracking_alert()
+    ^^^^^^^^^^^^^^^
+NameError: name '_tracking_alert' is not defined
+
+Paper-trade report — 2026-08-19
+sleeve                     net_liq   return  drawdown        cash  pos
+----------------------------------------------------------------------
+CreditGatedMomentum        159,509     6.3%     16.3%     -28,720   14
+CrossAssetTrend             52,734     5.5%     -1.5%      14,436    9
+----------------------------------------------------------------------
+TOTAL                      212,243     6.1%
+
+  CreditGatedMomentum positions:
+    MU                       qty=   14 @   831.49  mark   931.83  uPnL     +1405
+    INTC                     qty=  146 @    91.02  mark    93.21  uPnL      +320
+    AMD                      qty=   29 @   476.96  mark   466.79  uPnL      -295
+    AMAT                     qty=   27 @   508.19  mark   496.01  uPnL      -329
+    CSCO                     qty=  125 @   115.41  mark   111.20  uPnL      -527
+    UNH                      qty=   35 @   412.73  mark   387.99  uPnL      -866
+    JNJ                      qty=   51 @   256.92  mark   273.90  uPnL      +866
+    XOM                      qty=   84 @   155.68  mark   164.93  uPnL      +777
+    SNDK                     qty=    8 @  1408.75  mark  1562.00  uPnL     +1226
+    NBIS                     qty=   56 @   227.56  mark   216.61  uPnL      -613
+    GEV                      qty=   13 @  1024.41  mark   984.66  uPnL      -517
+    AAPL                     qty=   45 @   310.04  mark   315.55  uPnL      +248
+    BAC                      qty=  218 @    64.00  mark    63.09  uPnL      -199
+    CVX                      qty=   68 @   203.15  mark   205.33  uPnL      +148
+
+  CrossAssetTrend positions:
+    SPY                      qty=    5 @   761.83  mark   769.06  uPnL       +36
+    QQQ                      qty=    6 @   724.76  mark   716.25  uPnL       -51
+    EFA                      qty=   40 @   106.88  mark   107.60  uPnL       +29
+    EEM                      qty=   65 @    66.84  mark    66.04  uPnL       -52
+    DBC                      qty=  143 @    29.45  mark    30.69  uPnL      +177
+    VNQ                      qty=   45 @    98.02  mark    98.49  uPnL       +21
+    IWM                      qty=   14 @   301.15  mark   301.56  uPnL        +6
+    HYG                      qty=   55 @    79.63  mark    79.67  uPnL        +2
+    GLD                      qty=   10 @   413.48  mark   413.48  uPnL        +0
+
+Equity history: 34 daily snapshots in data/paper_equity.csv
+   trailing total return +5.0%   max drawdown -4.5%   corr-to-SPY +0.39
+Traceback (most recent call last):
+  File "/Users/owner/workspace/trader/scripts/paper_report.py", line 199, in <module>
+    main()
+  File "/Users/owner/workspace/trader/scripts/paper_report.py", line 195, in main
+    _tracking_alert()
+    ^^^^^^^^^^^^^^^
+NameError: name '_tracking_alert' is not defined
+
+Paper-trade report — 2026-08-20
+sleeve                     net_liq   return  drawdown        cash  pos
+----------------------------------------------------------------------
+CreditGatedMomentum        159,078     6.1%     16.5%     -28,720   14
+CrossAssetTrend             52,705     5.4%     -1.5%      14,436    9
+----------------------------------------------------------------------
+TOTAL                      211,783     5.9%
+
+  CreditGatedMomentum positions:
+    MU                       qty=   14 @   831.49  mark   966.08  uPnL     +1884
+    INTC                     qty=  146 @    91.02  mark    92.40  uPnL      +202
+    AMD                      qty=   29 @   476.96  mark   466.79  uPnL      -295
+    AMAT                     qty=   27 @   508.19  mark   494.51  uPnL      -369
+    CSCO                     qty=  125 @   115.41  mark   109.78  uPnL      -704
+    UNH                      qty=   35 @   412.73  mark   384.27  uPnL      -996
+    JNJ                      qty=   51 @   256.92  mark   267.93  uPnL      +561
+    XOM                      qty=   84 @   155.68  mark   166.65  uPnL      +921
+    SNDK                     qty=    8 @  1408.75  mark  1590.43  uPnL     +1453
+    NBIS                     qty=   56 @   227.56  mark   217.35  uPnL      -572
+    GEV                      qty=   13 @  1024.41  mark   963.50  uPnL      -792
+    AAPL                     qty=   45 @   310.04  mark   312.91  uPnL      +129
+    BAC                      qty=  218 @    64.00  mark    62.08  uPnL      -419
+    CVX                      qty=   68 @   203.15  mark   206.23  uPnL      +209
+
+  CrossAssetTrend positions:
+    SPY                      qty=    5 @   761.83  mark   762.92  uPnL        +5
+    QQQ                      qty=    6 @   724.76  mark   711.07  uPnL       -82
+    EFA                      qty=   40 @   106.88  mark   107.23  uPnL       +14
+    EEM                      qty=   65 @    66.84  mark    66.47  uPnL       -24
+    DBC                      qty=  143 @    29.45  mark    31.09  uPnL      +235
+    VNQ                      qty=   45 @    98.02  mark    98.71  uPnL       +31
+    IWM                      qty=   14 @   301.15  mark   297.46  uPnL       -52
+    HYG                      qty=   55 @    79.63  mark    79.56  uPnL        -4
+    GLD                      qty=   10 @   413.48  mark   415.05  uPnL       +16
+
+Equity history: 35 daily snapshots in data/paper_equity.csv
+   trailing total return +4.7%   max drawdown -4.7%   corr-to-SPY +0.39
+Traceback (most recent call last):
+  File "/Users/owner/workspace/trader/scripts/paper_report.py", line 199, in <module>
+    main()
+  File "/Users/owner/workspace/trader/scripts/paper_report.py", line 195, in main
+    _tracking_alert()
+    ^^^^^^^^^^^^^^^
+NameError: name '_tracking_alert' is not defined
+

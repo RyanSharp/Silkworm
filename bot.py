@@ -53,6 +53,7 @@ import git_guard
 import harvester
 import health
 import health_probes  # noqa: F401 - registers the project-specific probes
+import monitor
 import home
 import ideation
 import discard
@@ -131,6 +132,8 @@ REVISION = revision.of(CODE_DIR)
 # what booted, which a check run later from the checkout cannot see.
 health_probes.RUNNING = lambda: {**REVISION, "code_dir": str(CODE_DIR),
                                  "home": str(BASE_DIR), "live": live.read(BASE_DIR)}
+# The mini's "silkworm" check reads this process's own background threads.
+health_probes.DAEMONS = daemons.status
 
 # --- Claude config ---------------------------------------------------------
 CLAUDE_BIN = os.environ.get("CLAUDE_BIN", "claude")
@@ -3042,6 +3045,14 @@ try:
 except Exception:
     log.exception("health.json cannot be read; health checks are off until it is fixed")
     HEALTH = None
+#: The continuous checks (monitor.py): the cheap probes every few minutes,
+#: confirmed failures escalated at once. HEALTH_MONITOR=off stops them.
+HEALTH_MONITOR = os.environ.get("HEALTH_MONITOR", "on").strip()
+#: Held by the daily pass and each monitor beat: the two never record or
+#: surface a check at once, nor write an incident over the other's.
+HEALTH_LOCK = threading.RLock()
+#: The running monitor.Monitor, once its thread has made it.
+MONITOR = None
 _harvest_lock = threading.Lock()
 
 
@@ -9617,7 +9628,12 @@ def announce_health(rec: dict, item: dict, opened: bool) -> None:
     the owner's settings may switch off, hold for quiet hours, or -- a trader
     halt, the Gateway down -- send through them."""
     if opened:
-        PUSH.event(push.health_message(rec, item))
+        inc = escalate_health(rec)
+        # One notification per incident -- but an URGENT kind (the Gateway, a
+        # missed dispatch) always has its own, even joining an incident a
+        # quieter check opened.
+        if not (inc or {}).get("joined") or push.urgent(rec):
+            PUSH.event(push.health_message(rec, item))
     channel = home_channel()
     if not channel:
         return
@@ -9639,13 +9655,23 @@ def run_health() -> list[dict]:
     that a turn needs."""
     if HEALTH is None:
         return []
-    rows = health.run_all(
-        HEALTH, task_store,
-        health_probes.projects_with_mini(project_store.all(include_archived=False)),
-        health.gh_cli,
-        scope_for=project_store.scope_for,
-        on_open=lambda rec, item: announce_health(rec, item, True),
-        on_close=lambda rec, item: announce_health(rec, item, False))
+    # The monitor's checks are its own while it runs: it confirms a failure
+    # with a second probe before it counts, and this pass would not.
+    # A dead monitor thread hands them back, and its "silkworm" check says so.
+    alive = MONITOR is not None and "monitor" not in {d["name"] for d in daemons.dead()}
+    skip = set(monitor.FAST) if alive else set()
+    with HEALTH_LOCK:
+        rows = health.run_all(
+            HEALTH, task_store,
+            health_probes.projects_with_mini(project_store.all(include_archived=False)),
+            health.gh_cli,
+            scope_for=project_store.scope_for,
+            on_open=lambda rec, item: announce_health(rec, item, True),
+            on_close=lambda rec, item: announce_health(rec, item, False),
+            on_record=recover_health, skip=skip)
+        monitor.reconcile(HEALTH, tell=operator_tell)
+    if alive:
+        MONITOR.due_now()          # so the brief reads fresh results for them too
     log.info("health: %d check(s) run — %s", len(rows), ", ".join(
         f"{r['project']}/{r['check']} {r['status']}" for r in rows if r["status"] != health.OK)
         or "all ok")
@@ -9675,6 +9701,85 @@ def _health_scheduler() -> None:
         except Exception:
             log.exception("health checks failed")
         time.sleep(300)
+
+
+def operator_tell(text: str) -> None:
+    """A line in the operator's thread (where incidents are reported), else
+    nowhere: the item's own announcement and push have already gone out."""
+    tell_thread(OPERATOR.thread() or "", text)
+
+
+def wake_operator(goal: str, title: str, ref: str) -> str:
+    """Wake the operator in its own thread, now, about an incident -- the
+    sweep's mechanism (a wake-up task on its thread), not a message from
+    the user. Its id, or "" with no operator thread."""
+    thread = OPERATOR.thread()
+    if not thread:
+        return ""
+    task = task_store.create(goal, title=title[:80], role=operator_role.ROLE,
+                             state=tasks.QUEUED, driver="queue", source=tasks.WAKE_SOURCE,
+                             source_ref=ref, thread=thread, isolate=False,
+                             scope={"cwd": str(BASE_DIR)})
+    log.info("woke the operator with %s about %s", task["id"], title)
+    return task["id"]
+
+
+def escalate_health(rec: dict) -> dict | None:
+    """A check's item just opened: its runbook (monitor.escalate) -- the task
+    it files at once, the line in the operator's thread, the wake-up. The
+    incident (`joined` when this check joined one already open), or None."""
+    if HEALTH is None:
+        return None
+    try:
+        return monitor.escalate(HEALTH, task_store, rec, scope_for=project_store.scope_for,
+                                tell=operator_tell, wake=wake_operator)
+    except Exception:
+        log.exception("monitor: escalating %s/%s failed", rec.get("project"), rec.get("check"))
+        return None
+
+
+def recover_health(row: dict) -> None:
+    """Every recorded result: one that passes takes its check off its
+    incident, and the last one closes it (said once in the operator's thread)."""
+    if HEALTH is None:
+        return
+    monitor.recover(HEALTH, row, tell=operator_tell)
+
+
+def worse_health(row: dict) -> None:
+    """A check already failing now fails for a further trouble (a second job
+    log crashing): escalated, and notified, as a new incident of its own --
+    its item was only reworded."""
+    item = task_store.get(row.get("attention") or "") if row.get("attention") else None
+    inc = escalate_health(row)
+    if not (inc or {}).get("joined") or push.urgent(row):
+        PUSH.event(push.health_message(row, item))
+
+
+def _health_monitor() -> None:
+    """The continuous checks (monitor.py): every TICK_S, whatever is due.
+    Skips a beat while the daily pass runs, so the two never surface one
+    check at once."""
+    if HEALTH is None or monitor.parse_off(HEALTH_MONITOR):
+        log.info("health monitor off (%s)", "health.json cannot be read" if HEALTH is None
+                 else f"HEALTH_MONITOR={HEALTH_MONITOR}")
+        return
+    global MONITOR
+    mon = monitor.Monitor(
+        HEALTH, task_store,
+        lambda: health_probes.projects_with_mini(project_store.all(include_archived=False)),
+        health.gh_cli, scope_for=project_store.scope_for,
+        on_open=lambda rec, item: announce_health(rec, item, True),
+        on_close=lambda rec, item: announce_health(rec, item, False),
+        on_record=recover_health, on_worse=worse_health,
+        on_beat=lambda now: monitor.reconcile(HEALTH, now=now, tell=operator_tell),
+        relaunches=monitor.watchdog_since(health_probes.SYSTEM), lock=HEALTH_LOCK)
+    MONITOR = mon
+    time.sleep(90)             # after startup recovery
+    while True:
+        if not HEALTH_BUSY.is_set():
+            mon.tick()
+        time.sleep(monitor.TICK_S)
 
 
 def health_enabled() -> bool:
@@ -11036,6 +11141,8 @@ if __name__ == "__main__":
                   forever=OPERATOR_SWEEP_AT.lower() not in digest.OFF)
     daemons.start(_harvester, "harvester", forever=HARVEST_INTERVAL_H > 0)
     daemons.start(_health_scheduler, "health", forever=health_enabled())
+    daemons.start(_health_monitor, "monitor",
+                  forever=HEALTH is not None and not monitor.parse_off(HEALTH_MONITOR))
     log.info("workspace=%s approval_mode=%s allowlist=%s channel_dirs=%d",
              CLAUDE_CWD, CLAUDE_APPROVAL_MODE,
              ",".join(ALLOWED_USERS) or "(everyone)", len(CHANNEL_DIRS))
@@ -11049,6 +11156,10 @@ if __name__ == "__main__":
     # answered by what this process read, not by what .env says.
     log.info("health checks: %s", HEALTH_SCHEDULE if HEALTH is not None
              else "off: health.json cannot be read")
+    log.info("health monitor: %s", "off" if HEALTH is None or monitor.parse_off(HEALTH_MONITOR)
+             else "continuous: " + ", ".join(f"{c} every {a // 60}/{b // 60} min"
+                                             for c, (a, b) in monitor.FAST.items())
+             + " (market or nightly restart / otherwise)")
     if os.environ.get("HEALTH_EVERY") is not None:
         log.warning("HEALTH_EVERY=%s is no longer read: health runs once a day before "
                     "the operator's sweep (HEALTH_LEAD); remove it from .env",
