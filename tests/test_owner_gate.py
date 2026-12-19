@@ -553,3 +553,138 @@ def test_a_follow_up_carrying_live_order_code_is_refused_whatever_the_goal_says(
     check("a follow-up carrying an unapproved LiveRunner change is refused",
           r.get("stage") == "stacked" and not attached
           and "trader/runner/live.py" in r.get("detail", ""), repr(r))
+
+
+def _monitor_fix(store, repo, tid):
+    """A crash fix as monitor.py files it on trader: a queued implementor
+    whose goal asks it to stop at live order code -- words, not a gate."""
+    import monitor
+    import tasks as T
+    rec = {"project": "trader", "check": "joblogs", "summary": "paper_report.py: NameError",
+           "evidence": ["FAIL joblogs: NameError"]}
+    role, title, goal = monitor.RUNBOOKS["joblogs"]["file"]
+    store.create(goal(rec), id=tid, title=title, role=role, project="trader",
+                 scope={"cwd": str(repo)}, source="monitor",
+                 source_ref=f"{monitor.REF}trader-crash@1")
+    store.transition(tid, T.RUNNING)
+    store.transition(tid, T.BLOCKED, "awaiting review")
+    store.update(tid, verified=True)
+
+
+def test_auto_merge_never_lands_a_monitor_fix_that_touches_live_order_code():
+    """monitor.py files 'Fix crashing trader job' as a queued implementor on
+    trader, where auto_merge is on. Its goal says to stop at live order code,
+    and does not say it lands only on your approval -- so the gate is the
+    files the branch changes (operator_role.LIVE_CONFIG), not the goal."""
+    import roles
+    import tasks as T
+    repo, g = _repo()
+    for tid, path in (("tsk_live", "trader/runner/live.py"),
+                      ("tsk_brk", "trader/brokers/ib.py"),
+                      ("tsk_risk", "trader/risk/manager.py"),
+                      ("tsk_safe", "scripts/paper_report.py")):
+        g("checkout", "-q", "-b", f"silkworm/{tid}")
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        _commit(repo, g, path, f"fixed {tid}\n")
+        g("checkout", "-q", "main")
+    store = T.TaskStore(Path(tempfile.mkdtemp()) / "t.json")
+    for tid in ("tsk_live", "tsk_brk", "tsk_risk", "tsk_safe"):
+        _monitor_fix(store, repo, tid)
+    check("the monitor's crash goal alone would not hold it for you",
+          roles.awaits_owner(store.get("tsk_live")) == "")
+    attached = []
+    land = _gate(store, attached)
+    for tid, path in (("tsk_live", "trader/runner/live.py"),
+                      ("tsk_brk", "trader/brokers/ib.py"),
+                      ("tsk_risk", "trader/risk/manager.py")):
+        r = land(store.get(tid))
+        check(f"auto-merge refuses a monitor fix changing {path}",
+              r.get("stage") == "owner-approval" and not attached and not r.get("landed")
+              and path in r.get("detail", ""), repr(r))
+    r = land(store.get("tsk_live"), approved=True)
+    check("your Approve lands it", r.get("stage") == "attach"
+          and attached == ["silkworm/tsk_live"], repr(r))
+    attached.clear()
+    r = land(store.get("tsk_safe"))
+    check("a monitor fix outside live code still lands unattended",
+          r.get("stage") == "attach" and attached == ["silkworm/tsk_safe"], repr(r))
+
+
+def _review_ns(store, outcome, landed, posted, started):
+    import merge as M
+    import roles
+    import tasks as T
+
+    def task_state(tid, state, detail=""):
+        store.transition(tid, state, detail)
+
+    ns = {"task_store": store, "tasks": T, "roles": roles, "merge": M, "log": LOG,
+          "task_state": task_state, "branches": __import__("branches"),
+          "projects": __import__("projects"),
+          "app": types.SimpleNamespace(client=types.SimpleNamespace(
+              chat_postMessage=lambda **kw: posted.append(kw.get("text")))),
+          # What the landing gate answered; never merges anything here.
+          "land_and_record": lambda tid, *a, **k: landed.append(tid) or dict(outcome),
+          "start_landing": lambda tid, approved=False: bool(started.append(tid)),
+          "project_store": types.SimpleNamespace(
+              get=lambda s: {"auto_merge": True, "test_cmd": "true", "ci_gate": "all"},
+              scope_for=lambda s: {}),
+          "tell_thread": lambda key, text: posted.append(text)}
+    lift({"resolve_review", "rework_flagged_review", "rework_conflict", "send_back",
+          "review_addendum", "_unsupervised", "MAX_REVIEW_REWORKS",
+          "MAX_CONFLICT_REWORKS", "CONFLICT_STAGES"}, ns=ns,
+         time=time, absent=("CLAUDE_CWD", "conflict_addendum", "file_followups"))
+    return ns
+
+
+PASS_REVIEW = '```json\n{"ok": true, "summary": "fine", "findings": []}\n```'
+
+
+def test_a_passing_review_parks_a_monitor_fix_touching_live_order_code():
+    import tasks as T
+    repo, g = _repo()
+    g("checkout", "-q", "-b", "silkworm/tsk_live")
+    (repo / "trader" / "runner").mkdir(parents=True)
+    _commit(repo, g, "trader/runner/live.py", "class LiveRunner: pass\n")
+    g("checkout", "-q", "main")
+    store = T.TaskStore(Path(tempfile.mkdtemp()) / "t.json")
+    _monitor_fix(store, repo, "tsk_live")
+    landed, posted, started = [], [], []
+    refusal = {"eligible": False, "landed": False, "stage": "owner-approval",
+               "detail": "it changes trader's live configuration (trader/runner/live.py), "
+                         "which lands only on your approval; it lands when you Approve it"}
+    ns = _review_ns(store, refusal, landed, posted, started)
+    ns["resolve_review"]({"id": "tsk_rev", "parent": "tsk_live"}, "reviewer", PASS_REVIEW,
+                         "C", "1")
+    after = store.get("tsk_live")
+    check("a passing review does not start a CI-gated landing of live order code",
+          started == [] and landed == ["tsk_live"], f"{started} {landed}")
+    check("it waits in awaiting_approval, where Approve lands it",
+          after["state"] == T.AWAITING_APPROVAL, after["state"])
+    check("and the thread is told which live file holds it",
+          any("Not landed" in (p or "") and "trader/runner/live.py" in p for p in posted),
+          str(posted))
+
+
+def test_a_review_pass_is_parked_by_the_landings_answer_not_its_own_guess():
+    """The pre-check runs before the landing restores a branch that survives
+    only on origin, so it can read every live path; the landing then sees the
+    real files. A branch that landed must not be parked as 'not landed'."""
+    import tasks as T
+    repo, g = _repo()                      # no local silkworm/tsk_gone: fails closed
+    store = T.TaskStore(Path(tempfile.mkdtemp()) / "t.json")
+    _monitor_fix(store, repo, "tsk_gone")
+    landed, posted, started = [], [], []
+    ns = _review_ns(store, {"eligible": True, "landed": True, "stage": "landed"},
+                    landed, posted, started)
+    check("the pre-check reads a missing branch as live (fails closed)",
+          ns["live_gate"](store.get("tsk_gone")) != "")
+    ns["resolve_review"]({"id": "tsk_rev", "parent": "tsk_gone"}, "reviewer", PASS_REVIEW,
+                         "C", "1")
+    after = store.get("tsk_gone")
+    check("it lands in this turn rather than on the CI thread",
+          landed == ["tsk_gone"] and started == [], f"{landed} {started}")
+    check("and what landed is not parked as waiting on you",
+          after["state"] != T.AWAITING_APPROVAL
+          and not any("Not landed" in (p or "") for p in posted),
+          f"{after['state']} {posted}")

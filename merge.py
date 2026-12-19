@@ -64,7 +64,8 @@ BASE_FAILING = "base-failing"
 #: checkout passes, not refused. See basered.py's checkout section.
 CHECKOUT_FAILING = "checkout-failing"
 
-#: Not tried: the task's own work lands only on your approval (roles.awaits_owner),
+#: Not tried: the task's own work lands only on your approval (roles.awaits_owner,
+#: or bot.live_gate: its branch changes live configuration or live order code),
 #: and this landing was the project's auto-merge, not you.
 OWNER_APPROVAL = "owner-approval"
 

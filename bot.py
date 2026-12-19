@@ -8660,6 +8660,14 @@ def resolve_review(task: dict, role_name: str, text: str,
         # awaiting_approval instead, where Approve lands it.
         owner = roles.awaits_owner(task_store.get(parent_id) or parent) \
             if verdict["ok"] else ""
+        # Work whose branch changes live configuration or live order code
+        # (live_gate) is refused by the landing gate itself. Asked here only
+        # to keep such a landing off the CI thread, so it runs below, where
+        # its refusal parks the task: decided by the landing's own outcome,
+        # not this answer, which a branch the landing restores from origin
+        # can make wrong.
+        if verdict["ok"] and not owner and live_gate(task_store.get(parent_id) or parent):
+            land_later = False
         if owner:
             land_later = False
             # Through the landing gate, which refuses it (merge.OWNER_APPROVAL)
@@ -8671,7 +8679,11 @@ def resolve_review(task: dict, role_name: str, text: str,
                 # Land before completing: if the landing refuses, that is worth
                 # knowing in the same breath as the verdict rather than later.
                 outcome = land_and_record(parent_id, channel, thread_ts)
-                if merge.needs_a_person(outcome):
+                if outcome.get("stage") == merge.OWNER_APPROVAL:
+                    owner = str(outcome.get("detail") or "").split("; it lands when", 1)[0] \
+                        or "it lands only on your approval"
+                    stranded = "review passed; it lands only when you Approve it"
+                elif merge.needs_a_person(outcome):
                     # Reviewed, proven, and still not on the base. Nobody has
                     # looked at why, and `done` would say there is nothing to
                     # look at -- which is how the same gap got implemented twice
@@ -8876,6 +8888,16 @@ def land_if_ready(task: dict, approved: bool = False) -> dict:
     if stacked:
         return {"eligible": True, "landed": False, "stage": merge.STACKED,
                 "branch": branch, "detail": stacked}
+    # The branch's own files, whatever its goal says: a change to live
+    # configuration or live order code (operator_role.LIVE_CONFIG) lands on
+    # your word alone. Asked here, once the branch is known to be local and
+    # to hold work -- a missing one would fail closed and read as live.
+    # Monitor-filed crash fixes are queued implementors on trader, where
+    # auto-merge is on; their goal asks them to stop at live order code, but
+    # a prompt is not a gate.
+    live = "" if approved else live_gate(task)
+    if live:
+        return never(merge.OWNER_APPROVAL, f"{live}; it lands when you Approve it")
 
     here = worktrees.attach(cwd, task["id"], branch)
     if not here:
@@ -10089,11 +10111,25 @@ def task_contained(task: dict) -> tuple[bool, str]:
 def task_live_paths(task: dict) -> list:
     """The live-configuration paths a task's branch would land, if any."""
     prefixes = operator_role.LIVE_CONFIG.get((task.get("project") or "").lower())
+    if not prefixes:
+        return []
     repo = branches.repo_for(task)
-    if not prefixes or not repo:
+    if not repo:
         return []
     return operator_role.live_paths_touched(repo, branches.name_for(task),
                                             task_base(task) or "HEAD", prefixes)
+
+
+def live_gate(task: dict) -> str:
+    """Why a task's branch lands only on your word because of the files it
+    changes -- its project's live configuration, for trader also the code
+    that places live orders -- or "" if it changes none of them."""
+    live = task_live_paths(task)
+    if not live:
+        return ""
+    shown = ", ".join(live[:3]) + (f" and {len(live) - 3} more" if len(live) > 3 else "")
+    return (f"it changes {task.get('project') or 'its project'}'s live configuration "
+            f"({shown}), which lands only on your approval")
 
 
 def user_started(event: dict, user: str) -> bool:

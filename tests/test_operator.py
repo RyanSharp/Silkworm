@@ -230,7 +230,7 @@ def test_operator_publish_and_trader_settings_are_refused():
     state = O.State(tmp / "operator.json")
     refused = lift("operator_refused", operator_role=O, OPERATOR=state,
                             task_store=types.SimpleNamespace(get=lambda tid: None),
-                   absent=('task_contained', 'task_live_paths'))["operator_refused"]
+                   absent=('task_contained', 'project_store'))["operator_refused"]
     me = {"caller_role": "operator"}
     out = refused("projects", "publish", {**me, "slug": "cadence", "on": True})
     check("switching publish on is refused", out and out["refused"] == "publish", str(out))

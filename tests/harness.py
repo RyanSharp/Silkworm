@@ -106,7 +106,7 @@ SHARED_HELPERS = ("send_back", "review_addendum", "task_base", "unmerged_survey"
                   "dashboard_owner", "grant_starter", "plan_guard_refused", "release_lift",
                   "recommend_task", "_switched_note", "stale_review",
                   "reverify_on_land", "filing_waits", "park_for_deps",
-                  "not_injectable", "not_injected")
+                  "not_injectable", "not_injected", "live_gate", "task_live_paths")
 
 
 #: What a lifted function gets for a bot.py global that is not a module and
