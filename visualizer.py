@@ -447,9 +447,16 @@ def talk_line(obj: dict) -> bytes:
 
 
 def talk_payload(payload: dict) -> dict:
-    """What /api/talk passes to the bot: the audio and the thread, nothing
+    """What /api/talk passes to the bot: the audio, the thread, and what the
+    page says was sounding as you spoke (`spoken`: strings, for the bot to
+    know its own voice heard back -- it can only make a transcript be
+    dropped; passed only if sent); nothing
     else the page sent (dashboard_owner is this server's to add)."""
-    return {"audio": str(payload.get("audio") or ""), "key": str(payload.get("key") or "")}
+    body = {"audio": str(payload.get("audio") or ""), "key": str(payload.get("key") or "")}
+    spoken = payload.get("spoken")
+    if isinstance(spoken, list):        # absent stays absent: the bot then uses its own memory
+        body["spoken"] = [str(x)[:600] for x in spoken[-60:] if isinstance(x, str)]
+    return body
 
 
 def send_answer(answer: dict) -> dict:
@@ -3552,6 +3559,16 @@ PAGE = r"""<!doctype html>
   #talkview .tkorb.incall { background: var(--accent); color: var(--on-accent); border-color: var(--accent-deep); }
   #talkview .tkorb.listening { box-shadow: 0 0 0 var(--sp-15) var(--accent-soft); }
   #talkview .tkorb.speaking { box-shadow: 0 0 0 var(--sp-15) var(--accent-line); }
+  /* Stop: as wide as the column, right above the call button, while there
+     is a reply to stop (half-duplex: tapping is how you interrupt). */
+  #talkview .tkstop { display: block; width: 100%; min-height: calc(var(--tap, 36px) * 1.6); margin-top: var(--sp-2);
+                      border-radius: var(--r-pill); border: 0; background: var(--bad); color: var(--on-accent);
+                      font-size: var(--fs-lg); font-weight: var(--fw-semi); }
+  #talkview .tkstop[hidden] { display: none; }
+  /* The controls keep their size; the log, and the debug overlay, give way. */
+  #talkview .tkstate, #talkview .tkstop, #talkview .tkorb, #talkview .tktimes, #talkview .tknote { flex: none; }
+  #tkdebug label.tkchk { grid-template-columns: 1fr auto; align-items: center; }
+  #tkdebug label.tkchk input { grid-column: auto; width: auto; min-height: var(--tap, 36px); }
   #talkview .tknote { text-align: center; color: var(--quiet); font-size: var(--fs-xs); margin-bottom: var(--sp-2); }
   #talkview .tktimes { text-align: center; color: var(--quiet); font: var(--fs-2xs) var(--mono); min-height: 1.2em;
                         margin-bottom: var(--sp-2); }
@@ -3560,7 +3577,7 @@ PAGE = r"""<!doctype html>
      the phone. Over the log, so the button stays where the thumb is. */
   #talkview .tkhead .tkdbg { font: var(--fs-xs) var(--mono); padding: 0 var(--sp-25); color: var(--muted); }
   #talkview .tkhead .tkdbg.on { color: var(--accent); }
-  #tkdebug { flex: none; max-height: 40dvh; overflow-y: auto; overscroll-behavior: contain; margin-bottom: var(--sp-2);
+  #tkdebug { flex: 0 1 auto; min-height: 0; max-height: 40dvh; overflow-y: auto; overscroll-behavior: contain; margin-bottom: var(--sp-2);
              border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--panel);
              padding: var(--sp-2) var(--sp-3); font: var(--fs-2xs) var(--mono); color: var(--ink); }
   #tkdebug[hidden] { display: none; }
@@ -5401,8 +5418,9 @@ PAGE = r"""<!doctype html>
               aria-label="debug overlay" aria-pressed="false">debug</button>
     </div>
     <div id="tkdebug" hidden></div>
-    <div id="tklog" aria-live="polite"></div>
+    <div id="tklog" aria-live="polite" onclick="talkTapScreen(event)"></div>
     <div id="tkstate" class="tkstate"></div>
+    <button id="tkstop" class="tkstop" onclick="talkInterrupt()" hidden aria-label="stop the reply">Stop</button>
     <button id="tkorb" class="tkorb" onclick="talkToggle()">Start</button>
     <div id="tktimes" class="tktimes"></div>
     <div class="tknote">Speech is turned to text on the mini. What you say and its full reply land in the thread.</div>
@@ -7168,9 +7186,16 @@ function closeFileSheet() {
 // you start and stop talking; what you said goes to /api/talk as 16 kHz WAV
 // (the bot's /voice: transcribed on the mini, sent into the thread as a typed
 // message would be); the reply streams back as NDJSON lines, each spoken clip
-// played in order. Talking over it stops the audio and cancels the turn
-// (barge-in). The call is the page's only way to the microphone and only
+// played in order. The call is the page's only way to the microphone and only
 // starts on a tap, which is what lets iOS open the mic and the speaker.
+// Half-duplex by default: while a reply (or the ack) plays, and TALK_VAD.tailMs
+// after, the microphone is not listened to -- what it hears then is mostly
+// Silkworm itself, past echo cancellation -- and you interrupt by tapping Stop
+// or the screen (talkInterrupt). Interrupting by voice (barge-in) is an
+// opt-in setting (talkBargeWanted), used only when the phone granted echo
+// cancellation, noise suppression and gain control, and only for sound well
+// above what the reply itself leaks into the mic (makeVad's bleed). Whatever
+// is sent, the bot drops a transcript of what it just said (voice.is_echo).
 //: The mic's blocks (128 samples, under 3 ms) are gathered into frames of
 //: this length in the worklet, so the counts below are in real time.
 const TALK_FRAME_MS = 20;
@@ -7182,6 +7207,16 @@ const TALK_VAD = {
   endMs: 700,          // this much quiet ends it
   speakingBoost: 2.5,  // while Silkworm speaks, its own voice leaks past echo cancellation
   maxMs: 55000,        // an utterance is cut here (the bot takes at most 60 s)
+  tailMs: 400,         // half-duplex: still deaf this long after the reply's last sound
+  // Opt-in voice barge-in only, while it speaks: what the mic hears of the
+  // reply (its bleed) over the last bleedMs is measured, and only sound
+  // bargeMargin times louder than its loud end (the 90th percentile) for
+  // bargeFrames frames in a row is you -- never before bleedMinMs of it.
+  bargeMargin: 3, bargeFrames: 5, bleedMs: 2000, bleedMinMs: 300,
+  // A line played counts as what the mic may be hearing back (sent to the
+  // bot as `spoken`, voice.is_echo) only if it was still sounding when you
+  // began: its end plus the phone's output latency plus this much.
+  echoSlackMs: 150,
 };
 // When the page goes to the background on a phone, iOS stops its microphone.
 const TALK_HIDDEN_NOTE = "Call ended: the phone stops the microphone when the dashboard isn't on screen. Tap Start to call again.";
@@ -7192,6 +7227,7 @@ const TALK_HIDDEN_NOTE = "Call ended: the phone stops the microphone when the da
 const TALK_TUNE = {
   on: [0.002, 0.2], off: [0.001, 0.2], startFrames: [1, 10],
   preRollMs: [0, 1000], endMs: [300, 2000], speakingBoost: [1, 6],
+  tailMs: [0, 1500], bargeMargin: [1.5, 10],
 };
 // How the call asks iOS to route sound (navigator.audioSession.type):
 // play-and-record is the default; the others are there to compare speaker
@@ -7223,6 +7259,17 @@ function talkVadOpts() {
   return o;
 }
 function talkRoute() { const r = talkStore("talkRoute"); return TALK_ROUTES.includes(r) ? r : TALK_ROUTES[0]; }
+// Interrupting by voice: off unless turned on (the debug overlay), and even
+// then only on a microphone the phone says cleans up its own speaker.
+function talkBargeWanted() { return talkStore("talkBargeIn") === "1"; }
+// "" when the mic's settings, as granted, allow voice barge-in; else why not.
+function talkBargeBlocked(settings) {
+  const s = settings || {};
+  if (s.echoCancellation !== true) return "echo cancellation isn't on";
+  if (s.noiseSuppression === false) return "noise suppression isn't on";
+  if (s.autoGainControl === false) return "gain control isn't on";
+  return "";
+}
 // The voice-activity detector: push() each frame of the mic (a Float32Array),
 // and whether Silkworm is speaking; it answers "start" when you begin talking,
 // "end" when you have stopped, else null. take() hands over the utterance's
@@ -7231,11 +7278,33 @@ function makeVad(frameMs, opts) {
   const o = Object.assign({}, TALK_VAD, opts || {});
   let preMax = Math.max(1, Math.ceil(o.preRollMs / frameMs));
   let talking = false, loud = 0, quietMs = 0, heardMs = 0, pre = [], chunks = [], capped = false, sinceCut = 0;
-  let level = 0, startedSpeaking = false;
+  let level = 0, startedSpeaking = false, need = o.on, hushLoud = 0;
+  // Barge-in's measure of the reply's own sound in the mic: the levels of
+  // the frames heard while it spoke that weren't loud enough to be you.
+  let bleed = [];
+  const bleedLevel = () => {
+    if (!bleed.length) return 0;
+    const s = bleed.slice().sort((a, b) => a - b);
+    return s[Math.min(s.length - 1, Math.floor(s.length * 0.9))];
+  };
+  const startNeed = speaking => {
+    if (!speaking) return o.on;
+    if (bleed.length < Math.ceil(o.bleedMinMs / frameMs)) return Infinity;
+    return Math.max(o.on * o.speakingBoost, bleedLevel() * o.bargeMargin);
+  };
+  const rmsOf = samples => {
+    let e = 0;
+    for (let i = 0; i < samples.length; i++) e += samples[i] * samples[i];
+    return Math.sqrt(e / (samples.length || 1));
+  };
   return {
     get talking() { return talking; },
     // The last frame's RMS, for the debug overlay's meter.
     get level() { return level; },
+    // How loud a start must be now (the meter's mark); Infinity while too
+    // little of the reply's bleed has been heard to tell you from it.
+    get need() { return need; },
+    get bleed() { return bleedLevel(); },
     // The utterance under way began while Silkworm was speaking (its own
     // voice getting past echo cancellation looks like this).
     get startedSpeaking() { return startedSpeaking; },
@@ -7248,17 +7317,25 @@ function makeVad(frameMs, opts) {
     // same speaker going on, not someone talking over a reply. Speech after
     // a pause is a new utterance, as ever.
     get capped() { return capped; },
-    push(samples, speaking) {
-      let e = 0;
-      for (let i = 0; i < samples.length; i++) e += samples[i] * samples[i];
-      const rms = Math.sqrt(e / (samples.length || 1));
+    // `speaking`: Silkworm is speaking and you may talk over it (barge-in
+    // on). Half-duplex never pushes then: it hush()es. `gap`: speaking, but
+    // nothing sounding (a clip on its way): the bar stays what its bleed
+    // made it, and the silence isn't counted as bleed.
+    push(samples, speaking, gap) {
+      const rms = rmsOf(samples);
       level = rms;
       if (!talking) {
         if (capped) { sinceCut += frameMs; if (sinceCut >= o.endMs) capped = false; }
         pre.push(samples);
         if (pre.length > preMax) pre.shift();
-        loud = rms > (speaking ? o.on * o.speakingBoost : o.on) ? loud + 1 : 0;
-        if (loud < o.startFrames) return null;
+        need = startNeed(speaking);
+        if (!speaking) bleed = [];
+        else if (!gap && !(rms > need)) {
+          bleed.push(rms);
+          if (bleed.length > Math.max(1, Math.ceil(o.bleedMs / frameMs))) bleed.shift();
+        }
+        loud = rms > need ? loud + 1 : 0;
+        if (loud < (speaking ? Math.max(o.startFrames, o.bargeFrames) : o.startFrames)) return null;
         talking = true; quietMs = 0; heardMs = pre.length * frameMs; startedSpeaking = !!speaking;
         chunks = pre; pre = [];
         return "start";
@@ -7272,7 +7349,21 @@ function makeVad(frameMs, opts) {
       return "end";
     },
     take() { const c = chunks; chunks = []; return c; },
-    reset() { talking = false; loud = 0; quietMs = 0; heardMs = 0; pre = []; chunks = []; capped = false; sinceCut = 0; },
+    // Ends the utterance under way now, its frames kept for take().
+    cut() { if (!talking) return false; talking = false; loud = 0; quietMs = 0; capped = false; return true; },
+
+    reset() { talking = false; loud = 0; quietMs = 0; heardMs = 0; pre = []; chunks = []; capped = false; sinceCut = 0; bleed = []; hushLoud = 0; },
+    // Half-duplex, while it speaks: the frame is measured (the meter, the
+    // report's bleed) and thrown away, with anything heard so far. True if
+    // that dropped an utterance under way, or the sound was loud for long
+    // enough that it would have started one (once per loud run).
+    hush(samples) {
+      level = rmsOf(samples); need = Infinity;
+      const was = talking, run = level > o.on ? hushLoud + 1 : 0;
+      this.reset();
+      hushLoud = run;
+      return was || run === o.startFrames;
+    },
   };
 }
 // Frames at `rate` to a 16 kHz mono 16-bit WAV (bytes): each output sample
@@ -7336,11 +7427,21 @@ const talk = {open: false, key: "", inCall: false, ctx: null, stream: null, node
               // for the turn before them to finish (talkSend); afterCap: the
               // utterance under way began as such a continuation.
               follow: [], afterCap: false,
+              // Half-duplex: deaf until the ctx's clock passes heardUntil
+              // plus TALK_VAD.tailMs (the end of the last sound played).
+              // barge: voice barge-in on for this call (wanted, and the mic
+              // allows it); bargeWhy: why not, if wanted. spokenLog: what was
+              // played aloud, sent with each utterance (talkSpoken).
+              heardUntil: -Infinity, barge: false, bargeWhy: "", spokenLog: [], bleed: [], uttAt: 0,
               lines: [], state: "", bad: false, reply: null, mark: null, times: "",
               // The debug overlay (talkDebug): each turn as the phone saw it,
               // counts of what the detector did, and the phone's audio setup.
-              debug: false, tuneOpen: false, recs: [], counts: {utterances: 0, heardNothing: 0, bargeIns: 0, startsWhileSpeaking: 0},
+              debug: false, tuneOpen: false, recs: [], counts: talkNewCounts(),
               env: {}, micAsks: 0, meterAt: 0, rtt: []};
+function talkNewCounts() {
+  return {utterances: 0, heardNothing: 0, bargeIns: 0, startsWhileSpeaking: 0,
+          stops: 0, echoes: 0, heardWhileSpeaking: 0};
+}
 function talkIsOpen() { return talk.open; }
 function talkSay(cls, text) {
   const line = {cls, text: String(text || "")};
@@ -7359,10 +7460,13 @@ function drawTalk() {
   const log = document.getElementById("tklog");
   setHTML(log, talk.lines.length ? talk.lines.map(l =>
       `<div class="tk ${l.cls}">${esc(l.text)}</div>`).join("")
-    : `<div class="tkempty">Tap Start, then just talk. Pause and it answers out loud; talk over it to interrupt.</div>`);
+    : `<div class="tkempty">Tap Start, then just talk. Pause and it answers out loud; tap Stop (or anywhere here) to interrupt.</div>`);
   if (log.scrollHeight !== undefined) log.scrollTop = log.scrollHeight;
   const st = document.getElementById("tkstate");
-  st.textContent = talk.state || (talk.inCall ? "Listening" : "Tap Start to begin a call");
+  // "Listening" is set when the last clip is scheduled; until it has played
+  // (half-duplex: not listening yet), it says it is speaking.
+  st.textContent = talk.inCall && talkSpeaking() && (!talk.state || talk.state === "Listening")
+    ? talkSpeakingText() : talk.state || (talk.inCall ? "Listening" : "Tap Start to begin a call");
   st.classList.toggle("bad", talk.bad);
   const orb = document.getElementById("tkorb");
   const opening = !talk.inCall && !!talk.ctx;
@@ -7371,7 +7475,18 @@ function drawTalk() {
   orb.classList.toggle("incall", talk.inCall);
   orb.classList.toggle("listening", !!(talk.vad && talk.vad.talking));
   orb.classList.toggle("speaking", talkSpeaking());
+  talkDrawStop();
   document.getElementById("tktimes").textContent = talk.times;
+}
+// The Stop button: up while there is a turn to stop -- a reply playing or
+// on its way, or the bot still working on what you said.
+function talkSpeakingText() { return talk.barge ? "Speaking — talk over it or tap Stop" : "Speaking — tap Stop to interrupt"; }
+function talkBusy() { return !!(talk.inCall && (talkSpeaking() || talk.controller || talk.turnId)); }
+function talkDrawStop() {
+  const b = document.getElementById("tkstop");
+  if (!b) return;
+  const busy = talkBusy();
+  if (b.hidden !== !busy) b.hidden = !busy;
 }
 // Opens Talk on thread `key`: the open thread's, else the operator's home.
 function openTalk(key) {
@@ -7399,13 +7514,36 @@ function closeTalk() {
 // Speaking: a clip playing, or one still on its way (the gap between two
 // clips is still the reply, and talking into it is barging in).
 function talkSpeaking() { return !!(talk.ctx && (talk.ctx.currentTime < talk.playEnd || talk.pending > 0)); }
+// A clip actually sounding (not just one on its way).
+function talkPlaying() { return !!(talk.ctx && talk.ctx.currentTime < talk.playEnd); }
+// Half-duplex's deafness: speaking, or within tailMs of the last sound (the
+// room's echo of it, and audio still in the phone's output buffer).
+function talkMuted() {
+  if (talkSpeaking()) return true;
+  if (!talk.ctx) return false;
+  const tail = (talk.vad ? talk.vad.opts.tailMs : TALK_VAD.tailMs) / 1000;
+  return talk.ctx.currentTime < talk.heardUntil + tail;
+}
 function talkStopPlayback() {
   for (const s of talk.playing) { try { s.stop(); } catch (e) { /* ended already */ } }
+  // What was playing stops now: the tail counts from here.
+  if (talk.ctx && talk.playEnd > talk.ctx.currentTime) talk.heardUntil = talk.ctx.currentTime;
   talk.playing = []; talk.playEnd = 0;
+}
+// What the mic may have heard of the reply in an utterance begun at `from`
+// (the AudioContext's clock): the lines still sounding then, allowing for
+// the phone's output latency -- for the bot to know its own voice
+// (/api/talk's `spoken`; voice.is_echo). A line that ended before you began
+// isn't in it: you repeating its words ("wait for the tests") is you.
+function talkSpoken(from) {
+  if (!talk.ctx) return [];
+  const lag = (Number(talk.ctx.outputLatency) || 0) + TALK_VAD.echoSlackMs / 1000;
+  talk.spokenLog = talk.spokenLog.filter(x => talk.ctx.currentTime - x.end < 120).slice(-60);
+  return talk.spokenLog.filter(x => x.end + lag >= from).map(x => x.text);
 }
 // One clip, after every clip before it. A clip of a turn since cancelled
 // (talk.gen moved on) is dropped, fetched or not.
-function talkQueue(audio, gen, kind) {
+function talkQueue(audio, gen, kind, text) {
   const url = talkAudioUrl(audio);
   if (!url || !talk.ctx) return talk.chain;
   const ctx = talk.ctx;
@@ -7424,6 +7562,8 @@ function talkQueue(audio, gen, kind) {
     const at = Math.max(ctx.currentTime + 0.02, talk.playEnd);
     src.start(at);
     talk.playEnd = at + buf.duration;
+    talk.heardUntil = Math.max(talk.heardUntil, talk.playEnd);
+    if (text) talk.spokenLog.push({text: String(text), start: at, end: at + buf.duration});
     talk.playing.push(src);
     src.onended = () => { talk.playing = talk.playing.filter(x => x !== src); drawTalk(); };
     if (m) {
@@ -7492,24 +7632,30 @@ function talkEvent(ev, gen) {
   if (m && st === "sentence") m.said = (m.said ? m.said + " " : "") + (ev.text || "");
   if (st === "start") talk.turnId = String(ev.id || "");
   else if (st === "stt") talkSay("tku", ev.text || "(nothing heard)");
-  else if (st === "ack") talkQueue(ev.audio, gen, "ack");
-  else if (st === "status") { talkSay("tkn", ev.text); talkQueue(ev.audio, gen, "status"); }
+  else if (st === "echo") {
+    // The bot heard its own voice back and dropped it: never your words.
+    talk.counts.echoes++;
+    talkSay("tkn", "(that was its own voice — ignored)");
+  }
+  else if (st === "ack") talkQueue(ev.audio, gen, "ack", ev.text);
+  else if (st === "status") { talkSay("tkn", ev.text); talkQueue(ev.audio, gen, "status", ev.text); }
   else if (st === "sentence") {
     if (!talk.reply) talk.reply = talkSay("tks", "");
     talk.reply.text += (talk.reply.text ? " " : "") + (ev.text || "");
-    talkQueue(ev.audio, gen, "sentence");
-    talkState("Speaking — talk over it to interrupt");
+    talkQueue(ev.audio, gen, "sentence", ev.text);
+    talkState(talkSpeakingText());
   } else if (st === "error") talkSay("tkn bad", ev.error || "something went wrong");
   else if (st === "done") {
-    if (ev.error && ev.error !== "heard nothing") talkSay("tkn bad", ev.error);
-    else if (ev.error) talkSay("tkn", "(didn't catch that)");
+    if (ev.error && ev.error !== "heard nothing" && ev.error !== "heard itself") talkSay("tkn bad", ev.error);
+    else if (ev.error === "heard nothing") talkSay("tkn", "(didn't catch that)");
     const t = ev.timings || {};
     const bits = [["heard", t.stt_done], ["first words", t.first_sentence_audio], ["all", t.total]]
       .filter(([, v]) => typeof v === "number").map(([k, v]) => `${k} ${(v / 1000).toFixed(1)}s`);
     if (talk.mark && talk.mark.first_audio !== undefined) bits.unshift(`you heard it after ${(talk.mark.first_audio / 1000).toFixed(1)}s`);
     talk.times = bits.join(" · ");
     talk.turnId = "";
-    talkFinish(talk.mark, ev.error === "heard nothing" ? "heard nothing" : ev.error ? "error" : "answered", ev);
+    talkFinish(talk.mark, ev.error === "heard nothing" ? "heard nothing" : ev.error === "heard itself" ? "echo"
+      : ev.error ? "error" : "answered", ev);
   }
 }
 // One utterance, to the bot; its answer, as it comes. A new utterance
@@ -7532,7 +7678,8 @@ async function talkSend(wav, info, follows) {
   try {
     const r = await fetch("/api/talk", {method: "POST", signal: controller.signal,
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({key: talk.key, audio: bytesToBase64(wav)})});
+      body: JSON.stringify({key: talk.key, audio: bytesToBase64(wav),
+                            spoken: talkSpoken(mark.uttAt ?? (talk.ctx ? talk.ctx.currentTime : 0))})});
     // Upload and the dashboard's answer: the hop over the tailnet, mostly.
     mark.sendMs = Math.round(performance.now() - mark.t0);
     if (!r.ok || !r.body) throw new Error(r.status === 403 || r.status === 401
@@ -7559,28 +7706,87 @@ async function talkSend(wav, info, follows) {
 // One frame of the microphone, from the worklet.
 function talkFrame(samples) {
   if (!talk.inCall || !talk.vad) return;
+  const playing = talkPlaying();
+  const speaking = talkSpeaking();
+  if (talkMuted() && !(talk.barge && speaking)) {
+    // While it speaks, and just after, the mic isn't listened to; what it
+    // hears is measured and dropped. (With barge-in on, the tail after its
+    // last sound is deaf too.)
+    if (talk.vad.talking && talk.vad.cut()) talkHeardEnd();   // what you were saying as it began: sent, not lost
+    if (talk.vad.hush(samples)) talk.counts.heardWhileSpeaking++;
+    if (playing) talkNoteBleed(talk.vad.level);
+    talkFrameDrawn();
+    return;
+  }
   const capped = talk.vad.capped;
-  const heard = talk.vad.push(samples, talkSpeaking());
+  // Barge-in: between clips (one still on its way) the bar its bleed set
+  // holds; before any has sounded it is out of reach (makeVad's bleedMinMs).
+  const heard = talk.vad.push(samples, speaking && talk.barge, !playing);
+  if (playing) talkNoteBleed(talk.vad.level);
   if (heard === "start") {
     talk.afterCap = capped;
+    // When the sound began (the loud run that started it), for talkSpoken.
+    const o = talk.vad.opts, run = (playing && talk.barge ? Math.max(o.startFrames, o.bargeFrames) : o.startFrames);
+    talk.uttAt = talk.ctx.currentTime - run * TALK_FRAME_MS / 1000;
     if (talk.vad.startedSpeaking) talk.counts.startsWhileSpeaking++;
     if (talkSpeaking() || ((talk.controller || talk.turnId) && !capped)) {
       talk.counts.bargeIns++;
       talkFinish(talk.mark, "talked over");
       talkStopPlayback();
+      // You are talking now: no deaf tail after this stop, or it would cut you off.
+      talk.heardUntil = -Infinity;
       talkCancel();
       talkSay("tkn", "(you talked over it — it stopped)");
     }
     talkState("Hearing you…");
-  } else if (heard === "end") {
-    const startedSpeaking = talk.vad.startedSpeaking, chunks = talk.vad.take(), rate = talk.ctx.sampleRate;
-    const utterMs = Math.round(chunks.reduce((a, c) => a + c.length, 0) / rate * 1000);
-    talkSend(wav16k(chunks, rate), {utterMs, startedSpeaking, endMs: talk.vad.opts.endMs}, talk.afterCap);
-  }
+  } else if (heard === "end") talkHeardEnd();
+  talkFrameDrawn();
+}
+// The utterance just ended (or cut), to the bot.
+function talkHeardEnd() {
+  const startedSpeaking = talk.vad.startedSpeaking, chunks = talk.vad.take(), rate = talk.ctx.sampleRate;
+  if (!chunks.length) return;
+  const utterMs = Math.round(chunks.reduce((a, c) => a + c.length, 0) / rate * 1000);
+  talkSend(wav16k(chunks, rate), {utterMs, startedSpeaking, endMs: talk.vad.opts.endMs, uttAt: talk.uttAt}, talk.afterCap);
+}
+function talkFrameDrawn() {
   // The overlay's meter, ten times a second at most.
   if (talk.debug && performance.now() - talk.meterAt > 100) { talk.meterAt = performance.now(); drawTalkMeter(); }
   const orb = document.getElementById("tkorb");
-  if (orb) { orb.classList.toggle("listening", talk.vad.talking); orb.classList.toggle("speaking", talkSpeaking()); }
+  if (orb && talk.vad) { orb.classList.toggle("listening", talk.vad.talking); orb.classList.toggle("speaking", talkSpeaking()); }
+  talkDrawStop();
+}
+// The mic's level while it spoke: the report's measure of how much of the
+// reply gets back into the mic (to set barge-in's margin by).
+function talkNoteBleed(rms) {
+  talk.bleed.push(rms);
+  if (talk.bleed.length > 3000) talk.bleed.shift();
+}
+function talkBleedStats() {
+  if (!talk.bleed.length) return null;
+  const s = talk.bleed.slice().sort((a, b) => a - b);
+  const at = q => Math.round(s[Math.min(s.length - 1, Math.floor(s.length * q))] * 10000) / 10000;
+  return {frames: s.length, median: at(0.5), p90: at(0.9), max: at(1)};
+}
+// Stop, or a tap on the conversation: the reply stops, the turn is
+// cancelled, and it listens again (after the short tail).
+function talkInterrupt() {
+  if (!talkBusy()) return false;
+  talk.counts.stops++;
+  talkFinish(talk.mark, "stopped");
+  talkStopPlayback();
+  talkCancel();
+  if (talk.vad) talk.vad.reset();
+  talkSay("tkn", "(stopped — go ahead)");
+  talkState("Listening");
+  return true;
+}
+// A tap on the conversation stops a reply that is playing; otherwise (and
+// on a link, or text being selected) it is an ordinary tap.
+function talkTapScreen(e) {
+  const t = e && e.target;
+  if (t && t.closest && t.closest("a, button, input, select")) return;
+  if (talkSpeaking()) talkInterrupt();
 }
 const TALK_WORKLET = `class Tap extends AudioWorkletProcessor {
   constructor(o) { super(); this.n = (o.processorOptions && o.processorOptions.frame) || 960;
@@ -7620,6 +7826,9 @@ async function talkStart() {
       {echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1}});
     talk.stream = stream;
     talkNoteEnv(ctx, stream, route);
+    talk.bargeWhy = talkBargeWanted() ? talkBargeBlocked((talk.env || {}).mic) : "";
+    talk.barge = talkBargeWanted() && !talk.bargeWhy;
+    talk.heardUntil = -Infinity; talk.bleed = [];
     await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([TALK_WORKLET], {type: "text/javascript"})));
     if (talk.ctx !== ctx) { stream.getTracks().forEach(t => t.stop()); return; }   // ended meanwhile
     const frame = Math.round(ctx.sampleRate * TALK_FRAME_MS / 1000);
@@ -7630,6 +7839,7 @@ async function talkStart() {
     node.port.onmessage = ({data}) => talkFrame(data);
     talk.inCall = true;
     talkState("Listening");
+    if (talk.bargeWhy) talkSay("tkn", `(talking over it is off: ${talk.bargeWhy} on this phone — tap Stop to interrupt)`);
   } catch (e) {
     if (talk.ctx !== ctx) return;                    // ended while it opened: said already
     talkEnd("");
@@ -7640,6 +7850,7 @@ async function talkStart() {
 }
 function talkEnd(why) {
   talk.inCall = false;
+  talk.barge = false;
   talkStopPlayback();
   talkCancel();
   if (talk.node) { try { talk.node.port.onmessage = null; talk.node.disconnect(); } catch (e) { /* gone */ } }
@@ -7693,6 +7904,7 @@ const TALK_TUNE_LABEL = {
   on: ["Start loudness", 0.001], off: ["Pause quietness", 0.001], startFrames: ["Loud 20 ms frames to start", 1],
   preRollMs: ["Kept from before (ms)", 50], endMs: ["Quiet that ends it (ms)", 50],
   speakingBoost: ["× louder while it speaks", 0.1],
+  tailMs: ["Deaf after it speaks (ms)", 50], bargeMargin: ["Talk-over: × its own bleed", 0.1],
 };
 // The meter's scale: RMS 0.001 at the left, 0.3 at the right, logarithmic,
 // as loudness is heard.
@@ -7725,7 +7937,10 @@ function talkDebugBuild() {
     `<div id="tkmeterval">—</div>` +
     `<div id="tkdbinfo"></div>` +
     `<details id="tktune"${talk.tuneOpen ? " open" : ""} ontoggle="talk.tuneOpen = this.open">` +
-    `<summary>Thresholds and sound route (kept on this phone)</summary>${sliders}` +
+    `<summary>Thresholds and sound route (kept on this phone)</summary>` +
+    `<label class="tkchk"><span>Interrupt by talking over it (needs echo cancellation; from the next Start)</span>` +
+    `<input type="checkbox" id="tkbarge"${talkBargeWanted() ? " checked" : ""} onchange="talkSetBarge(this.checked)"></label>` +
+    sliders +
     `<div class="tkdrow"><button onclick="talkTuneReset()">Reset thresholds</button>` +
     `<select id="tkroute" onchange="talkSetRoute(this.value)" aria-label="audio route">` +
     TALK_ROUTES.map(r => `<option value="${r}"${r === route ? " selected" : ""}>${r}</option>`).join("") +
@@ -7753,6 +7968,10 @@ function talkTuneReset() {
   if (talk.vad) talk.vad.set(talkVadOpts());
   if (talk.debug) talkDebugBuild();
 }
+function talkSetBarge(on) {
+  talkStore("talkBargeIn", on ? "1" : "0");
+  toast(talk.inCall ? "Talking over it: changes on the next Start" : on ? "Talking over it: on" : "Talking over it: off (tap Stop)");
+}
 function talkSetRoute(r) {
   if (!TALK_ROUTES.includes(r)) return;
   talkStore("talkRoute", r);
@@ -7761,16 +7980,20 @@ function talkSetRoute(r) {
 function drawTalkMeter() {
   if (!talk.debug) return;
   const o = talk.vad ? talk.vad.opts : talkVadOpts(), level = talk.vad ? talk.vad.level : 0;
-  const speaking = talkSpeaking(), need = speaking ? o.on * o.speakingBoost : o.on;
+  const speaking = talkSpeaking(), muted = !talk.barge && talkMuted();
+  const need = talk.vad && talk.inCall ? talk.vad.need : o.on;
   const bar = document.getElementById("tkmeterbar");
   if (bar) { bar.style.width = talkMeterPct(level) + "%"; bar.classList.toggle("hot", level > need); }
-  for (const [id, v] of [["tkmoff", o.off], ["tkmon", o.on], ["tkmboost", o.on * o.speakingBoost]]) {
+  const boost = talk.barge && Number.isFinite(need) && speaking ? need : o.on * o.speakingBoost;
+  for (const [id, v] of [["tkmoff", o.off], ["tkmon", o.on], ["tkmboost", boost]]) {
     const m = document.getElementById(id);
     if (m) m.style.left = talkMeterPct(v) + "%";
   }
   const val = document.getElementById("tkmeterval");
-  if (val) val.textContent = `level ${level.toFixed(4)} · start above ${need.toFixed(4)}` +
-    (speaking ? " (it's speaking)" : "") + (talk.vad && talk.vad.talking ? " · hearing you" : "");
+  if (val) val.textContent = `level ${level.toFixed(4)} · ` +
+    (muted ? (speaking ? "not listening: it's speaking" : "not listening: just after it spoke")
+      : `start above ${Number.isFinite(need) ? need.toFixed(4) : "— (measuring its own sound)"}` + (speaking ? " (it's speaking)" : "")) +
+    (talk.vad && talk.vad.talking ? " · hearing you" : "");
 }
 // ms, or a dash for a stage that never came.
 function talkMs(v) { return typeof v === "number" ? Math.round(v) + " ms" : "—"; }
@@ -7792,6 +8015,11 @@ function drawTalkDebug() {
     ["heard nothing (false starts)", String(c.heardNothing)],
     ["starts while it spoke", String(c.startsWhileSpeaking)],
     ["talked over it", String(c.bargeIns)],
+    ["interrupt by", talk.barge ? "voice or Stop" : talk.bargeWhy ? "Stop (voice off: " + talk.bargeWhy + ")" : "Stop (voice off)"],
+    ["stopped by tap", String(c.stops)],
+    ["heard while it spoke (dropped)", String(c.heardWhileSpeaking)],
+    ["its own voice, dropped by the mini", String(c.echoes)],
+    ["mic level while it spoke (median / p90 / max)", (b => b ? `${b.median} / ${b.p90} / ${b.max}` : "—")(talkBleedStats())],
   ];
   let last = "";
   const r = talk.recs[talk.recs.length - 1];
@@ -7819,7 +8047,8 @@ function drawTalkDebug() {
 function talkReport() {
   return {v: 1, at: new Date().toISOString(), build: typeof PAGE_BUILD === "string" ? PAGE_BUILD : "",
     thread: talk.key, thresholds: talkVadOpts(), route: talkRoute(), env: talk.env, rtt: talk.rtt,
-    counts: Object.assign({}, talk.counts), turns: talk.recs.slice()};
+    bargeIn: {wanted: talkBargeWanted(), on: talk.barge, blocked: talk.bargeWhy},
+    bleed: talkBleedStats(), counts: Object.assign({}, talk.counts), turns: talk.recs.slice()};
 }
 async function talkReportSend() {
   try {
@@ -7830,7 +8059,7 @@ async function talkReportSend() {
       // Sent: the next report holds only what comes after, so the mini's
       // sums don't count a turn twice.
       const n = talk.recs.length;
-      talk.recs = []; talk.counts = {utterances: 0, heardNothing: 0, bargeIns: 0, startsWhileSpeaking: 0};
+      talk.recs = []; talk.counts = talkNewCounts(); talk.bleed = [];
       drawTalkDebug();
       toast("Report saved on the mini (" + n + " turns); counting starts again");
     } else toast("Not saved: " + (j.error || "?"));

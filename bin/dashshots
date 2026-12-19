@@ -653,13 +653,15 @@ TALK_SHOT_JS = """(function () {
       {cls: "tkn", text: "Checking App Store status…"},
       {cls: "tks", text: "Yes. The latest Fathom update is approved and has been live since Monday."},
       {cls: "tku", text: "Okay, and anything else that needs me?"},
-      {cls: "tkn", text: "(you talked over it — it stopped)"},
+      {cls: "tkn", text: "(stopped — go ahead)"},
       {cls: "tku", text: "Never mind. What's running right now?"},
       {cls: "tks", text: "Two tasks are running: the Mondays copy rewrite and a trader data refresh. Nothing is waiting on you."},
     ];
     talk.inCall = true;
+    // A turn under way, so Stop shows (half-duplex: how you interrupt it).
+    talk.turnId = "shot";
     talk.times = "you heard it after 3.1s · heard 0.3s · first words 2.9s · all 6.4s";
-    talk.state = "Speaking — talk over it to interrupt";
+    talk.state = typeof talkSpeakingText === "function" ? talkSpeakingText() : "Speaking — talk over it to interrupt";
     drawTalk();
     document.getElementById("tkorb").classList.add("speaking");
     // With &talkdebug=1: the overlay filled with a sample turn (invented
@@ -668,7 +670,9 @@ TALK_SHOT_JS = """(function () {
       talk.env = {route: "play-and-record", session: "play-and-record", sampleRate: 48000, outputLatency: 0.012,
                   mic: {echoCancellation: true, noiseSuppression: true}, standalone: true, permission: "granted"};
       talk.micAsks = 1; talk.rtt = [48, 52, 61];
-      talk.counts = {utterances: 3, heardNothing: 0, bargeIns: 1, startsWhileSpeaking: 1};
+      talk.counts = {utterances: 3, heardNothing: 0, bargeIns: 0, startsWhileSpeaking: 0,
+                     stops: 1, echoes: 1, heardWhileSpeaking: 2};
+      if (Array.isArray(talk.bleed)) talk.bleed = [0.004, 0.009, 0.012, 0.021, 0.038, 0.006];
       talk.recs = [{outcome: "answered", utterMs: 1840, endMs: 700, sendMs: 120, heardAfterMs: 520, replyHeardMs: 3100,
         arrived: {start: 140, stt: 430, ack: 470, sentence: 2900, done: 6300},
         server: {stt_done: 260, ack_sent: 310, first_sentence_audio: 2650, total: 6100},

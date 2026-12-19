@@ -76,7 +76,8 @@ globalThis.fetch = async (url, opts) => {
 };
 const _realSetTimeout = setTimeout;
 globalThis.setInterval = () => 0;
-globalThis.localStorage = {getItem: () => null, setItem(){}};
+const _store = {};
+globalThis.localStorage = {getItem: k => (k in _store ? _store[k] : null), setItem(k, v) { _store[k] = String(v); }};
 // --- a fake Web Audio: a clock the test moves, sources that record when they play ---
 const _audio = {made: 0, sources: [], closed: 0, modules: [], nodes: []};
 class FakeCtx {
@@ -92,12 +93,14 @@ class FakeCtx {
 globalThis.AudioContext = FakeCtx;
 globalThis.AudioWorkletNode = class { constructor(ctx, name, opts) { this.name = name; this.opts = opts; this.port = {}; _audio.nodes.push(this); }
   disconnect() { this.gone = true; } };
-const _mic = {asked: [], tracks: [], deny: null};
+// The mic's settings as granted: what the phone says it turned on.
+const _mic = {asked: [], tracks: [], deny: null,
+              settings: {echoCancellation: true, noiseSuppression: true, autoGainControl: true}};
 _nav.mediaDevices = {getUserMedia: async c => {
   _mic.asked.push(c);
   if (_mic.deny) { const e = new Error("denied"); e.name = _mic.deny; throw e; }
-  const t = {stopped: false, stop(){ t.stopped = true; }}; _mic.tracks.push(t);
-  return {getTracks: () => [t]};
+  const t = {stopped: false, stop(){ t.stopped = true; }, getSettings: () => Object.assign({}, _mic.settings)}; _mic.tracks.push(t);
+  return {getTracks: () => [t], getAudioTracks: () => [t]};
 }};
 _nav.audioSession = {type: "auto"};
 URL.createObjectURL = () => "blob:worklet";
@@ -138,15 +141,27 @@ function nd(...evs) { return evs.map(e => JSON.stringify(e) + "\n").join(""); }
     out.expectTaken = out.preFrames + 50 + Math.floor(600 / FRAME_MS) + 20 + Math.ceil(700 / FRAME_MS);
     out.firstTakenIsPreRoll = got[0][0] === 0;            // quiet pre-roll kept ahead of the first loud frame
     out.takeAgain = v.take().length;
-    // While Silkworm speaks, its voice leaking back (0.03) doesn't start one; you, louder, do.
+    // Barge-in on, while Silkworm speaks: its voice leaking back (0.03) doesn't
+    // start one; you, well above that leak, for 100 ms, do.
     const v2 = makeVad(FRAME_MS), s2 = [];
     for (let i = 0; i < 20; i++) { const r = v2.push(frame(0.03), true); if (r) s2.push(r); }
     out.leak = s2.slice();
     for (let i = 0; i < 20; i++) { const r = v2.push(frame(0.03), false); if (r) s2.push(r); }
     out.leakNotSpeaking = s2.slice();
+    const v7 = makeVad(FRAME_MS), s7 = [];
+    for (let i = 0; i < 10; i++) { const r = v7.push(frame(0.12), true); if (r) s7.push(r); }
+    out.tooSoon = s7;                                     // at once, before any of its bleed is heard
     const v3 = makeVad(FRAME_MS), s3 = [];
-    for (let i = 0; i < 3; i++) { const r = v3.push(frame(0.08), true); if (r) s3.push(r); }
+    const p3 = (lv, n) => { for (let i = 0; i < n; i++) { const r = v3.push(frame(lv), true); if (r) s3.push(r); } };
+    p3(0.03, 20);                                         // its bleed: 0.03, so you need 0.09
+    p3(0.12, 4);                                          // 80 ms of you: not yet
+    out.fourFrames = s3.slice();
+    p3(0.12, 1);
     out.louder = s3.slice();
+    const v6 = makeVad(FRAME_MS), s6 = [];
+    for (let i = 0; i < 20; i++) v6.push(frame(0.03), true);
+    for (let i = 0; i < 10; i++) { const r = v6.push(frame(0.08), true); if (r) s6.push(r); }
+    out.underMargin = s6;                                 // 0.08: past the old bar (0.05), not 3x its bleed
     // A recording left running is cut at maxMs.
     const v4 = makeVad(FRAME_MS, {maxMs: 1000}), s4 = [];
     for (let i = 0; i < Math.ceil(1100 / FRAME_MS); i++) { const r = v4.push(frame(0.05), false); if (r) s4.push(r); }
@@ -202,7 +217,10 @@ function nd(...evs) { return evs.map(e => JSON.stringify(e) + "\n").join(""); }
   out.headOther = chatHead({key: "D2:2.0", title: "Other"}, null, 0);
   out.deskHead = transcriptHead({key: "D2:2.0", resume_cmd: "claude --resume x", events: []});
 
-  // --- Start: the tap opens the speaker and the mic ---
+  // --- Start: the tap opens the speaker and the mic. Talking over a reply
+  // is opt-in (tests/test_talk_echo.py has the default, half-duplex): on
+  // here, so every barge-in below still works when chosen. ---
+  _store.talkBargeIn = "1";
   openTalk();
   out.opened = {open: talkIsOpen(), key: talk.key, cls: _el("talkview").classList.contains("open"),
                 orb: _el("tkorb").textContent, log: _el("tklog").innerHTML};
@@ -275,7 +293,9 @@ function nd(...evs) { return evs.map(e => JSON.stringify(e) + "\n").join(""); }
   // ...a second question whose turn is under way when you talk over it.
   talk.turnId = "turn1";
   const nSources = _audio.sources.length, nFetched = _fetched.length;
-  say(0.08, 80);                                 // louder than the leak threshold: you
+  out.bargeOn = talk.barge;
+  say(0.004, 400);                               // its own sound, faint, past echo cancellation
+  say(0.08, 120);                                // well above it, 120 ms: you
   const cancels = _fetched.slice(nFetched).filter(f => f.url === "/api/talk-cancel");
   out.barge = {cancels: cancels.map(c => JSON.parse(c.opts.body)), keepalive: cancels.length ? cancels[0].opts.keepalive : null,
                stopped: _audio.sources.slice(0, nSources).every(s => s.stopped), speaking: talkSpeaking(),
@@ -284,9 +304,10 @@ function nd(...evs) { return evs.map(e => JSON.stringify(e) + "\n").join(""); }
   say(0, 800);
   _clips["/api/talk/audio/eeeeeeee.wav"] = {delay: 40, duration: 1};
   talk.turnId = "turnX";
+  talk.playEnd = _audio.ctx.currentTime + 5;      // a sentence sounding, the next one still on its way
   talkEvent({stage: "sentence", text: "One more thing.", audio: "/voice/audio/eeeeeeee.wav"}, talk.gen);
   const srcLate = _audio.sources.length;
-  say(0.08, 80);
+  say(0.004, 400); say(0.08, 120);
   await wait(90); await tick();
   out.lateClip = _audio.sources.length - srcLate;
   say(0, 800); await tick();
@@ -306,6 +327,10 @@ function nd(...evs) { return evs.map(e => JSON.stringify(e) + "\n").join(""); }
 
   // --- the bot offline or refusing: said, not silent ---
   _talkAnswer = () => ({ok: false, status: 403, body: null});
+  // (The utterance just above was answered from the same stand-in stream,
+  // whose clip is still playing: let it finish, so this one is asked
+  // plainly rather than talked over it.)
+  await tick(); _audio.ctx.currentTime = 10;
   say(0.05, 200); say(0, 800);
   await tick();
   out.refused = talk.lines[talk.lines.length - 1] || null;
@@ -517,7 +542,12 @@ def test_talk_vad_state_machine():
           o["leak"] == [], o["leak"])
     check("the same level when it isn't speaking does", o["leakNotSpeaking"] == ["start"],
           o["leakNotSpeaking"])
-    check("you, louder, over it: you start one", o["louder"] == ["start"], o["louder"])
+    check("barge-in: nothing starts before 300 ms of its own sound has been heard",
+          o["tooSoon"] == [], o["tooSoon"])
+    check("barge-in: under 3x its own sound's level starts nothing", o["underMargin"] == [], o["underMargin"])
+    check("barge-in: 80 ms above it isn't enough", o["fourFrames"] == [], o["fourFrames"])
+    check("barge-in: you, 3x louder than its leak for 100 ms: you start one", o["louder"] == ["start"],
+          o["louder"])
     check("a recording left running is cut at its limit (and the next begins)",
           o["capped"][:2] == ["start", "end"], o["capped"])
     check("speech straight after the cut is the same speaker going on", o["cutGoingOn"] is True,
@@ -641,10 +671,11 @@ def test_talk_reply_plays_in_order():
 
 
 def test_talk_barge_in_cancels():
-    print("\nTalk: talking over the reply stops the audio and cancels the turn")
+    print("\nTalk (barge-in opted into): talking over the reply stops the audio and cancels the turn")
     o = _out()
     if o is None:
         return
+    check("talking over it is on: opted into, and the mic grants echo cancellation", o["bargeOn"] is True)
     check("it was speaking", o["speakingBefore"] is True)
     b = o["barge"]
     check("the bot is told to stop that turn, by id, even as the page moves on",
@@ -833,6 +864,7 @@ def test_api_talk_relays_and_vouches():
         V.bot_stream = stream
         code, h, raw = viz.post("/api/talk", {"key": "D1:1.0", "audio": "UklGRg==",
                                               "dashboard_owner": {"login": "forged"},
+                                              "spoken": ["On it.", 5, "x" * 900] + ["y"] * 80,
                                               "extra": "x"}, _serve_headers())
         check("streamed back as NDJSON", code == 200
               and h.get("Content-Type") == "application/x-ndjson"
@@ -840,9 +872,12 @@ def test_api_talk_relays_and_vouches():
         check("every line, in order, and nothing added after the bot's done",
               [x["stage"] for x in _lines(raw)] == ["start", "stt", "done"], raw)
         path, payload = calls[-1]
-        check("to the bot's /voice, with the audio and the thread only",
+        check("to the bot's /voice, with the audio, the thread and what it played only",
               path == "/voice" and payload["audio"] == "UklGRg==" and payload["key"] == "D1:1.0"
               and "extra" not in payload, payload)
+        check("what it played: the last 60 strings, each cut to 600 characters",
+              len(payload["spoken"]) == 60 and all(isinstance(x, str) and len(x) <= 600 for x in payload["spoken"])
+              and payload["spoken"][-1] == "y", payload["spoken"][:3])
         check("from your phone through serve: who sent it, as this server says",
               payload.get("dashboard_owner") == {"login": OWNER, "peer": PHONE, "node": "phone1"},
               payload.get("dashboard_owner"))

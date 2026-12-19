@@ -791,6 +791,13 @@ def voice_report(argv: list) -> int:
           f" (round trip {ms(s['rtt_ms'])})")
     print(f"  utterances {c['utterances']}, heard nothing {c['heardNothing']},"
           f" began while it spoke {c['startsWhileSpeaking']}, talked over it {c['bargeIns']}")
+    print(f"  stopped by tap {c['stops']}, sound dropped while it spoke {c['heardWhileSpeaking']},"
+          f" its own voice dropped by the mini {c['echoes']}")
+    lv = lambda v: "—" if v is None else f"{v:.4f}"
+    bi = s["barge_in"]
+    print(f"  mic level while it spoke: p90 {lv(s['bleed_p90'])}, loudest {lv(s['bleed_max'])};"
+          f" talking over it on in {bi['on']} report(s)"
+          + (f" (off: {'; '.join(bi['blocked'])})" if bi["blocked"] else ""))
     print(f"  outcomes: {s['outcomes']}")
     return 0
 

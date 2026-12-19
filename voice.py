@@ -18,13 +18,16 @@ does everything else:
     (tool_line), so a long check is not silence;
   - the turn itself (VoiceTurn.run): transcribe, acknowledge, hand the text
     to the bot exactly as a dashboard message (the caller's `deliver`), and
-    stream NDJSON events -- start, stt, ack, status, sentence, done.
+    stream NDJSON events -- start, stt, ack, status, sentence, done;
+  - its own voice heard back (is_echo, Spoken): a transcript that is what
+    Silkworm just said aloud in that thread is dropped, never sent.
 
 Nothing here posts to the thread or touches a store: the bot's ordinary
 message path does, so a spoken question lands in the thread as a typed one.
 """
 
 import base64
+import difflib
 import http.client
 import io
 import json
@@ -87,6 +90,79 @@ TOOL_SAYS = (
     (r"^(Task|Agent)\b", "Handing that to a helper."),
     (r"^Bash\b", "Running a check."),
 )
+
+
+#: How long what Silkworm said aloud in a thread is remembered, to know its
+#: own voice when the microphone hears it back (is_echo) -- only for a page
+#: that doesn't say what was sounding as you spoke (its `spoken`, which
+#: knows when each line played and so is used instead whenever sent).
+ECHO_WINDOW_S = 30.0
+#: Of what was heard, at least this share of the words must be ones it just
+#: said, in runs of two or more in order, for it to be its own voice...
+ECHO_SHARE = 0.7
+#: ...with at least this many in one run: "yes" after "Shall I land it? Yes,
+#: ..." is you answering, not an echo.
+ECHO_MIN_WORDS = 3
+#: What the page may send as said-aloud lines: so many, each so long.
+ECHO_PAGE_LINES = 60
+ECHO_PAGE_CHARS = 600
+
+
+def _words(text: str) -> list:
+    return re.findall(r"[a-z0-9']+", str(text or "").lower().replace("\u2019", "'"))
+
+
+def is_echo(heard: str, spoken) -> bool:
+    """Whether `heard` (a transcript) is Silkworm's own voice: most of its
+    words are, in runs, words of `spoken` (what was sounding as the
+    utterance began, in order). Whisper drops and mishears words of a muffled
+    echo, so it is a share, not an exact match; a short answer of yours
+    ("yes", "stop that") never counts. Words alone can't tell you repeating
+    one of its lines from its echo: that is what `spoken`'s timing is for."""
+    h = _words(heard)
+    if len(h) < ECHO_MIN_WORDS:
+        return False
+    said = _words(" ".join(str(x) for x in (spoken or []) if x))
+    if not said:
+        return False
+    sm = difflib.SequenceMatcher(None, h, said, autojunk=False)
+    runs = [b.size for b in sm.get_matching_blocks() if b.size >= 2]
+    return bool(runs) and max(runs) >= ECHO_MIN_WORDS and sum(runs) / len(h) >= ECHO_SHARE
+
+
+def page_spoken(lines) -> list:
+    """What the page says it played lately (/api/talk's `spoken`), kept only
+    as a short list of short strings. It can only make a transcript be
+    dropped, never make anything be sent."""
+    if not isinstance(lines, list):
+        return []
+    return [str(x)[:ECHO_PAGE_CHARS] for x in lines[-ECHO_PAGE_LINES:] if isinstance(x, str) and x.strip()]
+
+
+class Spoken:
+    """What was said aloud in each thread lately, for is_echo."""
+
+    def __init__(self, window: float = ECHO_WINDOW_S, clock=time.monotonic):
+        self.window = window
+        self.clock = clock
+        self._lock = threading.Lock()
+        self._said: dict = {}            # key -> [(when, text)]
+
+    def record(self, key: str, text: str) -> None:
+        if not key or not text:
+            return
+        now = self.clock()
+        with self._lock:
+            kept = [(t, x) for t, x in self._said.get(key, []) if now - t <= self.window]
+            kept.append((now, str(text)))
+            self._said[key] = kept[-200:]
+            for k in [k for k, v in self._said.items() if not v or now - v[-1][0] > self.window]:
+                del self._said[k]
+
+    def recent(self, key: str) -> list:
+        now = self.clock()
+        with self._lock:
+            return [x for t, x in self._said.get(key, []) if now - t <= self.window]
 
 
 def vocab_prompt(titles) -> str:
@@ -324,8 +400,11 @@ class VoiceTurn:
     #: grace before SIGKILL when a turn is stopped: a cancel says "now".
     STOP_GRACE_S = 0.8
 
-    def __init__(self, speech, emit, clock=time.monotonic):
+    def __init__(self, speech, emit, clock=time.monotonic, on_spoken=None):
         self.id = uuid.uuid4().hex[:12]
+        # Called with each line's text as it goes to the page to be played
+        # (the bot's Spoken memory, for is_echo on the next turn).
+        self.on_spoken = on_spoken
         self.speech = speech
         self._emit = emit
         self.clock = clock
@@ -351,6 +430,11 @@ class VoiceTurn:
 
     def emit(self, obj: dict) -> None:
         obj.setdefault("ms", self.ms())
+        if obj.get("audio") and obj.get("text") and self.on_spoken:
+            try:
+                self.on_spoken(obj["text"])
+            except Exception:             # remembering it must never cost the turn
+                log.exception("voice %s: on_spoken failed", self.id)
         try:
             ok = self._emit(obj)
         except (OSError, ValueError):     # the connection, closed under it
@@ -449,12 +533,16 @@ class VoiceTurn:
                 self.mark("first_sentence_audio")
 
     # -- the round trip -------------------------------------------------
-    def run(self, wav: bytes, *, vocab: str, deliver, acks=None) -> dict:
+    def run(self, wav: bytes, *, vocab: str, deliver, acks=None, spoken=None) -> dict:
         """Transcribe `wav`, acknowledge, and run the text as a message:
         deliver(text, hooks) sends it the ordinary way (the bot's
         deliver_web_message) and returns {ok, key, ref} or {ok: False,
         error}; `hooks` are what handle_prompt calls as the turn runs, and
-        hooks["done"] is set when it is over. Returns the timings."""
+        hooks["done"] is set when it is over. Returns the timings.
+
+        `spoken`: what was said aloud in this thread lately. A transcript
+        that is that (is_echo) is Silkworm hearing itself: it is answered
+        with an "echo" line instead of "stt", and nothing is sent."""
         self.chunker = Chunker()
         self.emit({"stage": "start", "id": self.id})
         try:
@@ -462,6 +550,10 @@ class VoiceTurn:
         except SpeechError as e:
             return self._finish(error=str(e))
         self.mark("stt_done")
+        if text and is_echo(text, spoken):
+            log.info("voice %s: heard its own voice back; dropped: %r", self.id, text[:200])
+            self.emit({"stage": "echo", "text": text})
+            return self._finish(error="heard itself")
         self.emit({"stage": "stt", "text": text})
         if not text or not re.search(r"\w", text) or self.cancelled.is_set():
             return self._finish(error="" if self.cancelled.is_set() else "heard nothing")
@@ -600,11 +692,16 @@ def summarize_talk_reports(reports: list) -> dict:
     ack_sent and first_sentence_audio) and the rest -- the tailnet, upload and
     playback; and the reply heard after you stopped talking (plus the quiet
     the detector waits). Counts of false starts, starts while it spoke,
-    barge-ins. Each report holds only the turns since the last one sent."""
+    barge-ins, Stop taps, its own voice dropped, sound dropped while it
+    spoke; the mic's level while it spoke (the median report's 90th
+    percentile, and the loudest), and whether talking over it was on. Each
+    report holds only the turns since the last one sent."""
     reports = [r for r in reports if isinstance(r, dict)]
     turns, rtt = [], []
-    counts = {"utterances": 0, "heardNothing": 0, "startsWhileSpeaking": 0, "bargeIns": 0}
+    counts = {"utterances": 0, "heardNothing": 0, "startsWhileSpeaking": 0, "bargeIns": 0,
+              "stops": 0, "echoes": 0, "heardWhileSpeaking": 0}
     routes, phones = set(), set()
+    bleed_p90, bleed_max, barge = [], [], {"on": 0, "blocked": []}
     for r in reports:
         c = r.get("counts") if isinstance(r.get("counts"), dict) else {}
         for k in counts:
@@ -613,6 +710,18 @@ def summarize_talk_reports(reports: list) -> dict:
         rtt += [x for x in (r.get("rtt") if isinstance(r.get("rtt"), list) else []) if _num(x)]
         if r.get("route"):
             routes.add(str(r["route"]))
+        # How loud the reply was in the mic while it spoke (talkBleedStats),
+        # and whether talking over it was on (and if not, why not).
+        b = r.get("bleed") if isinstance(r.get("bleed"), dict) else {}
+        if _num(b.get("p90")):
+            bleed_p90.append(b["p90"])
+        if _num(b.get("max")):
+            bleed_max.append(b["max"])
+        bi = r.get("bargeIn") if isinstance(r.get("bargeIn"), dict) else {}
+        if bi.get("on") is True:
+            barge["on"] += 1
+        if bi.get("blocked") and str(bi["blocked"]) not in barge["blocked"]:
+            barge["blocked"].append(str(bi["blocked"])[:100])
         env = r.get("env") if isinstance(r.get("env"), dict) else {}
         phones.add("home-screen app" if env.get("standalone") else "Safari" if env else "?")
         turns += [t for t in (r.get("turns") if isinstance(r.get("turns"), list) else []) if isinstance(t, dict)]
@@ -637,5 +746,7 @@ def summarize_talk_reports(reports: list) -> dict:
             "rtt_ms": _median(rtt), "ack_heard_ms": _median(ack), "ack_network_ms": _median(ack_net),
             "reply_heard_ms": _median(reply), "reply_heard_after_you_stopped_ms": _median(after),
             "mini_first_audio_ms": _median(mini), "network_and_playback_ms": _median(net),
+            "bleed_p90": _median(bleed_p90), "bleed_max": max(bleed_max) if bleed_max else None,
+            "barge_in": barge,
             "outcomes": {o: sum(1 for t in turns if t.get("outcome") == o)
                          for o in sorted({str(t.get("outcome")) for t in turns})}}

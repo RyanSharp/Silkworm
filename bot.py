@@ -2739,6 +2739,8 @@ def handle_web_message(payload: dict, client=None, server=None) -> dict:
 VOICE_PORT = int(os.environ.get("SILKWORM_VOICE_PORT", str(voice.DEFAULT_PORT)))
 SPEECH = voice.Speech(VOICE_PORT)
 VOICE_TURNS = voice.Turns()
+#: What each thread said aloud lately: its own voice, heard back, is dropped.
+VOICE_SPOKEN = voice.Spoken()
 _VOICE_ACKS: list = []
 
 
@@ -2804,10 +2806,15 @@ def handle_voice(payload: dict, emit, client=None, server=None) -> None:
             message["dashboard_owner"] = owner
         return deliver_web_message(message, voice_hooks=hooks)
 
-    turn = voice.VoiceTurn(SPEECH, emit)
+    # What may have been sounding as you spoke: the page knows (it played
+    # it, and when); a page that doesn't say gets what this thread said aloud
+    # lately. A transcript of that is its own voice heard back, never sent.
+    spoken = (voice.page_spoken(payload["spoken"]) if isinstance(payload.get("spoken"), list)
+              else VOICE_SPOKEN.recent(key))
+    turn = voice.VoiceTurn(SPEECH, emit, on_spoken=lambda text: VOICE_SPOKEN.record(key, text))
     VOICE_TURNS.add(turn)
     try:
-        timings = turn.run(wav, vocab=voice_vocab(), deliver=deliver, acks=voice_acks())
+        timings = turn.run(wav, vocab=voice_vocab(), deliver=deliver, acks=voice_acks(), spoken=spoken)
         log.info("voice turn %s in %s: %s", turn.id, key, json.dumps(timings))
     finally:
         VOICE_TURNS.remove(turn)

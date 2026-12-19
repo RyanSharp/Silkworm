@@ -18,11 +18,10 @@ import subprocess as _sp
 import test_talk as TT
 
 
-#: A working localStorage (the shared prelude's forgets everything), and a mic
+#: A fresh localStorage (the shared prelude's _store, emptied), and a mic
 #: that says what it granted.
 EXTRA = r"""
-const _store = {};
-globalThis.localStorage = {getItem: k => (k in _store ? _store[k] : null), setItem(k, v) { _store[k] = String(v); }};
+for (const k of Object.keys(_store)) delete _store[k];
 _nav.mediaDevices.getUserMedia = async c => {
   _mic.asked.push(c);
   const t = {stopped: false, stop(){ t.stopped = true; },
@@ -79,7 +78,8 @@ function nd(...evs) { return evs.map(e => JSON.stringify(e) + "\n").join(""); }
     out.loweredStarts = r;
     out.startedSpeakingFalse = v.startedSpeaking;
     const v2 = makeVad(20);
-    for (let i = 0; i < 3; i++) v2.push(frame(0.2), true);
+    for (let i = 0; i < 20; i++) v2.push(frame(0.01), true);   // barge-in: its own sound first
+    for (let i = 0; i < 5; i++) v2.push(frame(0.2), true);
     out.startedSpeakingTrue = v2.startedSpeaking;
     out.optsCopy = (() => { const o = v.opts; o.on = 9; return v.opts.on; })();
   }
@@ -125,6 +125,15 @@ function nd(...evs) { return evs.map(e => JSON.stringify(e) + "\n").join(""); }
   out.rec = talk.recs[0];
   out.counts1 = Object.assign({}, talk.counts);
   out.lastDrawn = _el("tkdbinfo").innerHTML;
+
+  // --- you, while its reply still plays (the fake clock hasn't moved):
+  // half-duplex drops it, counted, and sends nothing ---
+  const talks0 = _fetched.filter(f => f.url === "/api/talk").length;
+  say(0.1, 200); say(0, 800);
+  await tick();
+  out.duringReply = {sent: _fetched.filter(f => f.url === "/api/talk").length - talks0,
+                     counts: Object.assign({}, talk.counts)};
+  _audio.ctx.currentTime = 100;                   // the reply over, and its tail
 
   // --- nothing heard: a false start, counted ---
   _talkAnswer = () => ({ok: true, status: 200, body: streamBody([
@@ -246,7 +255,7 @@ def test_talk_vad_retunes_mid_call():
     check("raised above what it hears: nothing starts", o["raisedQuiet"] is None, o["raisedQuiet"])
     check("lowered, with fewer frames: it starts", o["loweredStarts"] == "start", o["loweredStarts"])
     check("a start in silence isn't marked as while it spoke", o["startedSpeakingFalse"] is False)
-    check("a start while it spoke is", o["startedSpeakingTrue"] is True)
+    check("a start while it spoke (barge-in) is", o["startedSpeakingTrue"] is True)
     check("its opts are a copy, not a handle", o["optsCopy"] == 0.01, o["optsCopy"])
 
 
@@ -303,10 +312,11 @@ def test_talk_turn_records():
     check("the overlay shows the last turn, its words escaped",
           "mini: first reply audio" in o["lastDrawn"] and "2500 ms" in o["lastDrawn"]
           and "&lt;b&gt;running" in o["lastDrawn"] and "<b>running" not in o["lastDrawn"], o["lastDrawn"][-600:])
-    check("counted", o["counts1"] == {"utterances": 1, "heardNothing": 0, "bargeIns": 0, "startsWhileSpeaking": 0},
-          o["counts1"])
-    check("a start while the last reply is still playing is counted (the fake clock never moves, so it is)",
-          o["counts2"]["startsWhileSpeaking"] == 1, o["counts2"])
+    check("counted", o["counts1"] == {"utterances": 1, "heardNothing": 0, "bargeIns": 0, "startsWhileSpeaking": 0,
+                                      "stops": 0, "echoes": 0, "heardWhileSpeaking": 0}, o["counts1"])
+    d = o["duringReply"]
+    check("speech while the reply still plays is dropped, not sent, and counted (half-duplex)",
+          d["sent"] == 0 and d["counts"]["heardWhileSpeaking"] >= 1 and d["counts"]["utterances"] == 1, d)
     check("nothing heard counts as a false start", o["counts2"]["heardNothing"] == 1
           and o["rec2"] == "heard nothing", (o["counts2"], o["rec2"]))
     check("talking over a turn still streaming is counted and recorded",
@@ -321,7 +331,7 @@ def test_talk_report_sent():
         return
     r = o["report"]
     check("its parts", r["keys"] == sorted(["v", "at", "build", "thread", "thresholds", "route", "env", "rtt",
-                                             "counts", "turns"]), r["keys"])
+                                             "bargeIn", "bleed", "counts", "turns"]), r["keys"])
     check("every turn, its thread, route and thresholds",
           r["turns"] == 3 and r["thread"] == "D1:1.0" and r["route"] == "playback" and r["thresholdsOn"] == 0.03, r)
     check("sent as JSON", o["reportSent"] == {"json": "application/json", "turns": 3}, o["reportSent"])
@@ -374,9 +384,22 @@ def test_talk_report_summary():
     check("turns and outcomes", s["turns"] == 5 and s["answered"] == 3
           and s["outcomes"] == {"answered": 3, "heard nothing": 1, "talked over": 1}, s)
     check("counts summed", s["counts"] == {"utterances": 5, "heardNothing": 1, "startsWhileSpeaking": 0,
-                                           "bargeIns": 2}, s["counts"])
+                                           "bargeIns": 2, "stops": 0, "echoes": 0, "heardWhileSpeaking": 0},
+          s["counts"])
+    b = voice.summarize_talk_reports([_report(bleed={"p90": 0.02, "max": 0.1}, bargeIn={"on": False, "blocked": ""}),
+                                      _report(bleed={"p90": 0.04, "max": 0.3}, bargeIn={"on": True, "blocked": ""},
+                                              counts={"utterances": 1, "stops": 2, "echoes": 1, "heardWhileSpeaking": 3}),
+                                      _report(bleed={"p90": 0.06, "max": "x"},
+                                              bargeIn={"on": False, "blocked": "echo cancellation isn't on"})])
+    check("the reply's level in the mic: the median p90, the loudest; talking over it, and why not",
+          b["bleed_p90"] == 0.04 and b["bleed_max"] == 0.3
+          and b["barge_in"] == {"on": 1, "blocked": ["echo cancellation isn't on"]}, b)
+    check("Stop taps, its own voice dropped, sound dropped while it spoke: summed",
+          (b["counts"]["stops"], b["counts"]["echoes"], b["counts"]["heardWhileSpeaking"]) == (2, 1, 3), b["counts"])
     check("where and how", s["where"] == ["home-screen app"] and s["routes"] == ["play-and-record"], s)
     e = voice.summarize_talk_reports([])
+    check("no bleed reported: none made up", e["bleed_p90"] is None and e["bleed_max"] is None
+          and e["barge_in"] == {"on": 0, "blocked": []}, e)
     check("no reports: nothing made up", e["reply_heard_ms"] is None and e["answered"] == 0
           and e["rtt_ms"] is None, e)
     junk = voice.summarize_talk_reports(["x", {"turns": "no", "counts": {"utterances": True}},

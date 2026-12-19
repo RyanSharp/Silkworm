@@ -370,6 +370,7 @@ def _voice_bot(tmp: Path, speech):
     deliver = bot.web.__globals__["deliver_web_message"]
     run_turns = []
     hv = _bot_func("handle_voice", voice=voice, SPEECH=speech, VOICE_TURNS=voice.Turns(),
+                   VOICE_SPOKEN=voice.Spoken(),
                    deliver_web_message=deliver, voice_acks=lambda: speech.acks(),
                    voice_vocab=lambda: "Silkworm.", OPERATOR=types.SimpleNamespace(thread=lambda: "D1:1.0"),
                    THREAD_KEY_RE=re.compile(r"[A-Z0-9]+:[0-9.]+"), base64=base64,
@@ -629,3 +630,118 @@ def test_subagent_text_and_typed_messages_are_not_spoken():
     src = (Path(__file__).resolve().parent.parent / "bot.py").read_text()
     check("a spoken question's run is not interactive, so nothing typed is answered aloud",
           "interactive=role_name != roles.OPERATOR and not voice_hooks" in src)
+
+
+# --- its own voice, heard back, is never sent ------------------------------------
+
+REPLY = ["On it.", "Yes, the Fathom update was approved this morning,",
+         "and it went live on the App Store at nine.", "There's one review left in the thread."]
+
+
+def test_is_echo_knows_its_own_voice_not_yours():
+    print("\nvoice.is_echo: a transcript of what it just said is its own voice; your answers aren't")
+    # What whisper makes of a muffled echo: words dropped, misheard, run together.
+    for heard in ("Yes, the Fathom update was approved this morning.",
+                  "the fathom update was approved this morning and it went live",
+                  "And it went live on the app store at 9.",       # misheard "nine"
+                  "theres one review left in the thread",
+                  "There’s one review left in the thread."):       # a curly apostrophe
+        check(f"its own voice: {heard!r}", voice.is_echo(heard, REPLY))
+    for heard in ("Yes.", "Stop that.", "Yes, land it.", "What about Mondays?",
+                  "is it approved or live",                         # some of its words: you
+                  "yes the Fathom update morning live store review", # all its words, mostly scattered: you
+                  "Was the Mondays update approved too?",          # some of its words, not most
+                  "Deploy the bot now please", ""):
+        check(f"you: {heard!r}", not voice.is_echo(heard, REPLY))
+    check("nothing said lately: nothing is an echo",
+          not voice.is_echo("Yes, the Fathom update was approved this morning.", []))
+
+
+def test_spoken_memory_and_what_the_page_sends():
+    print("\nvoice.Spoken: what each thread said aloud, kept ECHO_WINDOW_S; the page's list kept short")
+    t = [0.0]
+    mem = voice.Spoken(window=120, clock=lambda: t[0])
+    mem.record("D1:1.0", "Yes, it was approved.")
+    t[0] = 60
+    mem.record("D1:1.0", "It went live.")
+    mem.record("D2:2.0", "Other thread.")
+    check("per thread, in order", mem.recent("D1:1.0") == ["Yes, it was approved.", "It went live."]
+          and mem.recent("D2:2.0") == ["Other thread."])
+    t[0] = 150
+    check("forgotten after the window", mem.recent("D1:1.0") == ["It went live."], mem.recent("D1:1.0"))
+    t[0] = 1000
+    check("all of it, in time", mem.recent("D1:1.0") == [] and mem.recent("D2:2.0") == [])
+    got = voice.page_spoken(["a" * 5000, 3, None, " ", "ok"] + ["x"] * 100)
+    check("the page's list: strings only, each cut short, the last few",
+          len(got) <= voice.ECHO_PAGE_LINES and all(isinstance(x, str) for x in got)
+          and max(len(x) for x in got) <= voice.ECHO_PAGE_CHARS, got[:3])
+    check("anything but a list is nothing", voice.page_spoken("Yes it was") == []
+          and voice.page_spoken({"a": 1}) == [])
+
+
+def test_a_voice_turn_drops_a_transcript_of_its_own_reply():
+    print("\nVoiceTurn.run / handle_voice: its own reply, transcribed, is dropped -- no stt line, "
+          "no ack, nothing sent")
+    events, sent = [], []
+    turn = voice.VoiceTurn(FakeSpeech(heard="the Fathom update was approved this morning"), events.append)
+    def deliver(text, hooks):
+        # Were it sent, the turn ends at once (so a broken drop fails here, not hangs).
+        sent.append(text)
+        hooks["done"].set()
+        return {"ok": True}
+    turn.run(_wav(1), vocab="", deliver=deliver, acks=[{"id": "a" * 16, "text": "On it."}], spoken=REPLY)
+    check("nothing sent", sent == [], sent)
+    check("an echo line, then done 'heard itself'; no stt, no ack",
+          [e["stage"] for e in events] == ["start", "echo", "done"]
+          and events[-1]["error"] == "heard itself", events)
+    # And through the bot: what one turn said is remembered for the next.
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d)
+        speech = FakeSpeech(heard="What needs me today?")
+        bot, handle_voice, _ = _voice_bot(d, speech)
+        prompt_fn = bot.hooks["prompt"]
+        real_run = prompt_fn.__globals__["run_turn"]
+
+        def run_turn(prompt, session_id=None, **kw):
+            if kw.get("on_start"):
+                kw["on_start"](types.SimpleNamespace(stop=lambda grace=5.0: None, interactive=False))
+            if kw.get("on_text"):
+                kw["on_text"]("Nothing needs you right now, the board is clear.")
+                kw["on_text"](CR.BLOCK_END)
+            return real_run(prompt, session_id=session_id, **kw)
+        prompt_fn.__globals__["run_turn"] = run_turn
+        prompt_fn.__globals__["thread_context"] = lambda *a: ""
+        bot.store.update("D1:1.0", title="operator")
+        first = []
+        handle_voice({"audio": base64.b64encode(_wav(2)).decode()}, first.append)
+        check("the first turn was answered", first and not first[-1].get("error"), first)
+        _wait(lambda: bot.tasks.by_thread("D1:1.0")
+              and bot.tasks.by_thread("D1:1.0")[0]["state"] == "done", 5)
+        n_tasks, n_prompts = len(bot.tasks.by_thread("D1:1.0")), len(bot.prompts)
+        speech.heard = "nothing needs you right now the board is clear"
+        echo = []
+        handle_voice({"audio": base64.b64encode(_wav(2)).decode()}, echo.append)
+        check("the mic hearing that reply back (a page that sends no timing): dropped, as itself",
+              [e["stage"] for e in echo] == ["start", "echo", "done"]
+              and echo[-1]["error"] == "heard itself", echo)
+        check("no message, no task, no turn", len(bot.tasks.by_thread("D1:1.0")) == n_tasks
+              and len(bot.prompts) == n_prompts)
+        # What the page says it played counts too (only to drop, never to send).
+        speech.heard = "the update went live at nine this morning"
+        page = []
+        handle_voice({"audio": base64.b64encode(_wav(2)).decode(),
+                      "spoken": ["The update went live at nine this morning."]}, page.append)
+        check("a line the page played, heard back: dropped",
+              [e["stage"] for e in page] == ["start", "echo", "done"], page)
+        # The page says nothing was sounding as you spoke: you repeating its
+        # words just after it finished ("...the board is clear") is you.
+        speech.heard = "nothing needs you right now the board is clear"
+        said = []
+        handle_voice({"audio": base64.b64encode(_wav(2)).decode(), "spoken": []}, said.append)
+        check("its words, when the page says nothing was sounding: sent (the page's timing decides)",
+              "sent" in [e["stage"] for e in said] and not said[-1].get("error"), said)
+        speech.heard = "Thanks, what about Mondays?"
+        mine = []
+        handle_voice({"audio": base64.b64encode(_wav(2)).decode()}, mine.append)
+        check("then you, asking something new: sent as ever",
+              "sent" in [e["stage"] for e in mine] and not mine[-1].get("error"), mine)

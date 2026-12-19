@@ -35,27 +35,64 @@ what Safari reports, if it reports anything.
 
 ## 3. Echo: does Silkworm hear itself?
 
+A call is **half-duplex** by default: while a reply (or the quick "On it")
+plays, and for 400 ms after, Talk doesn't listen. What the mic hears then is
+measured for the overlay and thrown away, so Silkworm's own voice can't be
+taken for yours. **interrupt by** reads `Stop (voice off)`.
+
 With the speaker loud and you saying nothing while it answers:
 
-- [ ] Does the reply play to the end, or stop with "(you talked over it — it
-      stopped)"? It should play to the end.
-- [ ] **starts while it spoke** should stay at 0. Watch the meter during the
-      reply: it should stay left of the **red** mark (the raised threshold
-      while it speaks).
+- [ ] The reply plays to the end. Nothing new appears as something you said,
+      and **utterances sent** doesn't go up.
+- [ ] While it speaks the meter's line says "not listening: it's speaking",
+      then "not listening: just after it spoke", then "start above …" again.
+- [ ] Note **mic level while it spoke** (median / p90 / max): that is how
+      much of the reply gets back into the mic. It goes into the report.
 - [ ] Check that **echo cancellation given** reads `true`.
+- [ ] If a line ever shows "(that was its own voice — ignored)", the mini
+      caught a transcript of its own words and sent nothing. Note how often
+      (**its own voice, dropped by the mini**).
 
-## 4. Barge-in: can you interrupt it?
+## 4. Interrupting it
+
+**By tapping (the default).** While it speaks or is still working, a big red
+**Stop** shows above the call button.
 
 - [ ] Ask something with a long answer ("Summarise what happened today").
-      Talk over it at a normal voice. It should stop within about half a
-      second, and **talked over it** should go up by one.
+      Tap **Stop**. It should go quiet at once, show "(stopped — go ahead)"
+      and say **Listening**; **stopped by tap** goes up by one.
+- [ ] Ask again and, this time, tap anywhere on the conversation instead.
+      Same result.
+- [ ] Right after it stops, ask a new question. It should be heard (it waits
+      only 400 ms after the sound stops).
+- [ ] Talk over a reply without tapping. Nothing should happen: it plays on
+      (**heard while it spoke (dropped)** goes up).
+
+**By voice (opt-in).** In the overlay's thresholds, tick **Interrupt by
+talking over it**, then **End** and **Start** again. It only turns on if the
+phone granted echo cancellation, noise suppression and gain control; if not,
+the conversation says why and you keep tapping Stop. **interrupt by** reads
+`voice or Stop` when it's on.
+
+- [ ] With it on, say nothing during a long reply. It should play to the end
+      (**talked over it** stays 0).
+- [ ] Talk over it at a normal voice. It needs you about three times louder
+      than what the mic hears of the reply (**Talk-over: × its own bleed**),
+      for 100 ms, and never in the reply's first 300 ms. It should stop
+      within about half a second; **talked over it** goes up by one.
 - [ ] Interrupt it once more, speaking quietly. Note whether it stops.
+- [ ] If it stops on its own voice, raise **Talk-over: × its own bleed**; if
+      it won't hear you, lower it. Note the value, or just turn the setting
+      off again.
 
 ## 5. Noise
 
 Repeat steps 2 to 4 with noise: a TV or music at normal volume, or a fan.
 
 - [ ] Note any false starts (**heard nothing** going up with no one talking).
+- [ ] If it cuts off the start of what you say right after a reply, lower
+      **Deaf after it speaks (ms)**; if it ever takes the reply's tail for
+      you, raise it.
 - [ ] If it starts on its own, drag **Start loudness** right until it
       doesn't. Check that a normal voice still starts it, and note the value.
 - [ ] If it cuts you off mid-sentence, drag **Quiet that ends it** up (for
@@ -88,7 +125,8 @@ Tap **Send report to the mini**. Tell me in the thread:
 - whether it asked for the mic on every launch;
 - any thresholds you changed, and their values;
 - which route you'd keep, and whether that was speaker or earpiece;
-- whether it ever started on its own, and in which step.
+- whether it ever started on its own, and in which step;
+- whether you kept talking over it by voice on, and if so the margin you set.
 
 If it started on its own when no one was talking, and raising **Start
 loudness** didn't fix it without missing your voice, the next step is to
