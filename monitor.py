@@ -666,6 +666,15 @@ class Monitor:
                     log.exception("monitor: after the beat")
         return out
 
+    def look_network(self, now: float | None = None) -> bool:
+        """Look at the network now, outside a beat (the daily pass waiting out
+        an outage holds HEALTH_BUSY, which skips beats). Whether the hold is
+        still on."""
+        now = self.clock() if now is None else now
+        with self._lock:
+            self._network(now)
+            return self.net.quiet(now)
+
     def _network(self, now: float) -> None:
         """Look at the network first; tell an outage's start and end once."""
         if not self.net_look:

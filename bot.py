@@ -9706,8 +9706,11 @@ def run_health() -> list[dict]:
     skip = set(monitor.FAST) if alive else set()
     # The network down (or just back): this pass's failures would be the
     # outage's. Wait it out -- the monitor's hold says when, capped -- then run.
+    # The scheduler holds HEALTH_BUSY meanwhile, so the monitor skips its
+    # beats: this loop looks at the network itself, or the hold would never
+    # see it come back and would last the whole cap.
     waited = 0
-    while alive and MONITOR.net.quiet(time.time()) and waited < netstate.HOLD_MAX_S:
+    while alive and waited < netstate.HOLD_MAX_S and MONITOR.look_network(time.time()):
         if not waited:
             log.info("health: the network is %s; the daily pass waits for it",
                      MONITOR.net.state)

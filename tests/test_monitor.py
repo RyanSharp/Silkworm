@@ -862,3 +862,47 @@ def test_monitor_without_a_network_look_holds_nothing():
         w.t += 60
     check("the outage's failures confirm and open as they always did",
           [o[1] for o in got["opened"]].count("silkworm") == 1, got["opened"])
+
+
+def test_daily_pass_waiting_out_an_outage_sees_it_end():
+    import threading as _th
+    import netstate as N
+    print("\nthe daily pass waits out an outage -- and sees the network come back itself")
+    clock = {"t": _ts(2026, 12, 18, 17, 50)}
+    back = _ts(2026, 12, 18, 18, 5)
+
+    def look():
+        return N._out(N.OFFLINE if clock["t"] < back else N.ONLINE, "gw", "replayed")
+    d = Path(tempfile.mkdtemp())
+    store, ts = H.HealthStore(d / "health.json"), T.TaskStore(d / "tasks.json")
+    mon = M.Monitor(store, ts, lambda: [], None, registry={}, clock=lambda: clock["t"],
+                    net_look=look)
+    mon.tick(clock["t"])
+    clock["t"] += 60
+    mon.tick(clock["t"])
+    check("the outage is on when the pass starts", mon.net.quiet(clock["t"]))
+    busy = _th.Event()
+    busy.set()                      # as _health_scheduler holds it around run_health
+    ran = []
+
+    def sleep(s):
+        clock["t"] += s
+        if not busy.is_set() and not ran:
+            mon.tick(clock["t"])    # the monitor's own loop: skipped while busy
+    fake_health = types.SimpleNamespace(
+        run_all=lambda *a, **k: ran.append(clock["t"]) or [], gh_cli=None, OK="ok")
+    ns = lift("run_health", HEALTH=store, MONITOR=mon,
+              daemons=types.SimpleNamespace(dead=lambda: []),
+              time=types.SimpleNamespace(time=lambda: clock["t"], sleep=sleep),
+              health=fake_health, HEALTH_LOCK=_th.RLock(), task_store=ts,
+              health_probes=types.SimpleNamespace(projects_with_mini=lambda recs: []),
+              project_store=types.SimpleNamespace(all=lambda **k: [], scope_for=None),
+              announce_health=None, recover_health=None,
+              log=types.SimpleNamespace(info=lambda *a: None),
+              operator_tell=lambda text: None, monitor=M, netstate=N)
+    ns["run_health"]()
+    check("it runs once the network is back and the grace is over -- not after the 2h cap",
+          ran and back + N.GRACE_S <= ran[0] <= back + N.GRACE_S + 120,
+          [datetime.fromtimestamp(t).strftime("%H:%M") for t in ran])
+    check("and the monitor told the outage's end on the way", mon.net.last
+          and mon.net.last["end"] >= back, mon.net.last)
