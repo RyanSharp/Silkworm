@@ -1,6 +1,7 @@
 """Make Talk mode's playback-bleed fixtures (tests/test_talk_echo.py).
 
     python3 tests/fixtures/talk_bleed/make_fixtures.py <reply.wav> <voice.wav>
+    python3 tests/fixtures/talk_bleed/make_fixtures.py <voice.wav>   (voice.wav only)
 
 <reply.wav>: a real reply clip from the speech service (Kokoro; any rate,
 mono 16-bit) -- what Silkworm says aloud. <voice.wav>: a real person
@@ -19,7 +20,11 @@ owner's phone did. Deterministic (fixed seed), stdlib only.
 Writes, at 8 kHz mono 16-bit (all the energy detector needs, half the size):
   bleed.wav  the reply as the mic hears it, alone;
   over.wav   the same, with the voice coming in 2.5 s in at a normal
-             close-to-the-phone level (you talking over it).
+             close-to-the-phone level (you talking over it);
+  voice.wav  the whole voice (11 s, its own natural pauses between
+             phrases) at half that level (see voice_only) over the same noise floor, nothing else:
+             a normal-length utterance, for the regression where pausing
+             for breath let the ack cut the rest off.
 """
 
 import array
@@ -114,9 +119,23 @@ def main(reply_path, voice_path):
             over[at + i] += v
     write("bleed.wav", bleed)
     write("over.wav", over)
+    voice_only(voice_path)
+
+
+def voice_only(voice_path):
+    rnd = random.Random(11)
+    voice, r2 = read(voice_path)
+    # Half over.wav's level: the recording's own hiss, at 0.25, sits right
+    # on the pause threshold (0.012), where a phone's noise suppression
+    # would have taken it well under.
+    voice = scale(resample(voice, r2, RATE), 0.12)
+    write("voice.wav", [v + rnd.gauss(0, 0.002) for v in voice])
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    if len(sys.argv) == 2:
+        voice_only(sys.argv[1])
+    elif len(sys.argv) == 3:
+        main(sys.argv[1], sys.argv[2])
+    else:
         sys.exit(__doc__)
-    main(sys.argv[1], sys.argv[2])

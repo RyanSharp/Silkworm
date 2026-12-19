@@ -792,7 +792,8 @@ def voice_report(argv: list) -> int:
     print(f"  utterances {c['utterances']}, heard nothing {c['heardNothing']},"
           f" began while it spoke {c['startsWhileSpeaking']}, talked over it {c['bargeIns']}")
     print(f"  stopped by tap {c['stops']}, sound dropped while it spoke {c['heardWhileSpeaking']},"
-          f" its own voice dropped by the mini {c['echoes']}")
+          f" its own voice dropped by the mini {c['echoes']},"
+          f" went on after a pause {c.get('wentOn', 0)}")
     lv = lambda v: "—" if v is None else f"{v:.4f}"
     bi = s["barge_in"]
     print(f"  mic level while it spoke: p90 {lv(s['bleed_p90'])}, loudest {lv(s['bleed_max'])};"

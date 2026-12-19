@@ -53,6 +53,9 @@ function frames(b64) {
   return out;
 }
 const BLEED = frames(FIX_BLEED), OVER = frames(FIX_OVER);
+// The voice is sent, so its length matters too: each 8 kHz frame held at
+// the call's 48 kHz (every sample six times), a true 20 ms of it.
+const VOICE = frames(FIX_VOICE).map(f => { const g = new Float32Array(960); for (let i = 0; i < 960; i++) g[i] = f[Math.floor(i / 6)]; return g; });
 const rmsOf = f => Math.sqrt(f.reduce((a, v) => a + v * v, 0) / f.length);
 const talks = () => _fetched.filter(f => f.url === "/api/talk");
 const cancels = () => _fetched.filter(f => f.url === "/api/talk-cancel");
@@ -90,6 +93,9 @@ const cancels = () => _fetched.filter(f => f.url === "/api/talk-cancel");
     _talkAnswer = reply(id, going);
     const r = say(0.05, 400); const q = say(0, 800);
     await tick(); await wait(10); await tick();
+    // The first clip waits out the floor you hold after pausing (holdMs):
+    // the room is silent until then, so the clock goes straight there.
+    if (talk.playStart > _audio.ctx.currentTime) _audio.ctx.currentTime = talk.playStart;
     return r.sent + q.sent;
   };
 
@@ -127,19 +133,25 @@ const cancels = () => _fetched.filter(f => f.url === "/api/talk-cancel");
   const body = JSON.parse(talks()[talks().length - 1].opts.body);
   out.spokenSent = body.spoken || null;
   talkCancel(); await tick();
-  // You already talking as a reply begins (the second half of an utterance
-  // cut at its limit, say): what you said is sent, not thrown away.
+  // You already talking as a clip comes due (the second half of an
+  // utterance cut at its limit, say): the clip doesn't sound over you, and
+  // you aren't cut -- what you say is sent whole when you pause.
   _audio.ctx.currentTime += 5;
   for (let i = 0; i < 20; i++) mic(frame(0));
   _talkAnswer = () => ({ok: true, status: 200, body: streamBody([nd({stage: "start", id: "turnCut"})], {at: 1, p: new Promise(() => {})})});
-  const cut0 = talks().length;
+  const cut0 = talks().length, n0 = _audio.sources.length;
   say(0.05, 300);
   const talkingBefore = talk.vad.talking;
   talkEvent({stage: "sentence", text: "Late clip.", audio: "/voice/audio/bbbbbbbb.wav"}, talk.gen);
   await tick(); await wait(5); await tick();
-  const cutF = feed([frame(0.05)]);
-  out.cutAtReply = {talkingBefore, sent: talks().length - cut0, talkingAfter: talk.vad.talking,
-                    wavBytes: talks().length > cut0 ? Buffer.from(JSON.parse(talks()[talks().length - 1].opts.body).audio, "base64").length : 0};
+  feed([frame(0.05)]);
+  const clip = _audio.sources[n0];
+  out.cutAtReply = {talkingBefore, sentWhileTalking: talks().length - cut0, talkingAfter: talk.vad.talking,
+                    clipNeverStarted: !clip, speaking: talkSpeaking()};
+  say(0.05, 1000); say(0, 800);
+  out.cutAtReply.sent = talks().length - cut0;
+  out.cutAtReply.wavMs = talks().length > cut0
+    ? (Buffer.from(JSON.parse(talks()[talks().length - 1].opts.body).audio, "base64").length - 44) / 32 : 0;
   talkStopPlayback(); talkCancel(); await tick();
   _audio.ctx.currentTime += 1;                   // past the tail of that stop
 
@@ -230,6 +242,102 @@ const cancels = () => _fetched.filter(f => f.url === "/api/talk-cancel");
   await talkStart();
   out.noAgc = {barge: talk.barge, why: talk.bargeWhy};
   talkEnd("Call ended");
+
+  // --- 6. the regression: a normal-length utterance, its own pauses, after a reply ---
+  // A real voice (11 s, two pauses of about 1.1 s between phrases), fed
+  // frame by frame in its own time, the bot answering each utterance as it
+  // does (an ack at once, then the reply). Before the fix, the ack for what
+  // came before a pause played as you went on, and the mic was deaf for it
+  // and 400 ms after: the owner's speech came through as single words.
+  delete _store.talkBargeIn;
+  _mic.settings = {echoCancellation: true, noiseSuppression: true, autoGainControl: true};
+  await talkStart();
+  hook();
+  await ask("turnOld");                            // a call that spoke, ended mid-reply...
+  _audio.ctx.currentTime += 2;
+  talkEnd("Call ended");
+  await talkStart();                               // ...and the next: a new clock, from 0
+  hook();
+  // Nothing the last call said reads as sounding now.
+  out.freshSpoken = talkSpoken(0.5);
+  await ask("turnPrev");                           // a reply first: it plays, and ends
+  _audio.ctx.currentTime = talk.playEnd + 1;       // past its tail
+  for (let i = 0; i < 10; i++) { _audio.ctx.currentTime += 0.02; mic(frame(0)); }
+  let n = 0, finish = null;
+  const answer = () => { const id = "turnW" + (++n); return {ok: true, status: 200, body: streamBody([
+    nd({stage: "start", id}), nd({stage: "stt", text: "part " + n}),
+    nd({stage: "ack", text: "On it.", audio: "/voice/audio/aaaaaaaa.wav"}),
+    nd({stage: "sentence", text: "Yes, the Fathom update was approved this morning,", audio: "/voice/audio/bbbbbbbb.wav"}),
+    nd({stage: "sentence", text: "and it went live on the App Store at nine.", audio: "/voice/audio/cccccccc.wav"}),
+    nd({stage: "done", timings: {}})], {at: 4, p: new Promise(r => { finish = r; })})}; };
+  _talkAnswer = answer;
+  const w0 = talks().length, c0w = cancels().length, s0 = _audio.sources.length, d0 = talk.counts.heardWhileSpeaking;
+  const on = talk.vad.opts.on, run = [];
+  let missed = 0, pend = 0, loud = 0, mutedWhileTalking = 0, soundedOverYou = 0;
+  const step = async f => {
+    _audio.ctx.currentTime += 0.02;
+    mic(f);
+    if (talk.vad.talking && talkPlaying()) soundedOverYou++;
+    if (talk.vad.talking && talkMuted()) mutedWhileTalking++;
+    // A loud frame is caught if an utterance holds it, or it is one of the
+    // run that starts one (the pre-roll keeps those).
+    const isLoud = rmsOf(f) > on;
+    if (isLoud) loud++;
+    if (talk.vad.talking) pend = 0;                 // the loud run that started it: in the pre-roll
+    else if (isLoud) pend++;
+    else { missed += pend; pend = 0; }
+    await tick(2);                                   // the bot's lines and clips arrive in their own time
+  };
+  for (const f of VOICE) await step(f);
+  for (let i = 0; i < 100; i++) await step(frame(0));   // then 2 s of quiet: it answers
+  missed += pend;
+  if (finish) finish();
+  await wait(10); await tick();
+  // Each utterance's length, in ms (16 kHz, 16-bit).
+  const sentW = talks().slice(w0).map(t => Math.round((Buffer.from(JSON.parse(t.opts.body).audio, "base64").length - 44) / 32));
+  const played = _audio.sources.slice(s0);
+  out.whole = {sent: sentW.length, wavMs: sentW, totalMs: sentW.reduce((a, b) => a + b, 0), fixtureMs: VOICE.length * 20,
+               loud, missed, mutedWhileTalking, soundedOverYou, dropped: talk.counts.heardWhileSpeaking - d0,
+               wentOn: talk.counts.wentOn, cancels: cancels().slice(c0w).map(c => JSON.parse(c.opts.body).id),
+               spoken: talks().slice(w0).map(t => JSON.parse(t.opts.body).spoken),
+               lastPlays: played.filter(p => !p.stopped).length, speakingAfter: talkSpeaking()};
+  // ...and its reply, heard back in the mic, still starts nothing (half-duplex).
+  _audio.ctx.currentTime = Math.max(_audio.ctx.currentTime, talk.playStart);
+  const echoW = feed(BLEED);
+  _audio.ctx.currentTime = talk.playEnd + 0.1;
+  const tailW = say(0.1, 200);
+  out.wholeEcho = Object.assign(echoW, {tail: tailW, muted: talkMuted()});
+  talkCancel(); talkStopPlayback(); await tick();
+
+  // --- 7. going on after the first half reached the thread: only the rest is sent ---
+  _audio.ctx.currentTime = talk.playEnd + 2;
+  for (let i = 0; i < 10; i++) { _audio.ctx.currentTime += 0.02; mic(frame(0)); }
+  _talkAnswer = () => ({ok: true, status: 200, body: streamBody([
+    nd({stage: "start", id: "turnS1"}), nd({stage: "stt", text: "check the build"}),
+    nd({stage: "ack", text: "On it.", audio: "/voice/audio/aaaaaaaa.wav"}),
+    nd({stage: "sent", key: "D1:1.0", ref: "1.1"})], {at: 4, p: new Promise(() => {})})});
+  const s7 = talks().length;
+  say(0.05, 400); say(0, 760);                     // ended, and inside the floor
+  await tick(); await wait(5); await tick();
+  _talkAnswer = () => ({ok: true, status: 200, body: streamBody([nd({stage: "start", id: "turnS2"})], {at: 1, p: new Promise(() => {})})});
+  say(0.05, 400); say(0, 800);
+  const ms7 = talks().slice(s7).map(t => Math.round((Buffer.from(JSON.parse(t.opts.body).audio, "base64").length - 44) / 2
+                                                    * _audio.ctx.sampleRate / 16000 / 960) * 20);
+  out.delivered = {sent: ms7.length, ms: ms7, cancels: cancels().slice(-1).map(c => JSON.parse(c.opts.body).id)};
+  // ...nor one the mini took for its own voice (an "echo", its stream still open).
+  talkCancel(); await tick();
+  _audio.ctx.currentTime += 3;
+  for (let i = 0; i < 10; i++) { _audio.ctx.currentTime += 0.02; mic(frame(0)); }
+  _talkAnswer = () => ({ok: true, status: 200, body: streamBody([
+    nd({stage: "start", id: "turnE1"}), nd({stage: "echo", text: "approved this morning"})], {at: 2, p: new Promise(() => {})})});
+  const s8 = talks().length;
+  say(0.05, 400); say(0, 760);
+  await tick(); await wait(5); await tick();
+  _talkAnswer = () => ({ok: true, status: 200, body: streamBody([nd({stage: "start", id: "turnE2"})], {at: 1, p: new Promise(() => {})})});
+  say(0.05, 400); say(0, 800);
+  out.echoCarry = talks().slice(s8).map(t => Math.round((Buffer.from(JSON.parse(t.opts.body).audio, "base64").length - 44) / 2
+                                                         * _audio.ctx.sampleRate / 16000 / 960) * 20);
+  talkEnd("Call ended");
   console.log(JSON.stringify(out));
 })();
 """
@@ -243,7 +351,8 @@ def _run():
         return None
     js = re.search(r"<script>(.*?)</script>", V.PAGE, re.S).group(1)
     f = Path(tempfile.mkdtemp()) / "talkecho.js"
-    fix = f"const FIX_BLEED = {json.dumps(_pcm_b64('bleed.wav'))}, FIX_OVER = {json.dumps(_pcm_b64('over.wav'))};\n"
+    fix = (f"const FIX_BLEED = {json.dumps(_pcm_b64('bleed.wav'))}, FIX_OVER = {json.dumps(_pcm_b64('over.wav'))}, "
+           f"FIX_VOICE = {json.dumps(_pcm_b64('voice.wav'))};\n")
     f.write_text(TT.PRELUDE + fix + js + DRIVE)
     r = _sp.run([node, str(f)], capture_output=True, text=True, timeout=120)
     if r.returncode != 0 or not r.stdout.strip():
@@ -295,8 +404,11 @@ def test_half_duplex_by_default():
     check("a reply that ended before you began isn't sent as what the mic may have heard "
           "(you repeating its words is you)", o.get("spokenSent") == [], o.get("spokenSent"))
     c = o["cutAtReply"]
-    check("you already talking as a reply begins: what you said is sent, not thrown away",
-          c["talkingBefore"] and c["sent"] == 1 and not c["talkingAfter"] and c["wavBytes"] > 44, c)
+    check("you already talking as a clip comes due: it doesn't sound over you, and you aren't cut",
+          c["talkingBefore"] and c["talkingAfter"] and c["clipNeverStarted"] and not c["speaking"]
+          and c["sentWhileTalking"] == 0, c)
+    check("what you said is sent whole when you pause (300 ms, the clip, then 1 s more)",
+          c["sent"] == 1 and c["wavMs"] >= 1300, c)
 
 
 def test_tap_to_interrupt():
@@ -346,8 +458,11 @@ def test_opt_in_barge_in_with_recorded_bleed():
     check("you talking over it, 2.5 s in: it stops and cancels the turn",
           v["heard"] and v["stopped"] and v["bargeIns"] == 1 and v["cancelled"] == "turnG", v)
     check("and only once you speak, not on its own sound before", v["firstStartAt"] >= 125, v["firstStartAt"])
-    check("what you said goes with the line that was sounding as you began",
-          o["bargeSpoken"] and o["bargeSpoken"][-1] == "and it went live on the App Store at nine.", o["bargeSpoken"])
+    # 2.5 s in, the first sentence (0.5-4.5 s) is sounding; the second never
+    # did (stopped before its turn), so it isn't something the mic heard.
+    check("what you said goes with the line that was sounding as you began, not one that never sounded",
+          o["bargeSpoken"] and o["bargeSpoken"][-1] == "Yes, the Fathom update was approved this morning,"
+          and "and it went live on the App Store at nine." not in o["bargeSpoken"], o["bargeSpoken"])
     g = o["gap"]
     check("a clip slow to arrive: the silence before it starts nothing, nor does its bleed after",
           not g["silence"]["heard"] and not g["heard"] and g["cancels"] == 0 and g["silence"]["cancels"] == 0, g)
@@ -372,3 +487,34 @@ def test_stop_markup():
     check("the talk-over setting in the overlay", 'id="tkbarge"' in V.PAGE and "talkSetBarge(this.checked)" in V.PAGE)
     check("its CSS uses the page's tokens (no raw colours)",
           not re.search(r"\.tkstop[^{]*\{[^}]*#[0-9a-fA-F]{3,6}", V.PAGE))
+
+
+def test_whole_utterance_after_a_reply():
+    print("\nTalk: a normal-length utterance after a reply, pausing for breath, is captured whole "
+          "(the regression after 619e484); its reply heard back still starts nothing")
+    o = _out()
+    if o is None:
+        return
+    w = o["whole"]
+    check("every loud frame of it was heard: none fell in a deaf spell", w["missed"] == 0 and w["loud"] > 200, w)
+    check("the mic was never muted while you talked, nor anything sounding over you",
+          w["mutedWhileTalking"] == 0 and w["soundedOverYou"] == 0 and w["dropped"] == 0, w)
+    check("going on after each pause: the turn before it gave way, its ack unheard",
+          w["wentOn"] == 2 and w["cancels"] == ["turnW1", "turnW2"], w)
+    check("and as the bot hadn't sent the words before the pause (a turn cancelled then sends "
+          "nothing), they went again with the rest: the last utterance holds all of it",
+          w["sent"] == 3 and w["wavMs"][-1] >= w["fixtureMs"] - 1500, w)
+    d = o["delivered"]
+    check("once the bot has sent the first half into the thread, going on sends only the rest",
+          d["sent"] == 2 and d["cancels"] == ["turnS1"] and d["ms"][1] < 1200, d)
+    check("nor does it carry what the mini took for its own voice into what you say next",
+          len(o["echoCarry"]) == 2 and o["echoCarry"][1] < 1200, o["echoCarry"])
+    check("nothing was sounding as you spoke, so the bot can't take you for its own voice",
+          all(sp == [] for sp in w["spoken"]), w["spoken"])
+    check("and a new call doesn't carry the last call's lines (its clock starts again at 0)",
+          o["freshSpoken"] == [], o["freshSpoken"])
+    check("the last part's ack and reply play, once you have stopped", w["lastPlays"] >= 2 and w["speakingAfter"], w)
+    e = o["wholeEcho"]
+    check("that reply in the mic (its recorded bleed): no utterance starts, nothing is sent",
+          not e["heard"] and e["sent"] == 0 and e["cancels"] == 0, e)
+    check("nor just after it ends (the tail)", e["muted"] and not e["tail"]["heard"] and e["tail"]["sent"] == 0, e)

@@ -14,6 +14,37 @@ then tap **debug** at the top right. Or open
 `…/?thread=<operator thread>&talk=1&talkdebug=1`. The overlay stays open next
 time until you tap **debug** again.
 
+## What changed on 2026-12-19: going on after a pause
+
+After the echo fix (619e484) Talk caught only a word or two of what you
+said. Pausing for breath ended the utterance, the quick "On it" for that
+part played at once, and the mic was deaf while it played and for 400 ms
+after: the rest of your sentence was thrown away. Now:
+
+- After you pause, the floor stays yours for **1 s** more (the overlay's
+  **Wait for more after you pause (ms)**). Nothing plays then and the mic
+  stays live. If you go on, the half before the pause gives way: its "On
+  it" is never heard, and if the mini hadn't yet put its words in the
+  thread they are sent again with the rest, as one message. Counted as
+  **went on after a pause (ack skipped)**. Rarely, if the mini posted the
+  first half a moment before the phone heard so, it shows in the thread
+  twice (once alone, once with the rest): a duplicate rather than a loss. (After a minute-long utterance cut
+  at the limit, going on is sent after it instead, as before.)
+- While you are talking nothing plays at all, and you are never cut off.
+- The "On it" is heard about 1 s later than before, after you have stopped.
+- The lines it sends the mini as "what might be its own voice" are only the
+  ones that actually sounded, from this call. A new call used to carry the
+  last call's lines, which could get your words dropped as an echo.
+
+The echo protection is unchanged once it does speak: while a reply plays,
+and 400 ms after, the mic is deaf (step 3).
+
+- [ ] Say a long sentence with a breath in the middle ("Check the trader
+      health, … and then tell me whether Fathom is live"). The whole of it
+      should show as what you said, and the answer should cover both halves.
+- [ ] If it still cuts you off, raise **Wait for more after you pause** a
+      little (1500) and note it in the report.
+
 ## 1. Microphone permission
 
 - [ ] Tap **Start**. Did iOS ask for the microphone? Allow it.

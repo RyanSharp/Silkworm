@@ -126,8 +126,10 @@ function nd(...evs) { return evs.map(e => JSON.stringify(e) + "\n").join(""); }
   out.counts1 = Object.assign({}, talk.counts);
   out.lastDrawn = _el("tkdbinfo").innerHTML;
 
-  // --- you, while its reply still plays (the fake clock hasn't moved):
-  // half-duplex drops it, counted, and sends nothing ---
+  // --- you, while its reply still plays (its first clip waited out the
+  // floor you held after pausing, TALK_VAD.holdMs; the clock is put inside
+  // it): half-duplex drops it, counted, and sends nothing ---
+  _audio.ctx.currentTime = talk.playStart + 0.1;
   const talks0 = _fetched.filter(f => f.url === "/api/talk").length;
   say(0.1, 200); say(0, 800);
   await tick();
@@ -151,6 +153,7 @@ function nd(...evs) { return evs.map(e => JSON.stringify(e) + "\n").join(""); }
     nd({stage: "sentence", text: "late", audio: "/voice/audio/bbbbbbbb.wav"})], gate)});
   say(0.1, 200); say(0, 800);
   await tick();
+  _audio.ctx.currentTime += 1.1;                  // past the floor after your pause: not "going on"
   say(0.2, 100);                                  // you again, over it
   release(); await tick(); await wait(10); await tick();
   out.counts3 = Object.assign({}, talk.counts);
@@ -313,7 +316,7 @@ def test_talk_turn_records():
           "mini: first reply audio" in o["lastDrawn"] and "2500 ms" in o["lastDrawn"]
           and "&lt;b&gt;running" in o["lastDrawn"] and "<b>running" not in o["lastDrawn"], o["lastDrawn"][-600:])
     check("counted", o["counts1"] == {"utterances": 1, "heardNothing": 0, "bargeIns": 0, "startsWhileSpeaking": 0,
-                                      "stops": 0, "echoes": 0, "heardWhileSpeaking": 0}, o["counts1"])
+                                      "stops": 0, "echoes": 0, "heardWhileSpeaking": 0, "wentOn": 0}, o["counts1"])
     d = o["duringReply"]
     check("speech while the reply still plays is dropped, not sent, and counted (half-duplex)",
           d["sent"] == 0 and d["counts"]["heardWhileSpeaking"] >= 1 and d["counts"]["utterances"] == 1, d)
@@ -384,7 +387,7 @@ def test_talk_report_summary():
     check("turns and outcomes", s["turns"] == 5 and s["answered"] == 3
           and s["outcomes"] == {"answered": 3, "heard nothing": 1, "talked over": 1}, s)
     check("counts summed", s["counts"] == {"utterances": 5, "heardNothing": 1, "startsWhileSpeaking": 0,
-                                           "bargeIns": 2, "stops": 0, "echoes": 0, "heardWhileSpeaking": 0},
+                                           "bargeIns": 2, "stops": 0, "echoes": 0, "heardWhileSpeaking": 0, "wentOn": 0},
           s["counts"])
     b = voice.summarize_talk_reports([_report(bleed={"p90": 0.02, "max": 0.1}, bargeIn={"on": False, "blocked": ""}),
                                       _report(bleed={"p90": 0.04, "max": 0.3}, bargeIn={"on": True, "blocked": ""},

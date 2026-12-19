@@ -699,7 +699,7 @@ def summarize_talk_reports(reports: list) -> dict:
     reports = [r for r in reports if isinstance(r, dict)]
     turns, rtt = [], []
     counts = {"utterances": 0, "heardNothing": 0, "startsWhileSpeaking": 0, "bargeIns": 0,
-              "stops": 0, "echoes": 0, "heardWhileSpeaking": 0}
+              "stops": 0, "echoes": 0, "heardWhileSpeaking": 0, "wentOn": 0}
     routes, phones = set(), set()
     bleed_p90, bleed_max, barge = [], [], {"on": 0, "blocked": []}
     for r in reports:

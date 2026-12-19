@@ -432,6 +432,7 @@ function nd(...evs) { return evs.map(e => JSON.stringify(e) + "\n").join(""); }
   await tick();
   out.capPauseCut = talk.vad.capped && !talk.vad.talking;
   for (let i = 0; i < Math.ceil(TALK_VAD.endMs / 20) + 10; i++) mic2(frame(0));
+  _audio.ctx.currentTime += 2;                      // a real pause: past the floor it leaves you (holdMs)
   _talkAnswer = () => ({ok: true, status: 200, body: streamBody([nd({stage: "start", id: "turnP2"})], {at: 1, p: new Promise(() => {})})});
   for (let i = 0; i < 15; i++) mic2(frame(0.05)); for (let i = 0; i < 40; i++) mic2(frame(0));
   await tick();
@@ -661,8 +662,10 @@ def test_talk_reply_plays_in_order():
     check("what was heard shows as soon as it is",
           "tku:Has the Fathom update been approved?" in o["heard"], o["heard"])
     played = o["played"]
+    # The first waits out the floor you hold after pausing (TALK_VAD.holdMs,
+    # 1 s; the fake clock stands at 0), then each follows the last.
     check("ack, then each sentence: in order, each after the last, though the ack's "
-          "clip arrived last", [p["at"] for p in played] == [0.02, 0.52, 1.52], played)
+          "clip arrived last", [p["at"] for p in played] == [1.0, 1.5, 2.5], played)
     check("the reply's sentences read as one bubble",
           "tks:Yes, it was approved. It went live on Monday." in o["said"], o["said"])
     check("bubbles are drawn escaped", "Has the Fathom update been approved?" in o["log"]

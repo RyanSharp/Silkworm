@@ -7208,6 +7208,11 @@ const TALK_VAD = {
   speakingBoost: 2.5,  // while Silkworm speaks, its own voice leaks past echo cancellation
   maxMs: 55000,        // an utterance is cut here (the bot takes at most 60 s)
   tailMs: 400,         // half-duplex: still deaf this long after the reply's last sound
+  // After you pause (endMs), the floor is still yours this much longer: no
+  // clip (the ack, a reply) starts and the mic stays live, so going on after
+  // a breath is heard, not cut off by its own ack and the deaf time after it.
+  // While you are talking nothing plays at all. (talkHolding)
+  holdMs: 1000,
   // Opt-in voice barge-in only, while it speaks: what the mic hears of the
   // reply (its bleed) over the last bleedMs is measured, and only sound
   // bargeMargin times louder than its loud end (the 90th percentile) for
@@ -7227,7 +7232,7 @@ const TALK_HIDDEN_NOTE = "Call ended: the phone stops the microphone when the da
 const TALK_TUNE = {
   on: [0.002, 0.2], off: [0.001, 0.2], startFrames: [1, 10],
   preRollMs: [0, 1000], endMs: [300, 2000], speakingBoost: [1, 6],
-  tailMs: [0, 1500], bargeMargin: [1.5, 10],
+  tailMs: [0, 1500], bargeMargin: [1.5, 10], holdMs: [0, 3000],
 };
 // How the call asks iOS to route sound (navigator.audioSession.type):
 // play-and-record is the default; the others are there to compare speaker
@@ -7349,9 +7354,6 @@ function makeVad(frameMs, opts) {
       return "end";
     },
     take() { const c = chunks; chunks = []; return c; },
-    // Ends the utterance under way now, its frames kept for take().
-    cut() { if (!talking) return false; talking = false; loud = 0; quietMs = 0; capped = false; return true; },
-
     reset() { talking = false; loud = 0; quietMs = 0; heardMs = 0; pre = []; chunks = []; capped = false; sinceCut = 0; bleed = []; hushLoud = 0; },
     // Half-duplex, while it speaks: the frame is measured (the meter, the
     // report's bleed) and thrown away, with anything heard so far. True if
@@ -7432,6 +7434,13 @@ const talk = {open: false, key: "", inCall: false, ctx: null, stream: null, node
               // barge: voice barge-in on for this call (wanted, and the mic
               // allows it); bargeWhy: why not, if wanted. spokenLog: what was
               // played aloud, sent with each utterance (talkSpoken).
+              // floorUntil: the ctx's clock until which you hold the floor
+              // after a pause (TALK_VAD.holdMs); playStart: when what is
+              // scheduled starts sounding (a clip may wait for the floor).
+              // lastUtt: the last utterance sent (its frames, for going on);
+              // carry: frames to send ahead of the one under way (talkHeardEnd);
+              // floorWait: clips waiting for you to stop talking (talkFloorFree).
+              floorUntil: -Infinity, playStart: 0, lastUtt: null, carry: null, floorWait: [],
               heardUntil: -Infinity, barge: false, bargeWhy: "", spokenLog: [], bleed: [], uttAt: 0,
               lines: [], state: "", bad: false, reply: null, mark: null, times: "",
               // The debug overlay (talkDebug): each turn as the phone saw it,
@@ -7440,7 +7449,7 @@ const talk = {open: false, key: "", inCall: false, ctx: null, stream: null, node
               env: {}, micAsks: 0, meterAt: 0, rtt: []};
 function talkNewCounts() {
   return {utterances: 0, heardNothing: 0, bargeIns: 0, startsWhileSpeaking: 0,
-          stops: 0, echoes: 0, heardWhileSpeaking: 0};
+          stops: 0, echoes: 0, heardWhileSpeaking: 0, wentOn: 0};
 }
 function talkIsOpen() { return talk.open; }
 function talkSay(cls, text) {
@@ -7514,11 +7523,28 @@ function closeTalk() {
 // Speaking: a clip playing, or one still on its way (the gap between two
 // clips is still the reply, and talking into it is barging in).
 function talkSpeaking() { return !!(talk.ctx && (talk.ctx.currentTime < talk.playEnd || talk.pending > 0)); }
-// A clip actually sounding (not just one on its way).
-function talkPlaying() { return !!(talk.ctx && talk.ctx.currentTime < talk.playEnd); }
+// A clip actually sounding (not one on its way, nor one waiting for the floor).
+function talkPlaying() { return !!(talk.ctx && talk.ctx.currentTime >= talk.playStart && talk.ctx.currentTime < talk.playEnd); }
+// You hold the floor: talking, or within holdMs of pausing. Nothing plays
+// then (talkQueue waits for it to pass; talkFrame stops a clip that would
+// sound over you), so the mic hears only you: it is never muted then.
+function talkHolding() {
+  if (!talk.ctx || !talk.vad) return false;
+  return talk.vad.talking || talk.ctx.currentTime < talk.floorUntil;
+}
+// Resolves once you aren't talking: a clip never starts over you (the turn
+// of an utterance cut at maxMs goes on coming as you go on). talkFrame lets
+// them go; a cancel or hang-up does too (their gen check drops them).
+function talkFloorFree() {
+  if (!(talk.vad && talk.vad.talking)) return Promise.resolve();
+  return new Promise(r => talk.floorWait.push(r));
+}
+function talkFloorRelease() { const w = talk.floorWait; talk.floorWait = []; w.forEach(r => r()); }
 // Half-duplex's deafness: speaking, or within tailMs of the last sound (the
-// room's echo of it, and audio still in the phone's output buffer).
+// room's echo of it, and audio still in the phone's output buffer) -- but
+// never while you hold the floor: your speech is not cut.
 function talkMuted() {
+  if (talkHolding()) return false;
   if (talkSpeaking()) return true;
   if (!talk.ctx) return false;
   const tail = (talk.vad ? talk.vad.opts.tailMs : TALK_VAD.tailMs) / 1000;
@@ -7528,7 +7554,13 @@ function talkStopPlayback() {
   for (const s of talk.playing) { try { s.stop(); } catch (e) { /* ended already */ } }
   // What was playing stops now: the tail counts from here.
   if (talk.ctx && talk.playEnd > talk.ctx.currentTime) talk.heardUntil = talk.ctx.currentTime;
-  talk.playing = []; talk.playEnd = 0;
+  // ...and what it was to say: a line that never sounded (one waiting out
+  // your floor) isn't something the mic can have heard (talkSpoken).
+  if (talk.ctx) {
+    const now = talk.ctx.currentTime;
+    talk.spokenLog = talk.spokenLog.filter(x => x.start < now).map(x => x.end > now ? Object.assign({}, x, {end: now}) : x);
+  }
+  talk.playing = []; talk.playEnd = 0; talk.playStart = 0;
 }
 // What the mic may have heard of the reply in an utterance begun at `from`
 // (the AudioContext's clock): the lines still sounding then, allowing for
@@ -7554,12 +7586,15 @@ function talkQueue(audio, gen, kind, text) {
   const got = fetch(url).then(r => r.ok ? r.arrayBuffer() : Promise.reject(new Error("clip " + r.status)))
     .then(b => ctx.decodeAudioData(b));
   const done = () => { if (gen === talk.gen) talk.pending = Math.max(0, talk.pending - 1); };
-  talk.chain = talk.chain.then(() => got).then(buf => {
-    done();
+  talk.chain = talk.chain.then(() => got).then(buf => { done(); return talkFloorFree().then(() => buf); }).then(buf => {
     if (gen !== talk.gen || !talk.inCall || ctx !== talk.ctx) return;
     const src = ctx.createBufferSource();
     src.buffer = buf; src.connect(ctx.destination);
-    const at = Math.max(ctx.currentTime + 0.02, talk.playEnd);
+    // Not over you: after the floor you hold since your pause (holdMs).
+    const at = Math.max(ctx.currentTime + 0.02, talk.playEnd, talk.floorUntil);
+    // Due within 50 ms counts as sounding now; later (waiting for the
+    // floor) it isn't, so the mic is live until it does.
+    if (talk.playEnd <= ctx.currentTime) talk.playStart = at - ctx.currentTime > 0.05 ? at : ctx.currentTime;
     src.start(at);
     talk.playEnd = at + buf.duration;
     talk.heardUntil = Math.max(talk.heardUntil, talk.playEnd);
@@ -7600,6 +7635,8 @@ function talkCancel() {
   talk.follow = [];
   // The cancelled turn's clips no longer hold up the next turn's.
   talk.chain = Promise.resolve();
+  talkFloorRelease();
+  talk.carry = null;
   if (id) talkCancelId(id);
   if (talk.controller && id) { try { talk.controller.abort(); } catch (e) { /* gone */ } }
   talk.controller = null;
@@ -7631,6 +7668,8 @@ function talkEvent(ev, gen) {
   if (m && st === "stt") m.heard = ev.text || "";
   if (m && st === "sentence") m.said = (m.said ? m.said + " " : "") + (ev.text || "");
   if (st === "start") talk.turnId = String(ev.id || "");
+  // The bot sent what you said into the thread: going on won't resend it.
+  else if (st === "sent") { if (m) m.delivered = true; }
   else if (st === "stt") talkSay("tku", ev.text || "(nothing heard)");
   else if (st === "echo") {
     // The bot heard its own voice back and dropped it: never your words.
@@ -7706,13 +7745,18 @@ async function talkSend(wav, info, follows) {
 // One frame of the microphone, from the worklet.
 function talkFrame(samples) {
   if (!talk.inCall || !talk.vad) return;
+  // You are talking: nothing sounds over you. (Only a clip of a turn kept
+  // across an utterance cut at maxMs can be due now; its words are still
+  // shown, its sound stops.)
+  if (talk.vad.talking && talk.playing.length) talkStopPlayback();
+  const holding = talkHolding();
   const playing = talkPlaying();
-  const speaking = talkSpeaking();
+  const speaking = talkSpeaking() && !holding;
   if (talkMuted() && !(talk.barge && speaking)) {
     // While it speaks, and just after, the mic isn't listened to; what it
     // hears is measured and dropped. (With barge-in on, the tail after its
-    // last sound is deaf too.)
-    if (talk.vad.talking && talk.vad.cut()) talkHeardEnd();   // what you were saying as it began: sent, not lost
+    // last sound is deaf too.) Never while you hold the floor (talkHolding):
+    // an utterance under way is never cut by a reply.
     if (talk.vad.hush(samples)) talk.counts.heardWhileSpeaking++;
     if (playing) talkNoteBleed(talk.vad.level);
     talkFrameDrawn();
@@ -7729,7 +7773,26 @@ function talkFrame(samples) {
     const o = talk.vad.opts, run = (playing && talk.barge ? Math.max(o.startFrames, o.bargeFrames) : o.startFrames);
     talk.uttAt = talk.ctx.currentTime - run * TALK_FRAME_MS / 1000;
     if (talk.vad.startedSpeaking) talk.counts.startsWhileSpeaking++;
-    if (talkSpeaking() || ((talk.controller || talk.turnId) && !capped)) {
+    if (holding && talk.ctx.currentTime < talk.floorUntil && !capped && (talk.controller || talk.turnId)
+        && (talk.follow.length || (talk.lastUtt && talk.lastUtt.capped))) {
+      // Going on after an utterance cut at maxMs (or a chain of them): one
+      // more of it, sent after the rest (talkSend's follows), cancelling
+      // nothing -- not a minute of audio sent again.
+      talk.afterCap = true;
+    } else if (holding && talk.ctx.currentTime < talk.floorUntil && !capped && (talk.controller || talk.turnId)) {
+      // Going on after a breath: the turn for what came before the pause
+      // gives way to this one, its ack unheard. Not a talk-over: it never
+      // spoke. Words not yet in the thread (the bot hadn't sent them: a turn
+      // cancelled before then sends nothing) go again, ahead of these.
+      talk.counts.wentOn++;
+      // (Not one the mini took for its own voice: that is never sent.)
+      const prev = talk.mark && !talk.mark.delivered && !(talk.mark.ev && talk.mark.ev.echo !== undefined) && talk.lastUtt;
+      talkFinish(talk.mark, "went on");
+      talkStopPlayback();
+      talk.heardUntil = -Infinity;
+      talkCancel();
+      talk.carry = prev || null;
+    } else if (talkSpeaking() || ((talk.controller || talk.turnId) && !capped)) {
       talk.counts.bargeIns++;
       talkFinish(talk.mark, "talked over");
       talkStopPlayback();
@@ -7742,14 +7805,38 @@ function talkFrame(samples) {
   } else if (heard === "end") talkHeardEnd();
   talkFrameDrawn();
 }
-// The utterance just ended (or cut), to the bot.
+// The utterance just ended, to the bot -- after what it went on from, if
+// that never reached the thread (talk.carry): one message, all of it.
 function talkHeardEnd() {
-  const startedSpeaking = talk.vad.startedSpeaking, chunks = talk.vad.take(), rate = talk.ctx.sampleRate;
+  const startedSpeaking = talk.vad.startedSpeaking, rate = talk.ctx.sampleRate;
+  let chunks = talk.vad.take();
+  const carry = talk.carry;
+  talk.carry = null;
   if (!chunks.length) return;
-  const utterMs = Math.round(chunks.reduce((a, c) => a + c.length, 0) / rate * 1000);
-  talkSend(wav16k(chunks, rate), {utterMs, startedSpeaking, endMs: talk.vad.opts.endMs, uttAt: talk.uttAt}, talk.afterCap);
+  // The floor stays yours a little longer (holdMs): going on is heard.
+  talk.floorUntil = talk.ctx.currentTime + talk.vad.opts.holdMs / 1000;
+  const ms = cs => Math.round(cs.reduce((a, c) => a + c.length, 0) / rate * 1000);
+  let uttAt = talk.uttAt;
+  if (carry && carry.rate === rate) {
+    if (ms(carry.chunks) + ms(chunks) <= talk.vad.opts.maxMs) {
+      // A breath of quiet between them, for the transcriber.
+      const gap = new Float32Array(Math.round(rate * 0.25));
+      chunks = carry.chunks.concat([gap], chunks);
+      uttAt = Math.min(uttAt, carry.uttAt);
+    } else {
+      // Too long for one message (the bot takes at most 60 s): the earlier
+      // goes first, this after it (as an utterance cut at maxMs would).
+      talk.lastUtt = carry;
+      talkSend(wav16k(carry.chunks, rate), {utterMs: ms(carry.chunks), startedSpeaking: false,
+               endMs: talk.vad.opts.endMs, uttAt: carry.uttAt}, false);
+      talk.afterCap = true;
+    }
+  }
+  talk.lastUtt = {chunks, rate, uttAt, capped: talk.vad.capped};
+  talkSend(wav16k(chunks, rate), {utterMs: ms(chunks), startedSpeaking, endMs: talk.vad.opts.endMs, uttAt}, talk.afterCap);
 }
 function talkFrameDrawn() {
+  if (talk.floorWait.length && !(talk.vad && talk.vad.talking)) talkFloorRelease();
   // The overlay's meter, ten times a second at most.
   if (talk.debug && performance.now() - talk.meterAt > 100) { talk.meterAt = performance.now(); drawTalkMeter(); }
   const orb = document.getElementById("tkorb");
@@ -7828,7 +7915,11 @@ async function talkStart() {
     talkNoteEnv(ctx, stream, route);
     talk.bargeWhy = talkBargeWanted() ? talkBargeBlocked((talk.env || {}).mic) : "";
     talk.barge = talkBargeWanted() && !talk.bargeWhy;
-    talk.heardUntil = -Infinity; talk.bleed = [];
+    // A new call has a new clock, starting at 0: what an earlier call played
+    // (its times on the old clock) would read as sounding now, and real
+    // speech that shares its words be dropped as an echo (talkSpoken).
+    talk.heardUntil = -Infinity; talk.floorUntil = -Infinity; talk.bleed = [];
+    talk.spokenLog = []; talk.playStart = 0;
     await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([TALK_WORKLET], {type: "text/javascript"})));
     if (talk.ctx !== ctx) { stream.getTracks().forEach(t => t.stop()); return; }   // ended meanwhile
     const frame = Math.round(ctx.sampleRate * TALK_FRAME_MS / 1000);
@@ -7850,6 +7941,7 @@ async function talkStart() {
 }
 function talkEnd(why) {
   talk.inCall = false;
+  talk.floorUntil = -Infinity; talk.carry = null; talk.lastUtt = null;
   talk.barge = false;
   talkStopPlayback();
   talkCancel();
@@ -7905,6 +7997,7 @@ const TALK_TUNE_LABEL = {
   preRollMs: ["Kept from before (ms)", 50], endMs: ["Quiet that ends it (ms)", 50],
   speakingBoost: ["× louder while it speaks", 0.1],
   tailMs: ["Deaf after it speaks (ms)", 50], bargeMargin: ["Talk-over: × its own bleed", 0.1],
+  holdMs: ["Wait for more after you pause (ms)", 50],
 };
 // The meter's scale: RMS 0.001 at the left, 0.3 at the right, logarithmic,
 // as loudness is heard.
@@ -8018,6 +8111,7 @@ function drawTalkDebug() {
     ["interrupt by", talk.barge ? "voice or Stop" : talk.bargeWhy ? "Stop (voice off: " + talk.bargeWhy + ")" : "Stop (voice off)"],
     ["stopped by tap", String(c.stops)],
     ["heard while it spoke (dropped)", String(c.heardWhileSpeaking)],
+    ["went on after a pause (ack skipped)", String(c.wentOn || 0)],
     ["its own voice, dropped by the mini", String(c.echoes)],
     ["mic level while it spoke (median / p90 / max)", (b => b ? `${b.median} / ${b.p90} / ${b.max}` : "—")(talkBleedStats())],
   ];
