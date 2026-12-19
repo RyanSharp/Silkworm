@@ -956,3 +956,95 @@ def test_a_landing_outcome_is_dated():
     check("record_landing: the outcome carries when it happened", at >= before, str(at))
     check("and `at` survives compaction (it lives inside result.landing)",
           "landing" in T.RESULT_KEEPS)
+
+
+def test_boot_waits_for_the_network_instead_of_crash_looping():
+    import netstate as N
+    import socket as _s
+    import urllib.error as _u
+    print("\nboot on 2026-12-18 at 18:00: Slack unreachable because the router was")
+    gai = _u.URLError(_s.gaierror(8, "nodename nor servname provided, or not known"))
+    slept, said = [], []
+    net = [N._out(N.OFFLINE, "192.168.254.254", "no address answered")] * 3 + \
+          [N._out(N.ONLINE, "192.168.254.254", "back")]
+
+    class Client:
+        def __init__(self, fails):
+            self.fails = list(fails)
+
+        def auth_test(self):
+            if self.fails:
+                raise self.fails.pop(0)
+            return {"user_id": "UBOT", "url": "https://x.slack.com/"}
+
+    class App:
+        def __init__(self, client):
+            self.client = client
+    made = []
+
+    def make():
+        made.append(1)
+        return App(Client([gai] if len(made) < 4 else []))
+    ns = lift("start_slack", log=types.SimpleNamespace(warning=lambda *a: said.append(a)),
+              App=App, localslack=None, BASE_DIR=None)
+    app, auth = ns["start_slack"](None, look=lambda: net.pop(0) if net else N._out(
+        N.ONLINE, "gw", "ok"), sleep=slept.append, make=make)
+    check("it waited through the outage, rebuilding the App each time, and started",
+          auth["user_id"] == "UBOT" and len(made) == 4 and len(slept) == 3, (made, slept))
+    check("saying what the network was each time", len(said) == 3
+          and "no internet" in said[0][2], said)
+    bad = _u.HTTPError("https://slack.com/api/auth.test", 401, "invalid_auth", {}, None)
+    try:
+        ns["start_slack"](App(Client([bad])), look=lambda: N._out(N.OFFLINE, "gw", ""),
+                          sleep=slept.append)
+        raised = False
+    except _u.HTTPError:
+        raised = True
+    check("a bad token is not the network: it raises at once, as before", raised)
+    slept.clear()
+    try:
+        ns["start_slack"](App(Client([gai] * 1000)), look=lambda: N._out(N.ONLINE, "gw", ""),
+                          sleep=slept.append)
+        raised = False
+    except _u.URLError:
+        raised = True
+    check(f"the network fine but Slack unreachable: it gives up after "
+          f"{N.BOOT_WAIT_ONLINE_S // 60} min and raises",
+          raised and sum(slept) == N.BOOT_WAIT_ONLINE_S, sum(slept))
+    src = (BASE / "bot.py").read_text()
+    check("the boot goes through it when Slack is live",
+          "app, _AUTH = start_slack(app)" in src
+          and src.index("def start_slack") < src.index("app, _AUTH = start_slack(app)"))
+
+
+def test_slack_link_restart_waits_while_the_network_is_down():
+    import netstate as N
+    import slack_health as SH
+    print("\nthe Slack-link watchdog: no restart while the router is down (2026-12-18 17:54)")
+
+    class Stop(BaseException):
+        """Not an Exception: the loop logs and carries on past those."""
+    actions = [SH.RESTART, SH.RESTART]
+    exits, said = [], []
+
+    class Slack:
+        def sample(self, connected, now):
+            if not actions:
+                raise Stop()
+            return actions.pop(0)
+    nets = [N._out(N.OFFLINE, "192.168.254.254", "none answered"),
+            N._out(N.ONLINE, "192.168.254.254", "ok")]
+    fake_time = types.SimpleNamespace(sleep=lambda s: None, time=lambda: 0.0)
+    fake_os = types.SimpleNamespace(_exit=lambda code: exits.append(code))
+    ns = lift("_slack_watchdog", slack=Slack(), slack_health=SH, time=fake_time, os=fake_os,
+              netstate=types.SimpleNamespace(look=lambda: nets.pop(0), down=N.down),
+              log=types.SimpleNamespace(warning=lambda *a: said.append(a),
+                                        exception=lambda *a: None),
+              threading=None, _slack_repair=None)
+    handler = types.SimpleNamespace(client=types.SimpleNamespace(is_connected=lambda: False))
+    try:
+        ns["_slack_watchdog"](handler)
+    except Stop:
+        pass
+    check("the first restart, during the outage, is not taken -- and is said",
+          exits == [1] and len(said) == 1 and "but so is the network" in said[0][0], (exits, said))

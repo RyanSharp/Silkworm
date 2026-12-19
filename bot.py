@@ -54,6 +54,7 @@ import harvester
 import health
 import health_probes  # noqa: F401 - registers the project-specific probes
 import monitor
+import netstate
 import home
 import ideation
 import discard
@@ -2505,9 +2506,43 @@ elif OFFLINE:
     app = App(client=localslack.Client(notes_root=BASE_DIR, token=os.environ["SLACK_BOT_TOKEN"],
                                        base_url=_slack_api))
 else:
-    app = App(client=localslack.Client(notes_root=BASE_DIR,
-                                       token=os.environ["SLACK_BOT_TOKEN"]))
-_AUTH = app.client.auth_test()
+    app = None
+
+
+def start_slack(given, *, look=None, sleep=time.sleep, make=None) -> tuple:
+    """(the App, its auth.test answer). Building the App asks Slack who we
+    are. On 2026-12-18 the router's internet was down, so that raised;
+    launchd started the bot again and it raised again -- 129 times --
+    leaving no status server and no dashboard backend for the length of the
+    outage. While the network is down (netstate.py), wait for it, saying so,
+    instead of dying; with the network fine, wait at most
+    netstate.BOOT_WAIT_ONLINE_S for Slack itself. Anything that is not the
+    network (a bad token) raises at once, as before."""
+    look = look or netstate.look
+    make = make or (lambda: App(client=localslack.Client(
+        notes_root=BASE_DIR, token=os.environ["SLACK_BOT_TOKEN"])))
+    waited = 0.0          # with the network fine; an outage's own length is not counted
+    while True:
+        try:
+            built = given if given is not None else make()
+            return built, built.client.auth_test()
+        except Exception as e:
+            if not netstate.boot_should_wait(e):
+                raise
+            seen = look()
+            if not netstate.down(seen["state"]) and waited >= netstate.BOOT_WAIT_ONLINE_S:
+                raise
+            log.warning("cannot reach Slack to start (%s); the network says %s (%s) -- "
+                        "waiting for it rather than exiting", type(e).__name__,
+                        seen["said"], seen["detail"])
+            sleep(netstate.BOOT_RETRY_S)
+            waited = waited + netstate.BOOT_RETRY_S if not netstate.down(seen["state"]) else 0.0
+
+
+if SLACK_ENABLED and not OFFLINE:
+    app, _AUTH = start_slack(app)
+else:
+    _AUTH = app.client.auth_test()
 BOT_USER_ID = _AUTH["user_id"]
 # The workspace URL, for linking a task to its thread from the Home tab.
 TEAM_URL = _AUTH.get("url", "")
@@ -9322,6 +9357,15 @@ def _slack_watchdog(handler) -> None:
             threading.Thread(target=_slack_repair, args=(client,), daemon=True,
                              name="slack-repair").start()
         elif action == slack_health.RESTART:
+            # A restart cures a wedged socket, not a router without internet:
+            # on 2026-12-18 one taken during an outage left a bot that could
+            # not boot. While the network is down, keep waiting instead.
+            seen = netstate.look()
+            if netstate.down(seen["state"]):
+                log.warning("slack link down, but so is the network (%s: %s); not "
+                            "restarting -- the link comes back with it", seen["said"],
+                            seen["detail"])
+                continue
             os._exit(1)          # KeepAlive brings us back with a clean client
 
 
@@ -9660,6 +9704,15 @@ def run_health() -> list[dict]:
     # A dead monitor thread hands them back, and its "silkworm" check says so.
     alive = MONITOR is not None and "monitor" not in {d["name"] for d in daemons.dead()}
     skip = set(monitor.FAST) if alive else set()
+    # The network down (or just back): this pass's failures would be the
+    # outage's. Wait it out -- the monitor's hold says when, capped -- then run.
+    waited = 0
+    while alive and MONITOR.net.quiet(time.time()) and waited < netstate.HOLD_MAX_S:
+        if not waited:
+            log.info("health: the network is %s; the daily pass waits for it",
+                     MONITOR.net.state)
+        time.sleep(60)
+        waited += 60
     with HEALTH_LOCK:
         rows = health.run_all(
             HEALTH, task_store,
@@ -9773,13 +9826,65 @@ def _health_monitor() -> None:
         on_close=lambda rec, item: announce_health(rec, item, False),
         on_record=recover_health, on_worse=worse_health,
         on_beat=lambda now: monitor.reconcile(HEALTH, now=now, tell=operator_tell),
-        relaunches=monitor.watchdog_since(health_probes.SYSTEM), lock=HEALTH_LOCK)
+        relaunches=monitor.watchdog_since(health_probes.SYSTEM), lock=HEALTH_LOCK,
+        net_look=netstate.look, on_net=network_event, heal=monitor_heal,
+        on_heal=heal_told)
     MONITOR = mon
     time.sleep(90)             # after startup recovery
     while True:
         if not HEALTH_BUSY.is_set():
             mon.tick()
         time.sleep(monitor.TICK_S)
+
+
+def network_event(event: str, watch) -> None:
+    """The monitor's network outage, told once in the operator's thread: when
+    it began (said once it is back -- nothing reaches anyone before), and,
+    after the grace, whether what it held passes again."""
+    last = watch.last or {}
+    if event == "up":
+        held = last.get("held") or []
+        operator_tell(f":satellite_antenna: The mini's network was down "
+                      f"{netstate.describe(last)}. "
+                      + (f"Held {len(held)} check(s) while it was ({', '.join(held)}); "
+                         if held else "No check failed because of it; ")
+                      + "probing everything again now.")
+    elif event == "settled":
+        after = last.get("after") or {}
+        bad = sorted(k for k, v in after.items() if v in (health.FAIL, "unconfirmed"))
+        if after:
+            operator_tell(":white_check_mark: After the network outage every held check "
+                          "passes again." if not bad else
+                          f":warning: After the network outage still failing (or being "
+                          f"confirmed): {', '.join(bad)}.")
+
+
+def monitor_heal(op: str, row: dict) -> dict:
+    """A runbook's heal (monitor.py): the named op, run as the owner's op
+    would be (ops.py: no shell, its timeout, logged to ops.jsonl)."""
+    try:
+        p = ops.plan(op, [], ops_context())
+    except ops.Refused as e:
+        return {"ok": False, "tail": f"not run: {e}"}
+    env = git_guard.strip(dict(os.environ))
+    env.pop(operator_role.GRANT_VAR, None)
+    record = {"by": "monitor", "notes": f"self-heal: {row.get('project')}/{row.get('check')} "
+                                        f"{row.get('summary')}"[:300],
+              "caller_role": "", "thread": "", "task": ""}
+    try:
+        rec = ops.run(p, env=env, log_path=OPS_LOG, record=record)
+    except ops.Refused as e:
+        return {"ok": False, "tail": f"not run: {e}"}
+    return {"ok": bool(rec.get("ok")), "tail": rec.get("tail") or ""}
+
+
+def heal_told(row: dict, op: str, out: dict, fixed: bool) -> None:
+    operator_tell((":wrench: " if fixed else ":warning: ")
+                  + f"{row.get('project')} {row.get('check')} was failing "
+                  f"({row.get('summary')}); ran `{op}` on my own -- "
+                  + ("it passes again." if fixed else
+                     "it still fails, so it goes to you: "
+                     + (str(out.get('tail') or '')[-200:] or "no output")))
 
 
 def health_enabled() -> bool:

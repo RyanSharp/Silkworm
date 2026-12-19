@@ -1107,12 +1107,14 @@ def _probe_sys(**kw):
     class Sys(P.System):
         def __init__(self, home, now=_PROBE_NOW, asc=None, trader=None, lsof=None,
                      netstat=None, http=None, env=None, disk=None, tick=0.0,
-                     tailscale=None):
+                     tailscale=None, names=None, net=None):
             self._home, self._now = Path(home), now
             self.asc, self.trader, self.lsof, self.netstat = asc or {}, trader, lsof, netstat
             self.http, self.envs, self.disk, self.tick = http or {}, env or {}, disk, tick
             self.calls, self._clock = [], 0.0
             self.tailscale = tailscale
+            # Resolvable names (None: every name resolves), and netstate.look().
+            self.names, self.net = names, net
 
         def home(self):
             return self._home
@@ -1163,6 +1165,13 @@ def _probe_sys(**kw):
                         raise v
                     return v
             return 404, '{"message":"not found"}'
+
+        def resolve(self, name, timeout):
+            self.calls.append((["resolve", name], timeout))
+            return self.names is None or name in self.names
+
+        def network(self):
+            return self.net or {"state": "online", "said": "online", "detail": "test"}
 
         def disk_usage(self, path):
             if isinstance(self.disk, Exception):
@@ -2215,9 +2224,12 @@ def test_probe_tailscale_reads_the_phone_dashboards_path():
     check("Running, logged in, MagicDNS and HTTPS on, serve forwarding this name to :8790, "
           "Funnel off: ok", r["status"] == H.OK and f"https://{dns}/" in r["summary"], r)
     check("ok has no decision", d == "")
-    check("it asks `status --json` and `serve status --json`, bounded",
-          [c[0][1:] for c in s.calls] == [["status", "--json"], ["serve", "status", "--json"]]
-          and all(0 < c[1] <= 15 for c in s.calls), s.calls)
+    check("it asks `status --json` and `serve status --json`, then resolves its own name "
+          "and asks serve for the dashboard under it, every call bounded",
+          [c[0][1:] for c in s.calls[:2]] == [["status", "--json"], ["serve", "status", "--json"]]
+          and s.calls[2][0] == ["resolve", dns]
+          and s.calls[3][0] == [f"https://{dns}/api/build"]
+          and len(s.calls) == 4 and all(0 < c[1] <= 15 for c in s.calls), s.calls)
     r, d, _ = run(running, env={"SILKWORM_VIZ_PORT": "9000"})
     check("the dashboard's port is the visualizer's own (SILKWORM_VIZ_PORT)",
           r["status"] == H.FAIL and "does not forward to the dashboard (:9000)" in r["summary"]
@@ -2359,6 +2371,185 @@ def test_probe_tailscale_reads_the_phone_dashboards_path():
           and "cadence" not in text, text)
 
 
+def test_probe_tailscale_answers_from_the_tailnet_side():
+    P = _probes()
+    import health as H
+    import monitor as M
+    print("\ntailscale: node online, MagicDNS resolving, serve answering under this name")
+    F = _ts_fixture()
+    running, live = F["status_running"], F["serve_live"]
+    dns = running["Self"]["DNSName"].rstrip(".")
+    current = {"TCP": live["TCP"], "Web": {f"{dns}:443": next(iter(live["Web"].values()))}}
+    url = f"https://{dns}/api/build"
+
+    def run(status=running, serve=current, **kw):
+        s = _probe_sys(home=_probe_home(), tailscale=_ts_world(status, serve), **kw)
+        res = _run_probe(P.scrubbed(P.make_tailscale(s, {}, find_bin=lambda: "/x/tailscale")),
+                         P.MINI)
+        return res, P._decide_tailscale(res), M.tailscale_heal(res)
+
+    r, d, h = run(http={"/api/build": (200, "{}")})
+    check("everything answering: ok, with the request in the evidence",
+          r["status"] == H.OK and any(f"{url}: HTTP 200" in e for e in r["evidence"]), r)
+    offline = json.loads(json.dumps(running))
+    offline["Self"]["Online"] = False
+    r, d, h = run(offline)
+    check("Running but offline to the tailnet (2026-12-18, 17:47-18:04) fails, named",
+          r["status"] == H.FAIL and "offline to the tailnet" in r["summary"]
+          and r["fingerprint"] == "offline", r)
+    check("its decision says what to restart; nothing for Silkworm to heal",
+          "brew services restart tailscale" in d and h == "", (d, h))
+    r, d, h = run(names=[])
+    check("MagicDNS not resolving this machine's own name fails as magicdns",
+          r["status"] == H.FAIL and "MagicDNS does not resolve" in r["summary"]
+          and r["fingerprint"] == "magicdns" and h == "", r)
+    r, d, h = run(http={"/api/build": P.Unavailable(f"{dns} unreachable: refused")})
+    check("serve not answering under the name fails as serve-down",
+          r["status"] == H.FAIL and r["fingerprint"] == "serve-down"
+          and f"does not answer at https://{dns}/" in r["summary"], r)
+    check("and that is Silkworm's to heal, with the tailscale-on op", h == "tailscale-on", h)
+    r, d, h = run(http={"/api/build": (502, "Bad Gateway")})
+    check("serve answering 502 -- the dashboard behind it down -- fails as viz-down, "
+          "not healed by serve", r["fingerprint"] == "viz-down" and h == ""
+          and "silkworm restart" in d, (r, d))
+    r, d, h = run(http={"/api/build": (403, "forbidden")})
+    check("any answer below 500 is serve answering (the gate may refuse a bare request)",
+          r["status"] == H.OK, r)
+    r, d, h = run(serve=F["serve_empty"])
+    check("serve config gone: healed with tailscale-on, and nothing asked of the name",
+          r["fingerprint"] == "serve-missing" and h == "tailscale-on"
+          and not any("api/build" in e for e in r["evidence"]), (r, h))
+    r, d, h = run(serve=live)
+    check("serve under an old name: healed with tailscale-on",
+          r["fingerprint"].startswith("serve-renamed:") and h == "tailscale-on", (r, h))
+    r, d, h = run(F["status_needs_login"], F["serve_empty"])
+    check("logged out: never healed (the owner's), even with serve missing too",
+          h == "" and "sign in" in d, (r["fingerprint"], h, d))
+    r, d, h = run((1, "", F["daemon_down_stderr"]))
+    check("the daemon down: never healed, and the owner is told how to start it",
+          h == "" and r["fingerprint"] == "down" and "brew services start tailscale" in d, d)
+    funnel = dict(current, AllowFunnel={f"{dns}:443": True})
+    r, d, h = run(serve=funnel)
+    check("Funnel on: never healed by serve (that would leave Funnel on), and never asked "
+          "over the public name", h == "" and not any("api/build" in e for e in r["evidence"]),
+          (h, r["evidence"]))
+    r, d, h = run(serve=dict(current, TCP={"8000": {"TCPForward": "127.0.0.1:8000"}}))
+    check("an extra handler: never healed", h == "" and "serve-extra" in r["fingerprint"], r)
+    src = (BASE / "monitor.py").read_text()
+    check("the heal is the tailscale-on op -- serve --bg, never funnel", "\"tailscale-on\"" in src
+          and "funnel" not in src.split("def tailscale_heal", 1)[1].split("def heal_for")[0]
+          .replace('"funnel"', "").lower(), "")
+
+
+def test_probe_network_tells_link_router_and_dns_apart():
+    P = _probes()
+    import health as H
+    import netstate as N
+    print("\nnetwork: the link, the internet by address, DNS (2026-12-18's router outage)")
+
+    class World(N.System):
+        def __init__(self, gw="192.168.254.254", ips=True, names=True):
+            self.gw, self.ips, self.names, self.asked = gw, ips, names, []
+
+        def default_gateway(self):
+            return self.gw
+
+        def connect(self, host, port, timeout):
+            self.asked.append(("connect", host, timeout))
+            return self.ips
+
+        def resolve(self, name, timeout):
+            self.asked.append(("resolve", name, timeout))
+            return self.names(name) if callable(self.names) else self.names
+
+    w = World()
+    check("online: a route, an IP answering, a name resolving", N.look(w)["state"] == N.ONLINE)
+    check("and it stops at the first answer", w.asked == [("connect", "1.1.1.1", 3.0),
+                                                          ("resolve", "slack.com", 4.0)], w.asked)
+    check("no default route: link-down, nothing else asked",
+          N.look(World(gw=""))["state"] == N.LINK_DOWN)
+    w = World(ips=False, names=False)
+    seen = N.look(w)
+    check("17:46-18:04: a route, no address answering: offline (the router's internet) -- "
+          "after one name, asked in case only the probe addresses are blocked",
+          seen["state"] == N.OFFLINE
+          and [a[1] for a in w.asked if a[0] == "resolve"] == ["slack.com"], (seen, w.asked))
+    seen = N.look(World(names=False))
+    check("18:05-18:15: addresses answer, names do not: dns-down",
+          seen["state"] == N.DNS_DOWN and "slack.com" in seen["detail"], seen)
+    seen = N.look(World(names=lambda n: n == "web.push.apple.com"))
+    check("one of the names resolving is enough", seen["state"] == N.ONLINE, seen)
+
+    class Boom(World):
+        def default_gateway(self):
+            raise RuntimeError("route broke")
+    check("a look that cannot read the route does not call the link down",
+          N.look(Boom())["state"] == N.ONLINE)
+    check("nor does a route command that could not be asked ('?')",
+          N.look(World(gw="?"))["state"] == N.ONLINE)
+
+    class Filtered(World):
+        def connect(self, host, port, timeout):
+            self.asked.append(("connect", host, timeout))
+            return host == "slack.com"
+    seen = N.look(Filtered())
+    check("probe addresses blocked, but names and their hosts answer: online, not offline",
+          seen["state"] == N.ONLINE and "slack.com:443 did" in seen["detail"], seen)
+
+    print("  the watch: outages from looks")
+    w = N.Watch()
+    on, off = N._out(N.ONLINE, "gw", ""), N._out(N.OFFLINE, "gw", "")
+    check("one bad look is a blip: no outage, nothing held",
+          w.observe(off, 0) is None and not w.quiet(0) and w.observe(on, 60) is None)
+    check("two in a row begin one", w.observe(off, 120) is None and w.observe(off, 180) == "down"
+          and w.quiet(180))
+    check("it ends on the first good look, and holds for the grace after",
+          w.observe(on, 600) == "up" and w.quiet(600 + N.GRACE_S - 1)
+          and not w.quiet(600 + N.GRACE_S) and w.last["start"] == 180)
+    w.observe(off, 1000)
+    w.observe(off, 1060)
+    check(f"an outage held past {N.HOLD_MAX_S // 3600}h stops holding (a look wrongly reading "
+          "down must not silence every alert)", w.quiet(1060 + N.HOLD_MAX_S - 1)
+          and not w.quiet(1060 + N.HOLD_MAX_S))
+
+    def probe(state):
+        net = N._out(state, "192.168.254.254", "test")
+        s = _probe_sys(home=_probe_home(), net=net)
+        res = _run_probe(P.scrubbed(P.make_network(s, {})), P.MINI)
+        return res, P._decide_network(res)
+    r, d = probe(N.ONLINE)
+    check("the check: online is ok", r["status"] == H.OK and d == "", r)
+    for st in (N.LINK_DOWN, N.OFFLINE):
+        r, d = probe(st)
+        check(f"{st} only warns: nothing on the mini to do, the monitor holds the rest",
+              r["status"] == H.WARN and r["fingerprint"] == st and "router" in d, (r, d))
+    r, d = probe(N.DNS_DOWN)
+    check("dns-down fails, and the decision names the DNS setting and the restart",
+          r["status"] == H.FAIL and r["fingerprint"] == "dns" and "1.1.1.1" in d
+          and "restarting the mini" in d, (r, d))
+    import socket as _s
+    import urllib.error as _u
+    gai = _u.URLError(_s.gaierror(8, "nodename nor servname provided, or not known"))
+    check("a URLError around gaierror is the network's: the boot waits",
+          N.boot_should_wait(gai))
+    try:
+        try:
+            raise _s.gaierror(8, "nodename nor servname")
+        except OSError as e:
+            raise RuntimeError("slack wrapped it") from e
+    except RuntimeError as e:
+        wrapped = e
+    check("so is one wrapped further down the chain", N.boot_should_wait(wrapped))
+    check("an HTTP answer (a bad token) is not: it raises as before",
+          not N.boot_should_wait(_u.HTTPError("https://slack.com", 401, "no", {}, None))
+          and not N.boot_should_wait(ValueError("invalid_auth")))
+    tail = ("Traceback (most recent call last):\n  File \"bot.py\", line 2505\n"
+            "urllib.error.URLError: <urlopen error [Errno 8] nodename nor servname provided, "
+            "or not known>")
+    check("the bot's stderr from 18:00 blames the network",
+          N.network_cause(tail) and not N.network_cause("NameError: name 'x'"))
+
+
 def test_probe_config_maps_projects_explicitly():
     P = _probes()
     print("\nhealth.toml: an explicit table, read by every probe that needs one")
@@ -2379,7 +2570,7 @@ def test_probe_config_maps_projects_explicitly():
     reg = P.register_all(registry={})
     check("every probe registered under its name",
           sorted(reg) == ["app-store", "backend-drift", "credentials", "disk", "dispatching",
-                          "gateway", "healthcheck", "joblogs", "report", "revision",
+                          "gateway", "healthcheck", "joblogs", "network", "report", "revision",
                           "silkworm", "tailscale", "testflight"])
     applies = {n: [s for s in ("trader", "cadence", "saga", "mondays", "fathom", "silkswing",
                                "silkworm", "mini", "protein-police") if reg[n].applies({"slug": s})]
@@ -2390,7 +2581,8 @@ def test_probe_config_maps_projects_explicitly():
                       "backend-drift": ["cadence", "mondays", "protein-police"],
                       "dispatching": ["trader"], "gateway": ["trader"],
                       "healthcheck": ["trader"], "credentials": ["mini"], "disk": ["mini"],
-                      "tailscale": ["mini"], "revision": ["mini"], "report": ["trader"],
+                      "tailscale": ["mini"], "network": ["mini"], "revision": ["mini"],
+                      "report": ["trader"],
                       "joblogs": ["trader"], "silkworm": ["mini"]},
           applies)
     import health as H

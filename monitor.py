@@ -31,6 +31,19 @@ This is the layer that keeps looking between those passes:
      trader's job logs gained since the last probe.
   5. Recovery: when every check in an incident passes again, it says so once
      in the operator's thread and closes the incident.
+  6. The network (netstate.py). On 2026-12-18 the router lost its internet
+     three times; every probe that needs the internet fails then, and none of
+     those failures is the thing it names. Each beat looks at the link, the
+     internet by address and DNS first; while any is down, and for
+     netstate.GRACE_S after, failures are held (not counted, not recorded) --
+     the "network" check alone says what is wrong. When it is back, the
+     outage is told once and everything is probed again at once.
+  7. Self-heal before paging. A confirmed failure whose runbook has a `heal`
+     (Tailscale serve gone or not answering: the `tailscale-on` op, the same
+     `silkworm tailscale on` the owner would run -- serve only, tailnet only,
+     never Funnel) is healed first and probed again; only a failure that
+     outlives the heal opens its item and pages. Bounded: HEAL_GAP_S apart,
+     HEAL_MAX times until the check passes.
 
 Pure logic: the bot hands it the stores, the probes and callbacks, and runs
 `tick()` on its own thread; tests replay recorded logs through it.
@@ -45,6 +58,7 @@ from datetime import datetime, time as dtime
 from zoneinfo import ZoneInfo
 
 import health
+import netstate
 import tasks
 
 log = logging.getLogger("silkworm.monitor")
@@ -59,7 +73,21 @@ FAST = {
     "report": (300, 900),
     "silkworm": (120, 300),
     "disk": (600, 1800),
+    "network": (60, 60),
+    "tailscale": (120, 300),
 }
+#: Checks the network hold does not apply to: they are about the network.
+NET_EXEMPT = ("network",)
+#: DNS failing with the internet up is confirmed only after this long: at the
+#: edges of an outage names fail for a minute while addresses already answer.
+DNS_CONFIRM_S = 5 * 60
+#: Self-heal bounds: never two heals of one check closer than this, and at
+#: most HEAL_MAX until the check passes again.
+HEAL_GAP_S = 10 * 60
+HEAL_MAX = 3
+#: After the grace, wait this long more before saying what the outage's held
+#: checks say now: long enough for a real failure to confirm.
+SETTLE_S = 5 * 60
 #: How often the monitor's thread wakes to see what is due.
 TICK_S = 60
 #: A failure is confirmed by a second failing probe at least this much later.
@@ -131,6 +159,8 @@ def confirmed(check: str, pending: dict, now: float, relaunches=None,
     count = int(pending.get("count") or 0)
     if count < 2 or now - first < CONFIRM_GAP_S:
         return False
+    if check == "network":
+        return now - first >= DNS_CONFIRM_S
     if not nightly(first):
         return True
     if check == "joblogs" and _gateway_lines(res):
@@ -286,6 +316,21 @@ RUNBOOKS = {
         "safe": ["`silkworm status`"],
         "owner": ["`silkworm restart` if a thread or the dashboard stays down"],
     },
+    "tailscale": {
+        "group": lambda rec: "mini-tailscale",
+        "file": None,
+        "heal": lambda rec: tailscale_heal(rec),
+        "safe": ["`silkworm tailscale status`", "the `tailscale-on` op (serve only, never Funnel)"],
+        "owner": ["start or sign in to Tailscale on the mini if it is down or logged out",
+                  "anything about Funnel or the Tailscale admin console"],
+    },
+    "network": {
+        "group": lambda rec: "mini-network",
+        "file": None,
+        "safe": ["`silkworm health --probe --project mini`"],
+        "owner": ["add public DNS (1.1.1.1, 8.8.8.8) after the router in the mini's Wi-Fi "
+                  "settings, or restart the mini"],
+    },
     "disk": {
         "group": lambda rec: "mini-disk",
         "file": None,
@@ -293,6 +338,31 @@ RUNBOOKS = {
         "owner": ["free space on the mini"],
     },
 }
+
+#: Tailscale troubles `tailscale-on` (`tailscale serve --bg <viz port>`) fixes.
+TAILSCALE_HEALABLE = ("serve-missing", "serve-renamed:", "serve-down")
+#: ...and those it must not be run over: a daemon down or logged out (the
+#: owner's), and Funnel or extra handlers (serve --bg would leave them).
+TAILSCALE_NOT_HEALABLE = ("down", "NeedsLogin", "NeedsMachineAuth", "Stopped", "funnel",
+                          "serve-extra")
+
+
+def tailscale_heal(rec: dict) -> str:
+    """The op that heals this tailscale failure, or "" when only the owner can."""
+    parts = [p for p in (rec.get("fingerprint") or "").split(",") if p]
+    if any(p in TAILSCALE_NOT_HEALABLE for p in parts):
+        return ""
+    return "tailscale-on" if any(p.startswith(TAILSCALE_HEALABLE) for p in parts) else ""
+
+
+def heal_for(rec: dict) -> str:
+    rb = RUNBOOKS.get(rec.get("check") or "") or {}
+    try:
+        return (rb.get("heal") or (lambda r: ""))(rec) or ""
+    except Exception:
+        log.exception("monitor: the heal for %s", rec.get("check"))
+        return ""
+
 
 def covers(inc_group: str, group: str) -> bool:
     """Whether trouble in `group` is still the incident `inc_group`: the same
@@ -535,16 +605,27 @@ class Monitor:
     trouble (a second log crashing) -- escalated as its own incident.
     `on_beat(now)` runs after each tick (the bot: reconcile). `lock` is
     shared with the daily pass, so the two never surface one check at once.
+
+    `net_look()` -> netstate.look() (None: no network hold); `on_net(event,
+    watch)` hears "down", "up" and "settled" (the grace after it over:
+    `watch.last["after"]` is what each held check says now). `heal(op, row)` -> {"ok", "tail"} runs a
+    runbook's healing op (ops.py); `on_heal(row, op, out, fixed)` hears it.
     """
 
     def __init__(self, store, task_store, recs, gh, *, registry=None, scope_for=None,
                  on_open=None, on_close=None, on_record=None, on_worse=None,
-                 on_beat=None, relaunches=None, clock=time.time, lock=None):
+                 on_beat=None, relaunches=None, clock=time.time, lock=None,
+                 net_look=None, on_net=None, heal=None, on_heal=None):
         self.store, self.task_store, self.recs, self.gh = store, task_store, recs, gh
         self.registry, self.scope_for = registry, scope_for
         self.on_open, self.on_close, self.on_record = on_open, on_close, on_record
         self.on_worse, self.on_beat = on_worse, on_beat
         self.relaunches, self.clock = relaunches, clock
+        self.net_look, self.on_net = net_look, on_net
+        self.heal, self.on_heal = heal, on_heal
+        self.net = netstate.Watch()
+        self.held: dict = {}
+        self.healed: dict = {}
         self.pending: dict = {}
         self.next_at: dict = {}
         self._lock = lock or threading.RLock()
@@ -559,6 +640,7 @@ class Monitor:
         now = self.clock() if now is None else now
         out = []
         with self._lock:
+            self._network(now)
             try:
                 recs = list(self.recs() or ())
             except Exception:
@@ -584,6 +666,80 @@ class Monitor:
                     log.exception("monitor: after the beat")
         return out
 
+    def _network(self, now: float) -> None:
+        """Look at the network first; tell an outage's start and end once."""
+        if not self.net_look:
+            return
+        try:
+            seen = self.net_look() or {}
+        except Exception:
+            log.exception("monitor: looking at the network")
+            return
+        event = self.net.observe(seen, now)
+        if (not event and self.net.last and not self.net.last.get("settled")
+                and not self.net.quiet(now)
+                and now - (self.net.up_at or now) >= self.net.grace + SETTLE_S):
+            # The grace is over and a failure since has had time to confirm:
+            # say whether what the outage held passes now.
+            event = "settled"
+            self.net.last["settled"] = now
+            # Everything held from the outage's start through its grace.
+            self.net.last["held"] = sorted(self.held)
+            self.net.last["after"] = {k: self._now_says(k) for k in sorted(self.held)}
+        if event == "down":
+            self.held.clear()
+            log.warning("monitor: network down (%s: %s); holding every other check's "
+                        "failures until it is back", seen.get("state"), seen.get("detail"))
+        elif event == "up":
+            held = sorted(self.held)
+            log.warning("monitor: network back after %s; %d check(s) held (%s); probing "
+                        "everything again", netstate.describe(self.net.last), len(held),
+                        ", ".join(held) or "none")
+            # What failed during the outage proves nothing: start over, now --
+            # and again once the grace is over, before any of it can count.
+            self.pending.clear()
+            self.next_at.clear()
+            self.net.last = dict(self.net.last or {}, held=held)
+        if event and self.on_net:
+            try:
+                self.on_net(event, self.net)
+            except Exception:
+                log.exception("monitor: telling the network %s", event)
+
+    def _now_says(self, k: str) -> str:
+        if k in self.pending:
+            return "unconfirmed"
+        slug, _, check = k.partition("/")
+        return (self.store.get(slug, check) or {}).get("status") or "not probed yet"
+
+    def _try_heal(self, rec: dict, check, k: str, res: dict, now: float) -> dict:
+        """A confirmed failure with a heal: run it (bounded) and probe again.
+        Returns the result to record -- the new one if the heal fixed it."""
+        op = heal_for(dict(res, check=check.name))
+        if not op or not self.heal:
+            return res
+        h = self.healed.get(k) or {"at": 0.0, "count": 0}
+        if h["count"] >= HEAL_MAX or now - h["at"] < HEAL_GAP_S:
+            return res
+        self.healed[k] = {"at": now, "count": h["count"] + 1}
+        log.warning("monitor: %s failing (%s); healing with %s (try %d of %d)",
+                    k, res.get("summary"), op, h["count"] + 1, HEAL_MAX)
+        try:
+            out = self.heal(op, dict(res, project=rec.get("slug"), check=check.name)) or {}
+        except Exception as e:
+            log.exception("monitor: healing %s", k)
+            out = {"ok": False, "tail": f"{type(e).__name__}: {e}"}
+        again = health.run_check(check, rec, health._bound(self.gh, self.store, check.name))
+        fixed = again.get("status") in (health.OK, health.WARN)
+        log.warning("monitor: %s after %s: %s (%s)", k, op, again.get("status"),
+                    again.get("summary"))
+        if self.on_heal:
+            try:
+                self.on_heal(dict(res, project=rec.get("slug"), check=check.name), op, out, fixed)
+            except Exception:
+                log.exception("monitor: telling the heal of %s", k)
+        return again if fixed else res
+
     def _one(self, rec: dict, check, now: float) -> dict | None:
         slug = rec.get("slug") or ""
         k = health.key(slug, check.name)
@@ -592,6 +748,16 @@ class Monitor:
         self.next_at[k] = now + interval(check.name, now)
         res = health.run_check(check, rec, health._bound(self.gh, self.store, check.name))
         prior = self.store.get(slug, check.name) or {}
+        if (res["status"] == health.FAIL and check.name not in NET_EXEMPT
+                and self.net.quiet(now)):
+            # The network is down, or just back: this failure is the outage's,
+            # not the check's. Not counted, not recorded; looked at again.
+            self.held[k] = res.get("summary") or ""
+            self.pending.pop(k, None)
+            self.next_at[k] = min(self.next_at[k], now + RECHECK_S)
+            log.info("monitor: %s failing while the network is %s; held: %s",
+                     k, self.net.state, res["summary"])
+            return None
         if res["status"] == health.FAIL and prior.get("status") != health.FAIL:
             p = self.pending.get(k)
             if not p or now - (p.get("last") or 0) > STALE_PENDING_S:
@@ -607,6 +773,10 @@ class Monitor:
                 return None
             log.warning("monitor: %s failure confirmed after %d probes over %.0fs: %s",
                         k, p["count"], now - p["first"], res["summary"])
+        if res["status"] == health.FAIL:
+            res = self._try_heal(rec, check, k, res, now)
+        elif res["status"] in (health.OK, health.WARN):
+            self.healed.pop(k, None)
         if res["status"] != health.UNKNOWN:
             self.pending.pop(k, None)
         row = health.record_result(

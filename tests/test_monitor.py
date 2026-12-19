@@ -682,3 +682,183 @@ def test_monitor_review_offsets_are_bytes_and_one_lock():
     H.run_all(store, ts, [{"slug": "mini"}], None, registry=reg, skip={"disk"})
     check("run_all(skip=) runs the rest, and keeps the skipped check's record",
           ran == ["ci"])
+
+
+# --- the network: 2026-12-18's router outage -------------------------------------
+
+class NetWorld(P.System):
+    """The mini through 2026-12-18 15:50-18:40 PT, as its own logs tell it
+    (tailscaled.log, bot.err.log): the router's internet gone 17:46-18:04:48
+    (Tailscale offline, the router's UPnP external address 0.0.0.0), names
+    failing on until the restart at 18:15; then, at 18:30, serve's config
+    found missing (the case `silkworm tailscale on` fixes)."""
+
+    def __init__(self, ts_fix):
+        import netstate as N
+        self.N, self.F = N, ts_fix
+        self.t = _ts(2026, 12, 18, 15, 50)
+        self.dns = ts_fix["status_running"]["Self"]["DNSName"].rstrip(".")
+        live = ts_fix["serve_live"]
+        self.serve = {"TCP": live["TCP"], "Web": {f"{self.dns}:443":
+                                                   next(iter(live["Web"].values()))}}
+        self.serve_lost_at = _ts(2026, 12, 18, 18, 30)
+        self.heal_fixes = True
+        self.heals = []
+
+    def phase(self):
+        t = self.t
+        if _ts(2026, 12, 18, 17, 46) <= t < _ts(2026, 12, 18, 18, 4, 48):
+            return self.N.OFFLINE
+        if _ts(2026, 12, 18, 18, 4, 48) <= t < _ts(2026, 12, 18, 18, 15, 30):
+            return self.N.DNS_DOWN
+        return self.N.ONLINE
+
+    def now(self):
+        return self.t
+
+    def clock(self):
+        return 0.0
+
+    def env(self, name):
+        return None
+
+    def network(self):
+        return self.N._out(self.phase(), "192.168.254.254", "replayed")
+
+    def resolve(self, name, timeout):
+        return self.phase() == self.N.ONLINE
+
+    def http_get(self, url, headers, timeout):
+        if self.t >= self.serve_lost_at and not self.healed():
+            raise P.Unavailable("refused")
+        return 200, "{}"
+
+    def healed(self):
+        return bool(self.heals) and self.heal_fixes
+
+    def run(self, argv, timeout, cwd=None):
+        st = json.loads(json.dumps(self.F["status_running"]))
+        st["Self"]["Online"] = self.phase() == self.N.ONLINE
+        if argv[1:3] == ["serve", "status"]:
+            gone = self.t >= self.serve_lost_at and not self.healed()
+            return 0, json.dumps(self.F["serve_empty"] if gone else self.serve), ""
+        return 0, json.dumps(st), ""
+
+
+def _net_rig(world, also_failing=None):
+    """A Monitor over the mini's network and tailscale checks, plus a stand-in
+    for every check that needs the internet (it fails whenever the network
+    is not online), wired as bot._health_monitor wires it."""
+    d = Path(tempfile.mkdtemp())
+    store, ts = H.HealthStore(d / "health.json"), T.TaskStore(d / "tasks.json")
+    reg = {n: c for n, c in P.register_all(world, {}, registry={}).items()
+           if n in ("network", "tailscale")}
+    reg["tailscale"] = H.Check("tailscale", P.scrubbed(
+        P.make_tailscale(world, {}, find_bin=lambda: "/opt/homebrew/bin/tailscale")),
+        lambda r: r.get("slug") == "mini", "", P.DECISIONS["tailscale"])
+    import netstate as N
+
+    def needs_internet(rec, gh):
+        if world.phase() != N.ONLINE:
+            return H.result(H.FAIL, "github unreachable", ["urlopen error"])
+        return H.result(H.OK, "fine")
+    reg["silkworm"] = H.Check("silkworm", needs_internet, lambda r: r.get("slug") == "mini")
+    got = {"opened": [], "told": [], "net": [], "heal": [], "healed": []}
+
+    def on_open(row, item):
+        got["opened"].append((world.t, row["check"], row["summary"]))
+
+    def heal(op, row):
+        world.heals.append((world.t, op))
+        return {"ok": True, "tail": "serve --bg 8790"}
+
+    mon = M.Monitor(store, ts, lambda: [{"slug": "mini", "scope": {}}], gh=None, registry=reg,
+                    on_open=on_open, on_record=lambda row: M.recover(
+                        store, row, now=world.t, tell=lambda t: got["told"].append(t)),
+                    clock=lambda: world.t, net_look=world.network,
+                    on_net=lambda ev, w: got["net"].append((world.t, ev, dict(w.last or {}))),
+                    heal=heal, on_heal=lambda row, op, out, fixed: got["healed"].append(
+                        (world.t, op, fixed)))
+    return mon, store, got
+
+
+def test_network_outage_holds_checks_and_heals_tailscale():
+    print("\nthe router outage of 2026-12-18, replayed minute by minute")
+    import netstate as N
+    F = json.loads((BASE / "tests" / "fixtures" / "health" / "tailscale.json").read_text())
+    w = NetWorld(F)
+    mon, store, got = _net_rig(w)
+    end = _ts(2026, 12, 18, 18, 50)
+    statuses = []
+    while w.t < end:
+        mon.tick(w.t)
+        statuses.append((w.t, (store.get("mini", "network") or {}).get("status")))
+        w.t += 60
+    at = lambda *hm: _ts(2026, 12, 18, *hm)  # noqa: E731
+    opened = [(c, s) for t, c, s in got["opened"]]
+    check("no item opened for tailscale or the internet-needing checks during the outage "
+          "or its grace -- they were the router's, not theirs",
+          not [o for o in got["opened"] if o[1] in ("silkworm", "tailscale")
+               and o[0] < at(18, 30)], got["opened"])
+    check("the outage is seen on its second bad look and told when it ends: down 17:47, up "
+          "when names resolve again (18:16)",
+          [(e, datetime.fromtimestamp(t).strftime("%H:%M")) for t, e, _ in got["net"]][:2]
+          == [("down", "17:47"), ("up", "18:16")], got["net"])
+    up = got["net"][1][2]
+    check("the up event carries the outage: its worst state and the held checks",
+          up.get("worst") == N.OFFLINE and "mini/silkworm" in (up.get("held") or [])
+          and "mini/tailscale" in (up.get("held") or []), up)
+    settled = [x for x in got["net"] if x[1] == "settled"]
+    check("after the grace and a confirm window: settled, everything held passing again",
+          len(settled) == 1 and at(18, 25) < settled[0][0] < at(18, 32)
+          and set(settled[0][2]["after"].values()) == {H.OK}, settled)
+    net_open = [o for o in got["opened"] if o[1] == "network"]
+    check("the network check itself: DNS failing with the internet back opens its item "
+          "once confirmed (5 min) -- the owner's DNS setting, not a hold",
+          len(net_open) == 1 and at(18, 9) <= net_open[0][0] <= at(18, 12)
+          and "DNS" in net_open[0][2], net_open)
+    offline_rows = [s for t, s in statuses if at(17, 50) <= t < at(18, 4)]
+    check("while the router was down the network check only warned",
+          set(offline_rows) == {H.WARN}, set(offline_rows))
+    check("and it recovers to ok after", statuses[-1][1] == H.OK, statuses[-1])
+    check("18:30, serve's config gone: healed with tailscale-on once, before any page",
+          [op for t, op in w.heals] == ["tailscale-on"] and at(18, 31) <= w.heals[0][0]
+          <= at(18, 34) and got["healed"] and got["healed"][0][2] is True, (w.heals, got["healed"]))
+    check("and the heal fixed it, so no tailscale item ever opened",
+          not [o for o in got["opened"] if o[1] == "tailscale"]
+          and (store.get("mini", "tailscale") or {}).get("status") == H.OK, got["opened"])
+
+
+def test_a_heal_that_does_not_take_pages_and_is_bounded():
+    print("\nself-heal: tried, probed again, paged when it did not take; never in a loop")
+    F = json.loads((BASE / "tests" / "fixtures" / "health" / "tailscale.json").read_text())
+    w = NetWorld(F)
+    w.t = _ts(2026, 12, 18, 18, 20)
+    w.heal_fixes = False
+    mon, store, got = _net_rig(w)
+    while w.t < _ts(2026, 12, 18, 20, 30):
+        mon.tick(w.t)
+        w.t += 60
+    ts_open = [o for o in got["opened"] if o[1] == "tailscale"]
+    check("the heal ran, did not take, and the item opened (the owner is paged) right after",
+          w.heals and len(ts_open) == 1 and ts_open[0][0] == w.heals[0][0]
+          and "does not forward" in ts_open[0][2], (w.heals, ts_open))
+    gaps = [b[0] - a[0] for a, b in zip(w.heals, w.heals[1:])]
+    check(f"at most {M.HEAL_MAX} heals, at least {M.HEAL_GAP_S // 60} min apart",
+          len(w.heals) == M.HEAL_MAX and all(g >= M.HEAL_GAP_S for g in gaps), w.heals)
+    check("each one told", len(got["healed"]) == M.HEAL_MAX
+          and not any(f for _, _, f in got["healed"]))
+
+
+def test_monitor_without_a_network_look_holds_nothing():
+    print("\nno net_look (tests, an old caller): nothing held, as before")
+    F = json.loads((BASE / "tests" / "fixtures" / "health" / "tailscale.json").read_text())
+    w = NetWorld(F)
+    w.t = _ts(2026, 12, 18, 17, 50)
+    mon, store, got = _net_rig(w)
+    mon.net_look = None
+    for _ in range(5):
+        mon.tick(w.t)
+        w.t += 60
+    check("the outage's failures confirm and open as they always did",
+          [o[1] for o in got["opened"]].count("silkworm") == 1, got["opened"])

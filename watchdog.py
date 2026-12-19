@@ -20,6 +20,12 @@ in a row (crash-looping), it:
      token, plus a web push -- then again at most every REALERT_S while it
      stays down, and once when it is back.
 
+Except when the network is down (netstate.py), or the bot's own last words
+blame it: on 2026-12-18 the router's internet went away, the bot could not
+reach Slack to boot, and this rolled a good revision back and restarted it --
+which no rollback can cure. Then it records the outage, does neither, and
+waits for the network; the bot's boot waits for it too.
+
 Stdlib only (with this checkout's own stdlib-only modules), run by the
 install's venv python. `python watchdog.py [--home DIR]`.
 """
@@ -39,6 +45,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import alerts    # noqa: E402
 import jsonstore  # noqa: E402
 import live      # noqa: E402
+import netstate  # noqa: E402
 import outages   # noqa: E402
 
 STATE_FILE = "watchdog.json"
@@ -52,6 +59,8 @@ REALERT_S = 6 * 3600
 ROLLBACK_GAP_S = 24 * 3600
 LABELS = ("com.silkworm.bot", "com.silkworm.viz")
 DEPLOY_LOCK = Path("logs") / "deploy-after-turn.lock"
+#: The bot's stderr blames the network only if written this recently.
+BLAME_FRESH_S = 5 * 60
 
 
 class World:
@@ -113,6 +122,16 @@ class World:
         except OSError:
             return True
         return True
+
+    def network(self) -> dict:
+        return netstate.look()
+
+    def stderr_age(self) -> float:
+        """Seconds since the bot last wrote to its stderr log (inf: none)."""
+        try:
+            return self.now() - (self.home / "logs" / "bot.err.log").stat().st_mtime
+        except OSError:
+            return float("inf")
 
     def checkout(self, sha: str) -> tuple:
         return live.checkout(self.home, sha, why="watchdog rollback")
@@ -185,6 +204,40 @@ def check(home, world: World | None = None, n: int | None = None) -> dict:
     rec = live.read(home)
     running = rec.get("live") or ""
     cause = world.stderr_tail()
+    seen = world.network()
+    net_down = netstate.down(seen.get("state") or "")
+    # The bot's own words blame the network only while it is still writing
+    # them: a hung bot's last lines stay in the tail for ever.
+    blamed = netstate.network_cause(cause) and world.stderr_age() < BLAME_FRESH_S
+    held = now - (st.get("first_fail") or now)
+    if blamed and not net_down and held >= netstate.HOLD_MAX_S:
+        world.log(f"bot {what} for {held / 60:.0f} min with the network fine; its network "
+                  "errors no longer excuse it -- acting as for any other")
+    elif net_down or blamed:
+        # Not the code's: no revision cures a router. Keep the outage's start
+        # (first_fail) so its length is right when the bot is back.
+        why = (f"the network is down ({seen.get('said')}: {seen.get('detail')})"
+               if net_down else "its last words, written just now, blame the network")
+        outages.open_(home, start=st["first_fail"], cause=cause, seen_by="watchdog",
+                      revision=running)
+        st["network"] = {"at": now, "state": seen.get("state"), "why": why}
+        result = {"state": "network-down", "what": what, "why": why, "alerted": False}
+        world.log(f"bot {what}, but {why}; not rolling back or restarting -- waiting for it")
+        # Long enough that it may not be the network after all (a look that
+        # reads down while the internet works): tell the owner, still no
+        # rollback -- the alert goes out if anything can.
+        if held >= netstate.HOLD_MAX_S and (not st.get("alerted_at")
+                                            or now - st["alerted_at"] >= REALERT_S):
+            res = world.alert(f":rotating_light: Silkworm has not answered for "
+                              f"{held / 60:.0f} min, and from the mini {why}. Nothing was "
+                              "rolled back. If the mini's internet is in fact fine, run "
+                              "`silkworm restart` there.")
+            st["alerted_at"], st["alerted"] = now, True
+            result["alerted"] = res
+            world.log(f"alerted: slack={res.get('slack')} push={res.get('push')}")
+        _save(home, st)
+        return result
+    st.pop("network", None)
     out = outages.open_(home, start=st["first_fail"], cause=cause, seen_by="watchdog",
                         revision=running)
     outages.update_open(home, cause=cause)
@@ -243,7 +296,7 @@ def _healthy(home, world, st, now, ans) -> dict:
         note = world.alert(text)
         world.log("recovered; told the owner")
     st["down"] = 0          # restarts is check()'s: it counts across healthy answers
-    for k in ("first_fail", "rolled_back", "alerted", "alerted_at"):
+    for k in ("first_fail", "rolled_back", "alerted", "alerted_at", "network"):
         st.pop(k, None)
     _save(home, st)
     return {"state": "up", "closed": closed, "recovery_alert": note}

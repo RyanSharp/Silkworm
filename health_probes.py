@@ -21,6 +21,8 @@ outside it, each a lesson already paid for:
   mini     credentials  -- claude's credential, Apple certificates/profiles,
                            the App Store Connect key.
            disk         -- free space on the data volume.
+           network      -- the link, the internet by address, and DNS
+                           (netstate.py); 2026-12-18's router outage.
            tailscale    -- the phone can reach the dashboard: tailscaled
                            running and logged in, MagicDNS and HTTPS on, serve
                            forwarding this machine's name to the visualizer,
@@ -70,6 +72,7 @@ from pathlib import Path
 import credentials
 import envfile
 import health
+import netstate
 from redaction import SECRETS as _SECRETS, scrub  # noqa: F401
 import releases
 import tailnet
@@ -186,6 +189,14 @@ class System:
 
     def disk_usage(self, path):
         return shutil.disk_usage(path)
+
+    def resolve(self, name: str, timeout: float) -> bool:
+        """The system resolver answers for `name` (bounded: netstate's)."""
+        return netstate.SYSTEM.resolve(name, timeout)
+
+    def network(self) -> dict:
+        """netstate.look(): this machine's link, internet and DNS."""
+        return netstate.look()
 
     def read_range(self, path, start: int, n: int) -> bytes:
         """Exactly bytes [start, start+n) of a file (fewer at its end)."""
@@ -1756,6 +1767,26 @@ def make_disk(sys: System = SYSTEM, config: dict | None = None):
     return probe
 
 
+def make_network(sys: System = SYSTEM, config: dict | None = None):
+    """This machine on the internet (netstate.py): its link and address, the
+    internet by address, and DNS. Down links and a down router only warn --
+    the owner cannot fix the ISP, and the monitor holds every other check
+    while they last; DNS failing while the internet answers fails, because
+    on 2026-12-18 it outlasted the router's outage by ten minutes and only a
+    restart of the mini cleared it."""
+    def probe(rec, gh):
+        seen = sys.network()
+        st, line = seen.get("state"), f"{seen.get('said')}: {seen.get('detail')}"
+        if st == netstate.ONLINE:
+            return result(OK, f"online ({seen.get('detail')})", [line])
+        if st == netstate.DNS_DOWN:
+            return result(FAIL, "the mini's DNS is failing while the internet answers",
+                          [line], fingerprint="dns")
+        return result(WARN, f"{seen.get('said')}; other checks hold off until it is back",
+                      [line], fingerprint=st)
+    return probe
+
+
 #: Tailscale's states that mean the daemon is between states, not wrong.
 TAILSCALE_PASSING = ("Starting", "NoState")
 
@@ -1819,6 +1850,10 @@ def make_tailscale(sys: System = SYSTEM, config: dict | None = None, find_bin=No
         if state == "Running" and not (f["magicdns"] and f["https"]):
             bad.append("MagicDNS or HTTPS certificates are off")
             fps.append("dns")
+        if state == "Running" and (st.get("Self") or {}).get("Online") is False:
+            bad.append("the mini is offline to the tailnet (not connected to Tailscale's "
+                       "servers)")
+            fps.append("offline")
         if not hosts:
             bad.append(f"serve does not forward to the dashboard (:{port})")
             fps.append("serve-missing")
@@ -1829,10 +1864,48 @@ def make_tailscale(sys: System = SYSTEM, config: dict | None = None, find_bin=No
         if others:
             bad.append(f"serve also exposes {', '.join(others)[:120]}")
             fps.append("serve-extra")
+        if state == "Running" and dns and dns in hosts and not f["funnel"]:
+            # From the tailnet's side: the name through MagicDNS, then serve
+            # answering under it with the dashboard behind -- what the phone
+            # does, from this machine.
+            why, fp = _serve_answers(sys, budget, dns, evidence)
+            if why:
+                bad.append(why)
+                fps.append(fp)
         if bad:
             return result(FAIL, "; ".join(bad), evidence, fingerprint=",".join(fps))
         return result(OK, f"dashboard served at https://{dns}/ to the tailnet only", evidence)
     return probe
+
+
+#: What the tailnet-side request asks for: small, and served without a turn.
+SERVE_PATH = "/api/build"
+
+
+def _serve_answers(sys: System, budget: Budget, dns: str, evidence: list) -> tuple:
+    """("", "") when https://<dns>/ answers through serve; else (the trouble,
+    its fingerprint). Appends what it saw to `evidence`."""
+    try:
+        named = sys.resolve(dns, budget.left(5))
+    except Unavailable as e:
+        evidence.append(f"MagicDNS: not asked ({e})")
+        return "", ""
+    if not named:
+        evidence.append(f"MagicDNS: {dns} does not resolve on the mini")
+        return f"MagicDNS does not resolve {dns} on the mini", "magicdns"
+    url = f"https://{dns}{SERVE_PATH}"
+    t0 = sys.clock()
+    try:
+        code, _ = sys.http_get(url, {}, budget.left(10))
+    except Unavailable as e:
+        evidence.append(f"{url}: no answer ({str(e)[:120]})")
+        return f"serve does not answer at https://{dns}/", "serve-down"
+    took = sys.clock() - t0
+    evidence.append(f"{url}: HTTP {code} in {took:.1f}s")
+    if code >= 500:
+        return (f"serve answers at https://{dns}/ but the dashboard behind it does not "
+                f"(HTTP {code})", "viz-down")
+    return "", ""
 
 
 # --- the running revision ------------------------------------------------------------
@@ -1947,6 +2020,8 @@ def register_all(sys: System = SYSTEM, config: dict | None = None,
          "claude's credential, Apple certificates/profiles and the ASC key"),
         ("disk", make_disk(sys, config), _is_mini,
          "free space on the mini's data volume"),
+        ("network", make_network(sys, config), _is_mini,
+         "the mini's network link, its internet by address, and DNS"),
         ("tailscale", make_tailscale(sys, config), _is_mini,
          "the phone can reach the dashboard over Tailscale serve, tailnet-only"),
         ("revision", make_revision(sys), _is_mini,
@@ -2029,6 +2104,14 @@ def _decide_gateway(rec) -> str:
 TAILSCALE_ACTIONS = (
     ("not running", "on the mini, open the Tailscale app and connect "
                     "(Homebrew: sudo brew services start tailscale)"),
+    ("offline to the tailnet", "if the mini's internet is up, on the mini run "
+                               "`sudo brew services restart tailscale` (Homebrew's daemon) "
+                               "or quit and reopen the Tailscale app"),
+    ("MagicDNS does not resolve", "on the mini, `sudo brew services restart tailscale`; "
+                                  "check MagicDNS is on at https://login.tailscale.com/admin/dns"),
+    ("does not answer at", "Silkworm re-ran `silkworm tailscale on` already; if it still "
+                           "fails, on the mini run `sudo brew services restart tailscale`"),
+    ("behind it does not", "the dashboard is down behind serve: `silkworm restart` on the mini"),
     ("is stopped", "on the mini, open the Tailscale app and connect (or `tailscale up`)"),
     ("logged out", "on the mini, open the Tailscale app and sign in"),
     ("tailscale is ", "on the mini, open the Tailscale app and connect"),
@@ -2060,7 +2143,17 @@ def _decide_revision(rec) -> str:
     return ""
 
 
-DECISIONS = {"revision": _decide_revision, "backend-drift": _decide_drift, "app-store": _decide_app_store,
+def _decide_network(rec) -> str:
+    if rec.get("status") == FAIL:
+        return ("on the mini, add public DNS after the router: System Settings > Network > "
+                "Wi-Fi > Details > DNS, + 1.1.1.1 and 8.8.8.8 (keep 192.168.254.254 first); "
+                "until then, restarting the mini clears it")
+    if rec.get("status") == WARN:
+        return "nothing on the mini to do: check the router / ISP if it lasts"
+    return ""
+
+
+DECISIONS = {"network": _decide_network, "revision": _decide_revision, "backend-drift": _decide_drift, "app-store": _decide_app_store,
              "testflight": _decide_testflight, "credentials": _decide_credentials,
              "disk": _decide_disk, "gateway": _decide_gateway,
              "tailscale": _decide_tailscale}
@@ -2081,6 +2174,7 @@ SHORT = {"backend-drift": lambda rec: "backend current",
          "gateway": lambda rec: "Gateway up", "healthcheck": lambda rec: "healthcheck passes",
          "credentials": lambda rec: "credentials good", "disk": _short_disk,
          "tailscale": lambda rec: "dashboard reachable",
+         "network": lambda rec: "online",
          "revision": lambda rec: "runs a commit",
          "report": lambda rec: "report on schedule",
          "joblogs": lambda rec: "no crashes",

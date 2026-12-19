@@ -2951,7 +2951,8 @@ def test_deploy_rollback_paths():
               "def do_after_turn_detached", 1)[1])
 
 
-def _wd_world(home, status_seq, *, installed=True, deploying=False):
+def _wd_world(home, status_seq, *, installed=True, deploying=False, net=None, tail=None,
+              age=0.0):
     import watchdog as W
 
     class World(W.World):
@@ -2960,6 +2961,7 @@ def _wd_world(home, status_seq, *, installed=True, deploying=False):
             self.t = 1_000_000.0
             self.calls, self.alerts, self.checkouts = [], [], []
             self.seq = list(status_seq)
+            self.net, self.age = net, age
 
         def now(self):
             return self.t
@@ -2985,7 +2987,15 @@ def _wd_world(home, status_seq, *, installed=True, deploying=False):
             return True, "/live"
 
         def stderr_tail(self, n=20):
-            return "Traceback (most recent call last):\nNameError: name 'handle_ops' is not defined"
+            return tail or ("Traceback (most recent call last):\n"
+                            "NameError: name 'handle_ops' is not defined")
+
+        def network(self):
+            return self.net if self.net else {"state": "online", "said": "online",
+                                              "detail": "test"}
+
+        def stderr_age(self):
+            return self.age
 
         def alert(self, text):
             self.alerts.append(text)
@@ -3142,6 +3152,95 @@ def test_watchdog_rolls_back_once_and_alerts():
             os.environ["SILKWORM_LIVE_DIR"] = old_live
 
 
+def test_watchdog_never_rolls_back_for_a_network_outage():
+    import live as L
+    import netstate as N
+    import outages as O
+    import watchdog as W
+    print("\nthe watchdog on 2026-12-18: the bot down because the router was -- no rollback")
+    home = Path(tempfile.mkdtemp())
+    live_dir = Path(tempfile.mkdtemp()) / "live"
+    (live_dir / ".git").mkdir(parents=True)
+    (live_dir / "bot.py").write_text("")
+    old_live = os.environ.get("SILKWORM_LIVE_DIR")
+    os.environ["SILKWORM_LIVE_DIR"] = str(live_dir)
+    try:
+        good, before = "d837fedb" + "0" * 32, "13bc4294" + "0" * 32
+        L.write(home, {"live": good, "last_good": before, "previous_good": before})
+        offline = N._out(N.OFFLINE, "192.168.254.254", "none of 1.1.1.1 answered")
+        tail = ("  File \"/Users/x/.Silkworm-live/bot.py\", line 2505, in <module>\n"
+                "    app = App(client=localslack.Client(notes_root=BASE_DIR,\n"
+                "urllib.error.URLError: <urlopen error [Errno 8] nodename nor servname "
+                "provided, or not known>")
+        w = _wd_world(home, [None] * 12, net=offline, tail=tail)
+        r = [W.check(home, w, n=3) for _ in range(3)]
+        for _ in range(5):
+            w.t += 120
+            r.append(W.check(home, w, n=3))
+        kick = [c for c in w.calls if c[0] == "kickstart"]
+        check("the router's outage: down past N checks, and never rolled back or restarted",
+              r[2]["state"] == "network-down" and not w.checkouts and not kick
+              and L.read(home)["live"] == good, (r, w.checkouts, kick))
+        check("it says why", "network is down" in r[-1]["why"], r[-1])
+        rows = O.load(home)
+        check("the outage is still recorded, from its first failed check",
+              len(rows) == 1 and rows[0]["start"] == 1_000_000.0 and rows[0]["end"] is None,
+              rows)
+        w.net = N._out(N.ONLINE, "192.168.254.254", "back")
+        r = W.check(home, w, n=3)
+        check("network back, the bot still down with only network words in its stderr: "
+              "still no rollback -- its own last words blame the network",
+              r["state"] == "network-down" and "last words" in r["why"] and not w.checkouts, r)
+        w.age = 3600
+        w.seq = [None]
+        r = W.check(home, w, n=3)
+        st = json.loads((home / W.STATE_FILE).read_text())
+        check("but words an hour old do not: a hung bot's last lines excuse nothing",
+              r["state"] == "down" and w.checkouts == [before], (r, w.checkouts))
+        L.write(home, {"live": good, "last_good": before, "previous_good": before})
+        # Blamed (fresh) but the network fine for longer than any hold: act.
+        # (A fresh home: the rollback just above is that outage's one.)
+        home = Path(tempfile.mkdtemp())
+        L.write(home, {"live": good, "last_good": before, "previous_good": before})
+        (home / W.STATE_FILE).write_text(json.dumps({"down": 2, "first_fail": 1_000_000.0}))
+        w = _wd_world(home, [None], net=N._out(N.ONLINE, "gw", "ok"), tail=tail)
+        w.t = 1_000_000.0 + N.HOLD_MAX_S + 60
+        r = W.check(home, w, n=3)
+        check(f"words still fresh, the network fine, down past {N.HOLD_MAX_S // 3600}h: no "
+              "longer excused -- rolled back as for any crash",
+              r["state"] == "down" and w.checkouts == [before], (r, w.checkouts))
+        # A real, long ISP outage: past the hold it alerts, and still never rolls back.
+        home2 = Path(tempfile.mkdtemp())
+        L.write(home2, {"live": good, "last_good": before, "previous_good": before})
+        w4 = _wd_world(home2, [None] * 99, net=offline)
+        rs = []
+        for _ in range(3 + N.HOLD_MAX_S // 120):
+            rs.append(W.check(home2, w4, n=3))
+            w4.t += 120
+        check("a real outage longer than the hold: one alert, never a rollback or restart",
+              len(w4.alerts) == 1 and not w4.checkouts
+              and not [c for c in w4.calls if c[0] == "kickstart"]
+              and "Nothing was rolled back" in w4.alerts[0]
+              and rs[-1]["state"] == "network-down", (w4.alerts, w4.checkouts))
+        home = Path(tempfile.mkdtemp())
+        L.write(home, {"live": good, "last_good": before, "previous_good": before})
+        (home / W.STATE_FILE).write_text(json.dumps({"down": 2, "first_fail": w.t}))
+        w2 = _wd_world(home, [None] * 3, net=N._out(N.ONLINE, "gw", "ok"))
+        w2.t = w.t + 120
+        r2 = W.check(home, w2, n=3)
+        check("and a real crash with the network fine rolls back as always",
+              r2["state"] == "down" and w2.checkouts == [before], (r2, w2.checkouts))
+        w3 = _wd_world(home, [{"online": True, "pid": 9, "revision": {"started": before}}])
+        w3.t = w2.t + 120
+        check("answering again closes it", W.check(home, w3, n=3)["state"] == "up"
+              and "network" not in json.loads((home / W.STATE_FILE).read_text()))
+    finally:
+        if old_live is None:
+            os.environ.pop("SILKWORM_LIVE_DIR", None)
+        else:
+            os.environ["SILKWORM_LIVE_DIR"] = old_live
+
+
 def test_watchdog_alerts_reach_slack_and_push_without_the_bot():
     import alerts as A
     import smoke
@@ -3278,10 +3377,12 @@ def test_watchdog_is_its_own_launchd_job():
                 | {n.module.split(".")[0] for n in ast.walk(tree)
                    if isinstance(n, ast.ImportFrom) and n.module})
     allowed = set(sys.stdlib_module_names) | {"alerts", "live", "outages", "jsonstore",
-                                               "envfile", "smoke", "threadnotes", "__future__"}
+                                               "envfile", "smoke", "threadnotes", "netstate",
+                                               "__future__"}
     check("it imports only the stdlib and this checkout's stdlib-only modules",
           imported <= allowed, imported - allowed)
-    for mod in ("alerts", "live", "outages", "jsonstore", "envfile", "smoke", "threadnotes"):
+    for mod in ("alerts", "live", "outages", "jsonstore", "envfile", "smoke", "threadnotes",
+                "netstate"):
         src = (BASE / f"{mod}.py").read_text()
         imp = {n.names[0].name.split(".")[0] for n in ast.walk(ast.parse(src))
                if isinstance(n, ast.Import)} | {n.module.split(".")[0] for n in
