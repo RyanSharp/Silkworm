@@ -675,9 +675,14 @@ def make_report(sys: System = SYSTEM, config: dict | None = None):
 
 TRACEBACK_HEAD = "Traceback (most recent call last):"
 #: A crash counts as over once the log has this many non-blank lines after
-#: it with no traceback, and has been quiet QUIET_S (a run finished cleanly).
+#: it with no traceback, and either has been quiet QUIET_S (a run finished
+#: cleanly) or has gone on writing for STEADY_S since the crash with no new
+#: traceback. The second is for logs written more often than every QUIET_S
+#: (the heartbeat, the trader during market hours): they are never quiet, so
+#: quiet alone would keep their crash, and its incident, open for ever.
 CLEAN_LINES = 5
 QUIET_S = 120
+STEADY_S = 30 * 60
 #: Bytes of a log read per probe at most: what it wrote since the last one.
 READ_CAP = 512_000
 #: The trader's job logs watched for tracebacks, unless health.toml says.
@@ -791,8 +796,10 @@ def scan_log(state: dict | None, size: int, ino: int, mtime: float, read, now: f
         keep = [t for t in st["hits"].get(p["regex"]) or ()
                 if t >= now - float(p.get("window_min") or 60) * 60]
         st["hits"][p["regex"]] = keep[-50:]
-    if st["crash"] and st["clean"] >= CLEAN_LINES and now - mtime >= QUIET_S:
-        st["crash"] = None                          # a clean run since
+    if st["crash"] and st["clean"] >= CLEAN_LINES and (
+            now - mtime >= QUIET_S                  # a clean run since, finished
+            or now - float(st["crash"].get("seen") or now) >= STEADY_S):  # still writing
+        st["crash"] = None
         st["clean"] = 0
     return st
 

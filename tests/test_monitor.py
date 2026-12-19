@@ -437,6 +437,25 @@ def test_joblogs_scan_reads_only_what_is_new():
     check("a clean run after it, still being written: not yet over", st4["crash"])
     st5 = scan(st4, 40 + P.QUIET_S, mtime=40)
     check("quiet for QUIET_S after enough clean lines: over", st5["crash"] is None)
+    # A log written every minute is never quiet for QUIET_S; its crash must
+    # still end once it has gone on cleanly for STEADY_S.
+    busy = {"ino": 1, "off": st3["off"], "crash": dict(st3["crash"]), "clean": 0, "hits": {}}
+    t = 30
+    for _ in range(4):
+        t += 60
+        log_["text"] += "".join(f"tick {t} {i}\n" for i in range(3))
+        busy = scan(busy, t, mtime=t)
+    check("a busy log, clean lines but within STEADY_S of the crash: not yet over",
+          busy["crash"] and busy["clean"] >= P.CLEAN_LINES)
+    t = 30 + P.STEADY_S
+    log_["text"] += "tick\n"
+    busy = scan(busy, t, mtime=t)
+    check("a busy log written within the last minute, STEADY_S clean since the crash: over",
+          busy["crash"] is None)
+    busy2 = {"ino": 1, "off": len(log_["text"].encode()), "crash": dict(st3["crash"]), "clean": 0, "hits": {}}
+    log_["text"] += "tick\n"
+    busy2 = scan(busy2, 30 + P.STEADY_S, mtime=30 + P.STEADY_S)
+    check("...but not on time alone: too few clean lines keeps it open", busy2["crash"])
     log_["text"] = "rotated\n" + tb
     st6 = scan(st5, 500)
     check("a log rotated (smaller than where we were) is read from its start",
