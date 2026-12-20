@@ -688,3 +688,75 @@ def test_a_review_pass_is_parked_by_the_landings_answer_not_its_own_guess():
           after["state"] != T.AWAITING_APPROVAL
           and not any("Not landed" in (p or "") for p in posted),
           f"{after['state']} {posted}")
+
+
+def test_a_review_pass_reads_live_code_held_only_on_origin():
+    """A local branch reset to the base while origin holds live order code
+    changes nothing locally. Read by name, the pre-check called it clear and
+    sent the landing to the CI thread, where the landing -- having restored
+    the branch from origin -- refused it as owner-approval and the task stayed
+    `done`, never parked for your Approve. The pre-check reads the copy that
+    holds the work (branches.work_tip), so the landing runs here and parks."""
+    import tasks as T
+    repo, g = _repo()
+    bare = Path(tempfile.mkdtemp()) / "origin.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True,
+                   capture_output=True)
+    g("remote", "add", "origin", str(bare))
+    g("push", "-q", "origin", "main")
+    g("checkout", "-q", "-b", "silkworm/tsk_orig")
+    (repo / "trader" / "runner").mkdir(parents=True)
+    _commit(repo, g, "trader/runner/live.py", "class LiveRunner: moc = True\n")
+    g("push", "-q", "origin", "silkworm/tsk_orig")
+    g("checkout", "-q", "main")
+    g("branch", "-f", "silkworm/tsk_orig", "main")     # the local ref, reset
+    g("fetch", "-q", "origin")
+    store = T.TaskStore(Path(tempfile.mkdtemp()) / "t.json")
+    _monitor_fix(store, repo, "tsk_orig")
+    landed, posted, started = [], [], []
+    refusal = {"eligible": False, "landed": False, "stage": "owner-approval",
+               "detail": "it changes trader's live configuration (trader/runner/live.py), "
+                         "which lands only on your approval; it lands when you Approve it"}
+    ns = _review_ns(store, refusal, landed, posted, started)
+    check("the pre-check sees the live file on origin's copy",
+          "trader/runner/live.py" in ns["live_gate"](store.get("tsk_orig")),
+          ns["live_gate"](store.get("tsk_orig")))
+    ns["resolve_review"]({"id": "tsk_rev", "parent": "tsk_orig"}, "reviewer", PASS_REVIEW,
+                         "C", "1")
+    after = store.get("tsk_orig")
+    check("its landing runs in this turn, not on the CI thread",
+          landed == ["tsk_orig"] and started == [], f"{landed} {started}")
+    check("and it waits in awaiting_approval, where Approve lands it",
+          after["state"] == T.AWAITING_APPROVAL, after["state"])
+
+
+def test_the_live_gate_reads_every_remote_copy_when_they_disagree():
+    """Local branch reset; origin holds three harmless commits, a second remote
+    one commit to live order code. work_tip alone would pick origin's and read
+    the branch as clear; every copy with work is read, so it is live."""
+    import tasks as T
+    repo, g = _repo()
+    remotes = {}
+    for r in ("origin", "other"):
+        remotes[r] = Path(tempfile.mkdtemp()) / f"{r}.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(remotes[r])], check=True,
+                       capture_output=True)
+        g("remote", "add", r, str(remotes[r]))
+        g("push", "-q", r, "main")
+    g("checkout", "-q", "-b", "silkworm/tsk_two")
+    for i in range(3):
+        _commit(repo, g, f"note{i}.txt", f"{i}\n")
+    g("push", "-q", "origin", "silkworm/tsk_two")
+    g("checkout", "-q", "-B", "silkworm/tsk_two", "main")
+    (repo / "trader" / "runner").mkdir(parents=True)
+    _commit(repo, g, "trader/runner/live.py", "class LiveRunner: moc = True\n")
+    g("push", "-q", "other", "silkworm/tsk_two")
+    g("checkout", "-q", "main")
+    g("branch", "-f", "silkworm/tsk_two", "main")
+    g("fetch", "-q", "--all")
+    store = T.TaskStore(Path(tempfile.mkdtemp()) / "t.json")
+    _monitor_fix(store, repo, "tsk_two")
+    ns = _review_ns(store, {}, [], [], [])
+    gate = ns["live_gate"](store.get("tsk_two"))
+    check("a live file on any remote copy holds it for you",
+          "trader/runner/live.py" in gate, gate)

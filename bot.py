@@ -10116,8 +10116,29 @@ def task_live_paths(task: dict) -> list:
     repo = branches.repo_for(task)
     if not repo:
         return []
-    return operator_role.live_paths_touched(repo, branches.name_for(task),
-                                            task_base(task) or "HEAD", prefixes)
+    base = task_base(task) or "HEAD"
+    name = branches.name_for(task)
+    # The copies that hold the work (branches.work_copies), not the local ref
+    # by name: a local branch reset to the base while origin holds live code
+    # changes nothing locally, so a passing review read it as clear and sent
+    # its landing to the CI thread -- where land_if_ready, once
+    # restore_from_remote had moved the ref, refused it as owner-approval and
+    # the task stayed `done`, never parked for your Approve. Every copy with
+    # work is read, so remote copies that disagree cannot hide one. Measured
+    # against the base as the landing resolves it (task_base, no HEAD
+    # fallback). No copy with work: the name, which fails closed if missing.
+    refs = []
+    try:
+        bases, _ = branches.base_for(repo, task_base(task))
+        refs = branches.work_copies(repo, name, bases)
+    except Exception:
+        log.exception("could not tell which copies of %s hold its work", name)
+    hit = []
+    for ref in refs or [name]:
+        for path in operator_role.live_paths_touched(repo, ref, base, prefixes):
+            if path not in hit:
+                hit.append(path)
+    return hit
 
 
 def live_gate(task: dict) -> str:

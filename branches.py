@@ -561,6 +561,27 @@ def work_tip(repo, branch: str, bases) -> tuple:
     return ref, _tip(repo, ref)
 
 
+def work_copies(repo, branch: str, bases) -> list:
+    """Every copy of `branch` that holds work the base lacks: the local
+    branch alone when it does (or git would not say), else each remote copy
+    that does, measured as work_tip measures them.
+
+    For a gate that must not read past any of them: where remote copies
+    disagree, work_tip names one and restore_from_remote refuses, so a check
+    that read only work_tip's copy could miss what another one changes.
+    """
+    found = existing(repo).get(branch)
+    refs = _live(repo, branch, found, retired(repo))
+    if not refs:
+        return []
+    bases = (bases,) if isinstance(bases, str) else tuple(bases or ())
+    counts = _waiting(repo, bases, refs) if bases else {ref: None for ref in refs}
+    local = f"{_HEADS}{branch}"
+    if local in counts and counts[local] != 0:
+        return [local]
+    return [ref for ref, n in counts.items() if ref != local and n != 0]
+
+
 def restore_from_remote(repo, branch: str, base: str) -> str:
     """Point the local branch at a remote copy's work when it has none of its own.
 
