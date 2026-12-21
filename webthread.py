@@ -23,6 +23,7 @@ import time
 import uuid
 from pathlib import Path
 
+import retry
 import tasks
 
 #: One file's limit. A phone photo is a few MB; this is a screen recording.
@@ -34,6 +35,8 @@ RECENT_TURNS = 5
 #: Sources whose task is one message in a conversation (handle_prompt makes
 #: "slack" and "ui" ones; a deferred wake-up is "defer"): tasks.TURN_SOURCES.
 CONVERSATION_SOURCES = tasks.TURN_SOURCES
+#: Sources that are a message the owner sent (Slack, the dashboard's chat).
+OWNER_SOURCES = ("slack", "ui")
 
 
 class Refused(ValueError):
@@ -161,13 +164,26 @@ def thread_state(turns: list[dict], running: bool) -> dict:
     moment it arrives -- whichever side sent it. `ref` is the task's
     source_ref: the message ts, which /web-message hands back to the page.
     """
-    convo = [t for t in turns if t.get("driver") == "inline"
-             and t.get("source") in CONVERSATION_SOURCES]
+    # A turn the usage limit parked has been handed to the queue runner
+    # (driver "queue") for its retry, and is still this conversation's: left
+    # out, the thread just stopped, with nothing to say it would go on.
+    convo = [t for t in turns if t.get("source") in CONVERSATION_SOURCES
+             and (t.get("driver") == "inline" or t.get("limit_wait")
+                  # A message of yours stays yours once the queue retried
+                  # it: its retry failing must not drop it from the thread.
+                  or (t.get("source") in OWNER_SOURCES and tasks.is_turn(t)))]
 
     def row(t):
         r = {"ref": t.get("source_ref") or "", "id": t.get("id"), "state": t.get("state"),
              "title": t.get("title") or "", "source": t.get("source") or "",
              "at": t.get("updated") or t.get("created") or 0}
+        lw = t.get("limit_wait") or {}
+        if lw.get("until"):
+            # {until, known}: the page says "waiting for the usage limit to
+            # reset at HH:MM" while blocked, "resuming" once queued again.
+            known = bool(lw.get("known", True))
+            r["limit"] = {"until": lw["until"], "known": known,
+                          "detail": retry.limit_detail(lw["until"], known)}
         if t.get("state") in (tasks.FAILED, tasks.CANCELLED, tasks.BLOCKED):
             r["why"] = _why(t)
         elif t.get("state") == tasks.QUEUED:
@@ -177,12 +193,16 @@ def thread_state(turns: list[dict], running: bool) -> dict:
             elif (t.get("not_injected") or {}).get("why"):
                 r["why"] = str(t["not_injected"]["why"])[:200]
         return r
-    queued = [row(t) for t in convo if t.get("state") == tasks.QUEUED]
+    # Queued behind the running turn: a resuming limit turn is not that.
+    queued = [row(t) for t in convo if t.get("state") == tasks.QUEUED
+              and not t.get("limit_wait")]
+    resuming = [row(t) for t in convo if t.get("state") == tasks.QUEUED
+                and t.get("limit_wait")]
     now = [row(t) for t in convo if t.get("state") == tasks.RUNNING]
     ended = [row(t) for t in convo
              if t.get("state") not in (tasks.QUEUED, tasks.RUNNING)][-RECENT_TURNS:]
     return {"ok": True, "running": bool(running) or bool(now), "queued": queued,
-            "turns": ended + now + queued}
+            "turns": ended + resuming + now + queued}
 
 
 # --- a message sent twice is sent once ------------------------------------------

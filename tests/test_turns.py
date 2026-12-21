@@ -1199,7 +1199,8 @@ def test_transient_retry():
     kind, when = R.retry_at("session limit · resets 7pm", 1, now)
     check("quota waits for the reset", datetime.fromtimestamp(when).hour == 19)
     _, when = R.retry_at("usage limit reached", 1, now)
-    check("quota with no stated time waits a while", 25 <= (when - now) / 60 <= 35)
+    check("a usage limit with no stated time is probed every 15 minutes",
+          (when - now) == R.QUOTA_FALLBACK_S == 15 * 60)
     first = R.retry_at("529 Overloaded", 1, now)[1] - now
     later = R.retry_at("529 Overloaded", 3, now)[1] - now
     check("overload backs off progressively", later > first)
@@ -1615,8 +1616,9 @@ def test_dead_background_threads_are_reported():
 # and on 2026-09-22 did it five times, some 260 claims. Every claim spent one of
 # the task's MAX_AUTO_RETRIES, so five outages failed work that never started.
 
-def _outage_harness():
-    """The real worker, executor and fail_or_retry, over a scratch store."""
+def _outage_harness(error: str = ""):
+    """The real worker, executor and fail_or_retry, over a scratch store.
+    Every turn dies of `error`; by default the CLI's session-limit message."""
     import threading
     import retry as R, tasks as T, roles
     from tasks import TaskStore
@@ -1639,7 +1641,7 @@ def _outage_harness():
         calls.append(goal)
         if "does work" in goal:
             kw["on_activity"]("Bash", {"command": "make"})
-        raise ClaudeError(f"You've hit your session limit · resets {resets}")
+        raise ClaudeError(error or f"You've hit your session limit · resets {resets}")
 
     fail_or_retry = _bot_func("fail_or_retry", task_store=st, retry=R, tasks=T,
                               RUNNER_HOLD=hold, log=logging.getLogger("test"),
@@ -1655,7 +1657,8 @@ def _outage_harness():
         repo_guard=lambda *a, **k: contextlib.nullcontext(),
         render_block=lambda _: "", RUNNING={}, RUNNING_TASKS={},
         ClaudeStopped=ClaudeStopped, ClaudeError=ClaudeError,
-        RUNNER_HOLD=hold, fail_or_retry=fail_or_retry)
+        RUNNER_HOLD=hold, fail_or_retry=fail_or_retry,
+        limit_line=lift("limit_line", task_store=st, retry=R)["limit_line"])
 
     def idle(_s):
         raise Idle()
@@ -1686,7 +1689,12 @@ def _outage_harness():
 
 def test_a_global_outage_does_not_drain_the_queue():
     print("\none global outage must not drain the queue")
-    h = _outage_harness()
+    _outage_drains_nothing(_outage_harness("API Error: 529 Overloaded"), limit=False)
+    print("\n... nor does the usage limit, which spends nothing at all")
+    _outage_drains_nothing(_outage_harness(), limit=True)
+
+
+def _outage_drains_nothing(h, limit: bool):
     st, T, R = h.st, h.T, h.R
     ids = [st.create(f"task {i}", driver="queue", source="ui",
                      scope={"cwd": h.cwd})["id"] for i in range(10)]
@@ -1695,18 +1703,19 @@ def test_a_global_outage_does_not_drain_the_queue():
 
     h.one_pass()
     states = [st.get(t)["state"] for t in ids]
-    check("a quota failure stops the runner after one task",
+    check("a transient failure stops the runner after one task",
           len(h.calls) == 1, f"{len(h.calls)} turns run in one pass")
-    check("the one that hit it is parked for the reset",
+    check("the one that hit it is parked for its retry",
           states[0] == T.BLOCKED and st.get(ids[0])["retry_at"])
     check("everything behind it is still queued, unclaimed",
           states[1:] == [T.QUEUED] * 9, str(states))
     check("and nothing behind it was charged an attempt",
           all(not st.get(t)["attempts"] for t in ids[1:]))
     check("the runner is held, not merely slowed",
-          h.hold.remaining() > 60, f"{h.hold.remaining():.0f}s")
+          h.hold.remaining() > 50, f"{h.hold.remaining():.0f}s")
     check("a run that never reached work costs no attempt",
-          st.get(ids[0])["attempts"] == 0 and st.get(ids[0])["false_starts"] == 1,
+          st.get(ids[0])["attempts"] == 0
+          and st.get(ids[0])["false_starts"] == (0 if limit else 1),
           str({k: st.get(ids[0])[k] for k in ("attempts", "false_starts")}))
 
     # Many outage windows in a row, more than the retry budget.
@@ -1722,6 +1731,16 @@ def test_a_global_outage_does_not_drain_the_queue():
           all(not r["attempts"] for r in recs))
     check("each window cost one probe, not a pass over the queue",
           len(h.calls) == windows + 1, f"{len(h.calls)} turns")
+    if limit:
+        check("a usage limit is no false start either: it counts against nothing",
+              sum(r["false_starts"] for r in recs) == 0)
+        check("and the parked task says it waits on the limit",
+              (st.get(ids[0]).get("limit_wait") or {}).get("until"))
+        st.update(ids[0], false_starts=R.MAX_FALSE_STARTS, attempts=R.MAX_AUTO_RETRIES)
+        h.next_window(); h.one_pass()
+        check("so however many there were, the limit never fails it",
+              st.get(ids[0])["state"] == T.BLOCKED, st.get(ids[0])["state"])
+        return
     check("the refunds are counted, not forgotten",
           sum(r["false_starts"] for r in recs) == windows + 1)
 
@@ -1734,7 +1753,7 @@ def test_a_global_outage_does_not_drain_the_queue():
     # Counted, because the next task's failure would close the hold anyway:
     # the question is whether the runner went on to claim it at all.
     check("and still holds the runner, though it is not retried",
-          len(h.calls) == before + 1 and h.hold.remaining() > 60,
+          len(h.calls) == before + 1 and h.hold.remaining() > 50,
           f"{len(h.calls) - before} turns in the pass")
 
     # A success anywhere is evidence the outage is over.
@@ -1745,7 +1764,7 @@ def test_a_global_outage_does_not_drain_the_queue():
 
 def test_work_that_started_still_spends_its_budget():
     print("\na run that did real work still counts against its retries")
-    h = _outage_harness()
+    h = _outage_harness("API Error: 529 Overloaded")
     st, T, R = h.st, h.T, h.R
     tid = st.create("this one does work", driver="queue", source="ui",
                     scope={"cwd": h.cwd})["id"]
@@ -1759,6 +1778,18 @@ def test_work_that_started_still_spends_its_budget():
           "otherwise the refund has quietly made retries unlimited")
     check("the budget ran out exactly where it always did",
           len(h.calls) == R.MAX_AUTO_RETRIES, f"{len(h.calls)} runs")
+
+    print("\n... except the usage limit, however far the run got")
+    h = _outage_harness()
+    tid = h.st.create("this one does work", driver="queue", source="ui",
+                      scope={"cwd": h.cwd})["id"]
+    for _ in range(R.MAX_AUTO_RETRIES * 2):
+        h.one_pass(); h.next_window()
+    check("work cut off by the usage limit is never charged for it",
+          h.st.get(tid)["attempts"] == 0 and not h.st.get(tid)["false_starts"],
+          str({k: h.st.get(tid)[k] for k in ("attempts", "false_starts")}))
+    check("nor ever given up on",
+          h.st.get(tid)["state"] in (T.BLOCKED, T.QUEUED), h.st.get(tid)["state"])
 
 
 def test_false_starts_still_back_off():
@@ -3406,6 +3437,17 @@ class _FakeCLI:
         if self.fail:
             e, self.fail = self.fail, None
             raise e
+        if self.quota == "midwork":
+            # The limit arrives part-way through the work: a tool call made
+            # and answered, then the CLI's synthetic stand-in and the error.
+            if kw.get("on_activity"):
+                kw["on_activity"]("Bash", {"command": "make"})
+            self._write(sid, {"type": "assistant", "message": {
+                "model": "claude-opus-5-5", "role": "assistant",
+                "content": [{"type": "tool_use", "id": "t1", "name": "Bash",
+                             "input": {"command": "make"}}]}})
+            self._write(sid, {"type": "user", "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]}})
         if self.quota:
             self._write(sid, {"type": "assistant", "message": {
                 "model": "<synthetic>", "role": "assistant",
@@ -3416,7 +3458,7 @@ class _FakeCLI:
         for e in self.entries(sid):
             if e["type"] == "assistant" and e["message"].get("model") != "<synthetic>":
                 carried = []
-            elif e["type"] == "user":
+            elif e["type"] == "user" and isinstance(e["message"]["content"], str):
                 carried.append(e["message"]["content"])
         self.requests.append(carried)
         self._write(sid, {"type": "assistant", "message": {
@@ -3427,6 +3469,13 @@ class _FakeCLI:
 
     def times_sent(self, text):
         return sum(r.count(text) for r in self.requests)
+
+    def replies(self, sid):
+        """The real replies in a session (tool calls aside): each one an
+        answer the thread was given."""
+        return [e for e in self.entries(sid) if e["type"] == "assistant"
+                and e["message"].get("model") != "<synthetic>"
+                and e["message"]["content"][0].get("type") == "text"]
 
 
 class _SlackFake:
@@ -3464,7 +3513,7 @@ def _delivery_bot(root, cli):
     ts = T.TaskStore(root / "t.json")
     harv = types.SimpleNamespace(find_transcript=cli.find)
     locks: dict = {}
-    hold = types.SimpleNamespace(open=lambda: None, close=lambda *a: None)
+    hold = types.SimpleNamespace(open=lambda: None, close=lambda *a, **k: None)
 
     slack = _SlackFake()
 
@@ -3480,15 +3529,15 @@ def _delivery_bot(root, cli):
     class Reactions:
         msg = None
         def __init__(self, *a): pass
-        working = done = failed = cleared = lambda self: None
+        working = done = failed = cleared = waiting = lambda self: None
     app = MagicMock()
     app.client = slack
     ns = lift("note_delivery", "carry_pending", "fail_or_retry", "DELIVERY_SOURCES", "CARRY_NOTE",
-              "settle_marks", "mark_parked", "CARRIED_LINE",
+              "settle_marks", "mark_parked", "CARRIED_LINE", "limit_line",
               task_store=ts, harvester=harv, RUNNER_HOLD=hold, app=app,
               WORKING="hourglass", DONE="white_check_mark", FAILED="bangbang")
     helpers = {k: ns[k] for k in ("note_delivery", "carry_pending", "fail_or_retry",
-                                  "CARRY_NOTE", "settle_marks", "mark_parked")}
+                                  "CARRY_NOTE", "settle_marks", "mark_parked", "limit_line")}
     common = dict(store=st, task_store=ts, tasks=T, roles=roles, harvester=harv,
                   run_turn=cli.run_turn, Path=Path, time=time, uuid=uuid,
                   shutil=shutil, threading=threading, contextlib=contextlib,
@@ -3896,3 +3945,319 @@ def test_a_new_threads_first_message_is_not_split_across_sessions():
     check("the next message carries it, and closes it",
           cli.requests == [[A1, "the A1, not the mini"]] and rec["state"] == T.DONE,
           str(cli.requests))
+
+
+# --- the usage limit: a wait, never a failure, resumed exactly once ---------------
+# A turn the Claude usage limit (5-hour or weekly) cut off used to stop and
+# stay stopped: the weekly limit's message matched nothing and failed every
+# turn it hit (2026-11-22..24), and a parked conversation turn vanished from
+# the dashboard (it moves to the queue) with only the raw error left in Slack.
+
+def test_the_usage_limit_is_read_as_the_cli_says_it():
+    import retry as R
+    from datetime import datetime
+    print("\nthe usage limit's own words: which, until when")
+    weekly = "You've hit your weekly limit · resets Nov 25 at 6am (America/Los_Angeles)"
+    now = datetime(2026, 11, 22, 4, 30).timestamp()
+    for text in (weekly, "You've hit your 5-hour limit · resets 5pm (America/Los_Angeles)",
+                 "You've hit your session limit · resets 7:40pm (America/Los_Angeles)",
+                 "You've hit your limit\u2026"):
+        check(f"a usage limit: {text[14:44]}", R.classify(text) == R.QUOTA)
+    at = R.reset_at(weekly, now)
+    check("the weekly limit's date is read, not just its hour",
+          at and datetime.fromtimestamp(at).strftime("%m-%d %H:%M") == "11-25 06:00",
+          str(at and datetime.fromtimestamp(at)))
+    when, known = R.limit_wait(weekly, now)
+    check("and waited out, just past it", known and 0 < when - at <= 120)
+    check("a weekly limit may hold the queue for its days",
+          R.hold_cap(weekly) >= 3 * 86400 and R.hold_cap("resets 5pm") == R.HOLD_CAP_S)
+    six = datetime(2026, 11, 22, 18, 5).timestamp()
+    check("a reset read just after it passed is now, not tomorrow",
+          abs(R.reset_at("resets 6pm", six) - datetime(2026, 11, 22, 18, 0).timestamp()) < 1)
+    late = datetime(2026, 11, 22, 18, 40).timestamp()
+    check("one long past is tomorrow's",
+          datetime.fromtimestamp(R.reset_at("resets 6pm", late)).day == 23)
+    check("a date early next year, read in December, is next year's",
+          datetime.fromtimestamp(R.reset_at("resets Jan 2 at 6am",
+                                            datetime(2026, 12, 30).timestamp())).year == 2027)
+    when, known = R.limit_wait("You've hit your limit", now)
+    check("no reset stated: probed every 15 minutes", not known and when - now == 15 * 60)
+    when, known = R.limit_wait("You've hit your 5-hour limit · resets 6pm", six)
+    check("a reset already past (the limit outlasted it) is probed, not hammered",
+          not known and when - six == 15 * 60, f"{when - six:.0f}s")
+    when, known = R.limit_wait(weekly, datetime(2026, 11, 26, 9, 0).timestamp())
+    check("nor is a weekly one read after its date",
+          not known and when - datetime(2026, 11, 26, 9, 0).timestamp() == 15 * 60)
+    for text in ("Disk quota exceeded", "API Error: 429 rate_limit_error"):
+        check(f"not the usage limit, so it keeps its budget: {text}",
+              not R.is_usage_limit(text)
+              and R.retry_at(text, R.MAX_AUTO_RETRIES, now) is None)
+    check("never given up on, whatever the budget says",
+          R.retry_at(weekly, R.MAX_AUTO_RETRIES, now, false_starts=R.MAX_FALSE_STARTS))
+    check("the board's words for it",
+          R.limit_detail(datetime(2026, 11, 22, 17, 1).timestamp(), True,
+                         datetime(2026, 11, 22, 15, 0).timestamp())
+          == "waiting for the usage limit to reset at 17:00")
+
+
+def _resume_after_reset(bot, lane):
+    """The reset arrives: the scheduler requeues what is due, and the lane's
+    worker claims and runs until nothing is left for it. Returns the runs."""
+    import tasks as T
+    for tid in bot.tasks.due_retries(time.time() + 9 * 86400):
+        bot.tasks.transition(tid, T.QUEUED, "retry time reached")
+    runs = []
+    while True:
+        t = bot.tasks.claim(wakeups=(lane == "wake"))
+        if not t:
+            return runs
+        runs.append(t["id"])
+        bot.execute(t)
+
+
+def test_a_conversation_cut_off_mid_turn_by_the_limit_resumes_once():
+    import tasks as T, webthread
+    print("\na conversation turn the usage limit cut off mid-work, then resumed")
+    root, cli, bot, key = _delivery_world()
+    before = len(cli.replies("S1"))
+    cli.quota = "midwork"
+    bot.prompt({"channel": "D1", "ts": "2.0", "thread_ts": "1.0", "user": "U1",
+                "text": "refactor the parser"}, lambda **k: None, None)
+    cli.quota = False
+    first = next(t for t in bot.tasks.all().values() if t.get("goal") == "refactor the parser")
+    rec = bot.tasks.get(first["id"])
+    check("parked, not failed", rec["state"] == T.BLOCKED, rec["state"])
+    check("waiting on the limit, until its stated reset",
+          (rec.get("limit_wait") or {}).get("until") and rec["limit_wait"].get("known"))
+    check("and it cost no attempt, though it had started work",
+          rec["attempts"] == 0 and not rec["false_starts"],
+          str({k: rec[k] for k in ("attempts", "false_starts")}))
+    lines = [t for t in bot.slack.lines.values() if t]
+    check("the thread says it waits, and until when -- not the raw error",
+          any("usage limit to reset at" in t and "23:30" in t for t in lines)
+          and not any(t.startswith(":warning:") for t in lines), str(lines))
+    shown = webthread.thread_state(bot.tasks.by_thread(key), False)["turns"]
+    check("the dashboard's thread shows it, though the queue now holds it",
+          any(t["state"] == T.BLOCKED and "usage limit to reset at" in (t.get("limit") or {}).get("detail", "")
+              for t in shown), str(shown))
+
+    # Another message while the limit lasts: it waits too, and is folded in.
+    cli.quota = True
+    bot.prompt({"channel": "D1", "ts": "3.0", "thread_ts": "1.0", "user": "U1",
+                "text": "and rename it while you're there"}, lambda **k: None, None)
+    cli.quota = False
+    second = next(t for t in bot.tasks.all().values()
+                  if t.get("goal") == "and rename it while you're there")
+    check("(the second message waits on the limit too)",
+          bot.tasks.get(second["id"])["state"] == T.BLOCKED)
+
+    import tasks as TT
+    for tid in bot.tasks.due_retries(time.time() + 9 * 86400):
+        bot.tasks.transition(tid, TT.QUEUED, "retry time reached")
+    check("resumed in the quick lane, not behind the task lane's work",
+          bot.tasks.claim(wakeups=False) is None)
+    runs = _resume_after_reset(bot, "wake")
+    check("one request after the reset, carrying the later message and a note "
+          "that it was interrupted -- the first message never resent",
+          cli.requests == [["and rename it while you're there", QUOTA_NUDGE]],
+          str(cli.requests))
+    check("one reply for both", len(cli.replies("S1")) == before + 1,
+          f"{len(cli.replies('S1')) - before} replies")
+    check("both closed", all(bot.tasks.get(t["id"])["state"] == T.DONE for t in (first, second)))
+    check("the later message answered in the first one's turn",
+          bot.tasks.get(second["id"]).get("carried_into") in (first["id"], "a later turn"))
+    check("and nothing is left waiting on the limit",
+          not any(r.get("limit_wait") for r in bot.tasks.all().values()))
+    shown = webthread.thread_state(bot.tasks.by_thread(key), False)["turns"]
+    check("the dashboard no longer says it waits", not any(t.get("limit") for t in shown))
+    check("each resumed at most once", len(runs) <= 2 and len(set(runs)) == len(runs), str(runs))
+
+
+def test_work_a_turn_did_before_the_limit_is_not_its_answer():
+    import tasks as T
+    print("\na turn's own tool calls before the limit do not count as answering it")
+    root, cli, bot, key = _delivery_world()
+    before = len(cli.replies("S1"))
+    cli.quota = "midwork"
+    bot.prompt({"channel": "D1", "ts": "2.0", "thread_ts": "1.0", "user": "U1",
+                "text": "refactor the parser"}, lambda **k: None, None)
+    cli.quota = False
+    tid = next(t["id"] for t in bot.tasks.all().values() if t.get("goal") == "refactor the parser")
+    runs = _resume_after_reset(bot, "wake")
+    check("resumed once", runs == [tid], str(runs))
+    check("and asked to carry on, not closed as answered by its own tool calls",
+          cli.requests == [[QUOTA_NUDGE]], str(cli.requests))
+    check("one reply in the thread", len(cli.replies("S1")) == before + 1)
+    check("done", bot.tasks.get(tid)["state"] == T.DONE)
+
+
+def test_a_queued_task_cut_off_by_the_limit_resumes_its_session():
+    import tasks as T, delivery
+    print("\nqueued work the usage limit cut off resumes its own session, once")
+    root, cli, bot, key = _delivery_world()
+    goal = "Write the quarterly report into docs/report.md"
+    tid = bot.tasks.create(goal, source="dashboard", driver="queue", thread=key,
+                           scope={"cwd": str(root)})["id"]
+    bot.tasks.transition(tid, T.RUNNING, "claimed")
+    cli.quota = "midwork"
+    bot.execute(bot.tasks.get(tid))
+    cli.quota = False
+    rec = bot.tasks.get(tid)
+    check("parked on the limit", rec["state"] == T.BLOCKED and rec.get("limit_wait"))
+    check("not charged for it", rec["attempts"] == 0 and not rec["false_starts"],
+          str({k: rec[k] for k in ("attempts", "false_starts")}))
+    check("its session is kept to resume",
+          (rec.get("checkpoint") or {}).get("session_id") == "S1"
+          and rec["checkpoint"].get("cause") == "quota", str(rec.get("checkpoint")))
+    runs = _resume_after_reset(bot, "task")
+    check("claimed once after the reset", runs == [tid], str(runs))
+    check("resumed with a note that the limit interrupted it -- the goal not restated",
+          cli.requests == [[delivery.LIMIT_RESUME]], str(cli.requests))
+    rec = bot.tasks.get(tid)
+    check("and done", rec["state"] == T.DONE and not rec.get("checkpoint"), rec["state"])
+    check("its retry budget untouched by the wait", rec["attempts"] == 1)
+
+
+def test_a_prompt_the_session_never_got_is_sent_on_resume():
+    import tasks as T
+    print("\nwork cut off before its prompt reached the session sends it, not 'carry on'")
+    root, cli, bot, key = _delivery_world()
+    goal = "Summarise the open pull requests"
+    tid = bot.tasks.create(goal, source="dashboard", driver="queue", thread=key,
+                           scope={"cwd": str(root)})["id"]
+    bot.tasks.transition(tid, T.RUNNING, "claimed")
+    real = cli.run_turn
+
+    def dies_first(prompt, **kw):
+        raise ClaudeError("You've hit your 5-hour limit · resets 11:30pm (America/Los_Angeles)")
+    bot.execute.__globals__["run_turn"] = dies_first
+    bot.execute(bot.tasks.get(tid))
+    bot.execute.__globals__["run_turn"] = real
+    rec = bot.tasks.get(tid)
+    check("parked on the limit, with no session kept to resume",
+          rec.get("limit_wait") and not rec.get("checkpoint"), str(rec.get("checkpoint")))
+    _resume_after_reset(bot, "task")
+    check("the retry sends the goal itself, once",
+          cli.requests == [[goal]], str(cli.requests))
+    check("done", bot.tasks.get(tid)["state"] == T.DONE)
+
+
+def test_what_the_board_says_about_a_limit_stays_true():
+    import tasks as T, retry as R, webthread
+    from tasks import TaskStore
+    print("\nthe banner and the thread say only what is so")
+    st = TaskStore(Path(tempfile.mkdtemp()) / "t.json")
+    lw = {"until": time.time() + 600, "known": True, "since": time.time()}
+    parked = st.create("hi", source="slack", source_ref="2.0", thread="D1:1.0",
+                       driver="queue")["id"]
+    st.transition(parked, T.RUNNING)
+    st.transition(parked, T.BLOCKED, "limit", fields={"limit_wait": lw})
+    hold = R.Hold()
+    status = _bot_func("limit_status", task_store=st, tasks=T, retry=R, RUNNER_HOLD=hold)
+    check("a parked turn puts the limit on the board", (status() or {}).get("parked") == 1)
+    st.transition(parked, T.QUEUED, "retry time reached")
+    check("one requeued and left unclaimed does not keep it there", status() is None)
+    st.transition(parked, T.CANCELLED, "dismissed")
+    check("ended straight from its wait, it waits for nothing",
+          not st.get(parked).get("limit_wait"))
+
+    # A message of yours, retried by the queue, that then fails: still shown.
+    msg = st.create("and this", source="slack", source_ref="3.0", thread="D1:1.0",
+                    driver="queue")["id"]
+    st.transition(msg, T.RUNNING)
+    st.transition(msg, T.FAILED, "Claude reported an error.")
+    shown = webthread.thread_state(st.by_thread("D1:1.0"), False)["turns"]
+    check("its failure stays in the thread", any(t["id"] == msg and t["state"] == T.FAILED
+                                                  for t in shown), str(shown))
+
+
+def test_a_wake_up_cut_off_by_the_limit_resumes_once():
+    import tasks as T
+    print("\na scheduled wake-up the usage limit cut off")
+    root, cli, bot, key = _delivery_world()
+    before = len(cli.replies("S1"))
+    cli.quota = True
+    tid = _wake_up(bot, key)
+    cli.quota = False
+    rec = bot.tasks.get(tid)
+    check("parked on the limit", rec["state"] == T.BLOCKED and rec.get("limit_wait"))
+    push = bot.execute.__globals__["PUSH"]
+    push.reset_mock()
+    runs = _resume_after_reset(bot, "wake")
+    check("resumed once, in the wake lane", runs == [tid], str(runs))
+    check("its check-in went once, nudged after the reset, never resent",
+          cli.requests == [["Scheduled check: is the deploy done?", QUOTA_NUDGE]],
+          str(cli.requests))
+    check("one reply", len(cli.replies("S1")) == before + 1)
+    check("done", bot.tasks.get(tid)["state"] == T.DONE)
+    check("no notification of its own: the limit's end is announced once, for all",
+          not push.reply.called)
+
+
+def test_the_end_of_a_limit_is_announced_once():
+    import retry as R, tasks as T
+    from tasks import TaskStore
+    print("\none notification when the limit lifts, not one per thread")
+    hold = R.Hold()
+    t0 = time.time()
+    hold.close(t0 + 100, "resets 5pm", kind=R.QUOTA)
+    hold.close(t0 + 200, "resets 5pm", kind=R.QUOTA)
+    check("the hold knows it is a usage limit, and until when",
+          (hold.limit() or {}).get("until", 0) >= t0 + 199)
+    spell = hold.open()
+    check("the first turn through ends the spell", bool(spell))
+    check("and only the first", hold.open() is None)
+    hold.close(t0 + 100, "529 Overloaded")
+    check("an overload is no usage limit", hold.open() is None)
+
+    root = Path(tempfile.mkdtemp())
+    st = TaskStore(root / "t.json")
+    sessions = tmp_store()
+    sessions.update("D1:1.0", title="Parser refactor")
+    sessions.update("D1:2.0", title="Deploy watch")
+    for thread in ("D1:1.0", "D1:1.0", "D1:2.0"):
+        tid = st.create("x", thread=thread, source="slack", driver="queue")["id"]
+        st.transition(tid, T.RUNNING)
+        st.transition(tid, T.BLOCKED, "limit",
+                      fields={"limit_wait": {"until": t0 + 60, "known": True, "since": t0}})
+    sent = []
+    fn = _bot_func("limit_resumed", task_store=st, tasks=T, store=sessions,
+                   push=__import__("push"), log=logging.getLogger("t"),
+                   PUSH=types.SimpleNamespace(event=sent.append))
+    fn({"since": t0, "until": t0 + 60})
+    check("one notification", len(sent) == 1, str(sent))
+    check("naming the threads it parked",
+          "2 threads" in sent[0]["body"] and "Parser refactor" in sent[0]["body"]
+          and "Deploy watch" in sent[0]["body"], sent[0]["body"])
+    check("nothing to announce with nothing parked",
+          __import__("push").limit_resumed_message([]) is None)
+
+    # Across a restart: the hold is memory, the parked turns are on disk.
+    fresh = R.Hold()
+    restore = _bot_func("restore_limit_hold", task_store=st, tasks=T, retry=R,
+                        RUNNER_HOLD=fresh)
+    check("a restart mid-limit holds the runner again", restore() and fresh.remaining() > 30)
+    check("as a usage limit", bool(fresh.limit()))
+    status = _bot_func("limit_status", task_store=st, tasks=T, retry=R, RUNNER_HOLD=fresh)()
+    check("and /status says so, with how many turns wait",
+          status and status["parked"] == 3 and "usage limit" in status["detail"], str(status))
+
+
+def test_the_quick_lane_takes_turns_the_limit_parked():
+    import tasks as T
+    from tasks import TaskStore
+    print("\nresumed conversation turns do not wait behind the task lane")
+    st = TaskStore(Path(tempfile.mkdtemp()) / "t.json")
+    work = st.create("an implementor's work", role="implementor", source="dashboard",
+                     driver="queue")["id"]
+    st.update(work, created=1.0)
+    turn = st.create("is it done?", source="slack", source_ref="2.0", thread="D1:1.0",
+                     driver="queue")["id"]
+    st.transition(turn, T.RUNNING)
+    st.transition(turn, T.BLOCKED, "limit",
+                  fields={"limit_wait": {"until": 1, "known": True, "since": 0}})
+    st.transition(turn, T.QUEUED, "retry time reached")
+    check("the wake lane takes the parked turn", (st.claim(wakeups=True) or {}).get("id") == turn)
+    check("and the task lane only the work", (st.claim(wakeups=False) or {}).get("id") == work)
+    st.transition(turn, T.DONE)
+    check("finished, it no longer says it waits", not st.get(turn).get("limit_wait"))

@@ -781,6 +781,8 @@ def load_sessions() -> dict:
             # leaves out each one still showing that same fingerprint.
             "dismissed": dismissed_now(),
             "slack": status.get("slack") or {},
+            # A usage limit under way (bot.limit_status): its alert row.
+            "limit": (status.get("runner_hold") or {}).get("limit"),
             # A bot answering here is not a bot running the code on disk: it
             # merges onto its own main and nothing restarts it. A bot that
             # answers but reports nothing is old enough to predate the field,
@@ -6527,7 +6529,7 @@ async function loadList() {
   freshAges(data);
   document.getElementById("botdot").className = data.bot_online ? "on" : "";
   document.getElementById("botdot").title = data.bot_online ? "bot online" : "bot offline";
-  renderAlerts(data.sessions, data.slack, data.revision, data.dismissed);
+  renderAlerts(data.sessions, data.slack, data.revision, data.dismissed, data.limit);
   refreshTaskBadge();
   lastSessions = data.sessions;
   operatorHome = data.operator_home || "";
@@ -9009,9 +9011,18 @@ function outBubble(it, note, bad, who) {
     ${it.text ? `<div class="bubble">${md(it.text)}</div>` : ""}${files}
     ${note ? `<div class="state${bad ? " bad" : ""}">${esc(note)}</div>` : ""}</div>`;
 }
+// A turn the usage limit cut off: waiting for the reset (not a failure), then
+// resuming by itself -- webthread.thread_state's `limit`.
+function limitNote(t) {
+  if (!t || !t.limit) return "";
+  if (t.state === "blocked") return "⏸ " + t.limit.detail + " — it carries on by itself then";
+  if (t.state === "queued" || t.state === "running") return "↻ resuming after the usage limit…";
+  return "";
+}
 function promptNote(it, t) {
   if (!it.ref) return ["sending…", false];
   if (!t) return ["sent", false];
+  if (limitNote(t)) return [limitNote(t), false];
   if (t.state === "queued") return [queuedNote(t), false];
   if (t.state === "running") return ["starting…", false];
   if (t.state === "failed") return ["⚠ failed" + (t.why ? ": " + t.why : ""), true];
@@ -9043,7 +9054,7 @@ function liveHtml(s, live, items) {
   // Messages waiting their turn that this page did not send: from Slack, or
   // from the dashboard open elsewhere. The thread runs one turn at a time.
   for (const t of turns)
-    if (t.state === "queued" && !items.some(i => i.ref === t.ref))
+    if (t.state === "queued" && !t.limit && !items.some(i => i.ref === t.ref))
       h += outBubble({kind: "prompt", text: t.title, files: []}, queuedNote(t), false,
                      t.source === "slack" ? "you · slack" : "you · queued");
   // Working: a reply-shaped bubble of three breathing dots where the reply
@@ -9055,9 +9066,15 @@ function liveHtml(s, live, items) {
   if (live.running)
     h += `<div class="cmsg typing" role="status"><div class="bubble"><span class="tdots" aria-hidden="true"><i></i><i></i><i></i></span><span class="tword">Working</span></div>
       <button class="ghost tstop" onclick="cmdSend('!stop')">■ Stop</button></div>`;
-  const ended = turns.filter(t => t.state !== "queued" && t.state !== "running");
+  // Parked on the usage limit, or coming back from it: said as a wait, not
+  // as a failure -- once, for the newest such turn the page did not send.
+  const waits = turns.filter(t => limitNote(t) && !items.some(i => i.ref === t.ref));
+  const wait = waits[waits.length - 1];
+  if (wait && !live.running)
+    h += `<div class="state limitwait" role="status">${esc(limitNote(wait))}</div>`;
+  const ended = turns.filter(t => t.state !== "queued" && t.state !== "running" && !t.limit);
   const last = ended[ended.length - 1];
-  if (last && !live.running && ["failed", "cancelled", "blocked"].includes(last.state)
+  if (last && !live.running && !wait && ["failed", "cancelled", "blocked"].includes(last.state)
       && !items.some(i => i.ref === last.ref))
     h += `<div class="state bad">⚠ The last turn ${last.state === "failed" ? "failed"
       : last.state === "blocked" ? "is held — it will be retried" : "was stopped"}${
@@ -9590,7 +9607,7 @@ async function learnCall(payload) {
 // with their count (alertLine) that opens into the rows; a phone shows the
 // rows themselves at the top of Needs you -- never above a conversation.
 let alertList = [], alertsOpen = false;
-function alertParts(sessions, slack, revision) {
+function alertParts(sessions, slack, revision, limit) {
   const stalled = sessions.filter(s => s.turn && s.turn.stalled);
   const pricey = sessions.filter(s => s.cost_flag);
   // Only trust a full sampling window; a bot that just started is not down.
@@ -9613,6 +9630,15 @@ function alertParts(sessions, slack, revision) {
         : revision.message || "running revision unknown") + " · deploys once nothing is running",
       act: {label: "Deploy…", cls: "act", run: "deploy", arg: ""}});
   }
+  // The Claude usage limit is spent: nothing runs until it resets, and the
+  // turns it cut off carry on by themselves then. Nothing to press.
+  if (limit && limit.detail) rows.push({kind: "limit", id: "limit", fp: String(limit.until || ""),
+    sev: "warn", icon: "⏸",
+    title: limit.resuming ? "Usage limit reset · resuming" : "Usage limit reached",
+    sub: (limit.resuming ? "the parked turns are picking up where they stopped"
+          : limit.detail.charAt(0).toUpperCase() + limit.detail.slice(1))
+         + (limit.parked ? ` · ${limit.parked} turn${limit.parked === 1 ? "" : "s"} waiting` : ""),
+    act: null});
   if (down) rows.push({kind: "slack", id: "slack", fp: String(slack.down_since || "down"), sev: "bad", icon: "⚠",
     title: "Not connected to Slack" + (slack.down_for ? " · " + dur(slack.down_for) : ""),
     sub: "restarting itself", act: null});
@@ -9636,7 +9662,7 @@ function alertSummary(rows) {
   const count = (k, one, many) => { const n = rows.filter(r => r.kind === k).length;
     return n ? `${n} ${n === 1 ? one : many}` : ""; };
   const parts = [];
-  for (const r of rows) if (r.kind === "deploy" || r.kind === "slack") parts.push(r.title);
+  for (const r of rows) if (r.kind === "deploy" || r.kind === "slack" || r.kind === "limit") parts.push(r.title);
   parts.push(count("stalled", "thread stalled", "threads stalled"), count("cost", "cost spike", "cost spikes"));
   const said = parts.filter(Boolean);
   return said.length ? `<b>${esc(said[0])}</b>${said.slice(1).map(p => " · " + esc(p)).join("")}` : "";
@@ -9672,11 +9698,11 @@ function alertsAway() {
   return out;
 }
 let alertInputs = null;
-function renderAlerts(sessions, slack, revision, dismissed) {
+function renderAlerts(sessions, slack, revision, dismissed, limit) {
   if (dismissed && typeof dismissed === "object") dismissedAlerts = dismissed;
-  alertInputs = [sessions, slack, revision];
+  alertInputs = [sessions, slack, revision, undefined, limit];
   const had = alertList.length;
-  alertList = alertParts(sessions, slack, revision);
+  alertList = alertParts(sessions, slack, revision, limit);
   // All gone: the next ones arrive shut. (Asked open before the first read --
   // ?modal=alerts -- it stays open for them.)
   if (had && !alertList.length) alertsOpen = false;

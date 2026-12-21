@@ -114,6 +114,12 @@ SHARED_HELPERS = ("send_back", "review_addendum", "task_base", "unmerged_survey"
 #: Everything else it reads must be supplied, lifted, or one of bot.py's own
 #: imports (supplied as the real module), or the lift fails naming it.
 STAND_INS = {
+    # A turn the usage limit parked: its reaction, and what a test that is not
+    # about limits says in its thread (nothing) and when one ends (nothing).
+    "WAITING": lambda: "double_vertical_bar",
+    "limit_line": lambda: (lambda tid: ""),
+    "limit_resumed": lambda: (lambda spell: None),
+    "limit_status": lambda: (lambda now=None: None),
     # reverify_held's once-per-task claim: nothing is being re-verified yet.
     "_reverify_guard": lambda: __import__("threading").Lock(),
     "_reverifying": lambda: set(),

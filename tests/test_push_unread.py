@@ -295,7 +295,7 @@ def test_push_never_for_transient_or_requeue():
     print("\nquota/overload parking, a restart's requeue, and a task that moved on send nothing")
     rig = _push_rig(Path(tempfile.mkdtemp()))
     T, ts = rig.T, rig.ts
-    hold = types.SimpleNamespace(close=lambda *a: None, open=lambda: None)
+    hold = types.SimpleNamespace(close=lambda *a, **k: None, open=lambda: None)
     fail_or_retry = _bot_func("fail_or_retry", task_store=ts, tasks=T,
                               retry=__import__("retry"), RUNNER_HOLD=hold)
     quota = ts.create("q", title="quota hit")

@@ -269,6 +269,15 @@ WORK_ROLES = ("implementor", "reviewer", roles.RESEARCHER, "ideator")
 TURN_NEEDS_YOU = (NEEDS_INPUT, FAILED)
 
 
+def quick_lane(rec: dict) -> bool:
+    """What the wake lane claims: a scheduled wake-up, and a conversation turn
+    the usage limit cut off coming back for its retry. You are waiting on
+    either; in the task lane a resumed reply waited out every implementor
+    queued ahead of it -- two hours, on 2026-12-04, past the reset."""
+    rec = rec or {}
+    return is_wakeup(rec) or bool(rec.get("limit_wait") and is_turn(rec))
+
+
 def is_turn(rec: dict) -> bool:
     """Whether a task is a conversation turn rather than a piece of work.
 
@@ -371,6 +380,11 @@ FIELDS: dict[str, tuple] = {
     "injected":     (None, "{into, session_id, at, prompt}: written into the turn running then"),
     "not_injected": (None, "{why, at}: why it was not sent into the turn running then"),
     "absorbed":     (list, "[{task, at}] messages this turn took while it ran"),
+    # Parked because the Claude usage limit (5-hour or weekly) cut its turn
+    # off: when it comes back, and whether that is the reset the CLI stated
+    # (`known`) or only the next probe. Kept through the retry, so the
+    # dashboard says "waiting", then "resuming", and the resume is announced.
+    "limit_wait":   (None, "{until, known, since}: parked on the usage limit until then"),
     "parent":      (None,  "task that spawned this one"),
     "root":        (None,  "top-level task this belongs to"),
     "blocked_on":  (list,  "task ids that must finish first"),
@@ -896,6 +910,14 @@ class TaskStore:
             # and landing skipped.
             if current == BLOCKED:
                 rec["retry_at"] = None
+            # Waiting on the usage limit is one run's outcome: the run after
+            # it ends some other way (done, failed, parked for its review),
+            # and saying "waiting for the limit" then would be false. Kept
+            # only when the move itself parks it on the limit again. Ended
+            # straight from the wait (carried, cancelled), it waits for nothing.
+            if ((current == RUNNING or to_state in ENDED)
+                    and "limit_wait" not in (fields or {})):
+                rec["limit_wait"] = None
             events = rec.setdefault("events", [])
             events.append({"at": time.time(), "kind": to_state, "detail": detail[:200]})
             del events[:-50]
@@ -1329,7 +1351,7 @@ class TaskStore:
                     return False
                 if except_roles is not None and role in except_roles:
                     return False
-                if wakeups is not None and is_wakeup(r) != wakeups:
+                if wakeups is not None and quick_lane(r) != wakeups:
                     return False
                 if (role == "implementor" and hold_implementors
                         and (r.get("project") or "") in hold_implementors
@@ -1367,13 +1389,15 @@ class TaskStore:
             log.info("task %s claimed by the runner", rec["id"])
             return dict(rec)
 
-    def refund_attempt(self, tid: str) -> dict | None:
+    def refund_attempt(self, tid: str, false_start: bool = True) -> dict | None:
         """Take back the `attempts` a run cost when it never reached real work.
 
         Every claim spends an attempt, and the retry budget is counted in
         them. A run killed by a quota outage before its first tool call spent
         one each for nothing, so a few outages failed tasks that had never
-        started. Counted in `false_starts` instead, in the same write.
+        started. Counted in `false_starts` instead, in the same write --
+        unless `false_start` is False: a usage limit, which counts against
+        nothing at all, however far the run got.
         """
         with self._lock:
             rec = self._data.get(tid)
@@ -1381,7 +1405,8 @@ class TaskStore:
                 return None
             prior = copy.deepcopy(rec)
             rec["attempts"] = max(0, (rec.get("attempts") or 0) - 1)
-            rec["false_starts"] = (rec.get("false_starts") or 0) + 1
+            if false_start:
+                rec["false_starts"] = (rec.get("false_starts") or 0) + 1
             rec["updated"] = time.time()
             self._save_or_restore(tid, prior)
             return dict(rec)

@@ -44,14 +44,24 @@ def nudge(cause: str = "") -> str:
     return _LEAD + CAUSES.get(cause or "", SOME_CAUSE) + _REST
 
 
+#: A task's own run cut off by a usage limit part-way through its work, resumed
+#: in its own session (bot.execute_task keeps the checkpoint): carry on, not
+#: start again -- the session holds the goal and what was done towards it.
+_LIMIT_REST = (" before it finished. Carry on from where you were. Check the "
+               "actual state first (git status, git log, files you were "
+               "editing) -- some of the work may already be done or committed "
+               "-- then finish the task and report the outcome as you would have.")
+LIMIT_RESUME = _LEAD + CAUSES["quota"] + _LIMIT_REST
+
+
 def nudge_cause(text: str) -> str:
     """What a nudge says cut its turn off ("a usage limit", ...); "" if the
-    text is not one of nudge()'s."""
+    text is not one of nudge()'s (or LIMIT_RESUME)."""
     if not isinstance(text, str) or not text.startswith(_LEAD):
         return ""
     rest = text[len(_LEAD):]
     for said in (*CAUSES.values(), SOME_CAUSE):
-        if rest.startswith(said + " before you replied"):
+        if rest.startswith(said + " before you replied") or rest.startswith(said + _LIMIT_REST):
             return said
     return ""
 
@@ -149,7 +159,8 @@ def _entries(path) -> list[dict]:
         text = _text(entry)
         if text is None:
             continue
-        out.append({"uuid": entry.get("uuid") or "", "text": text, "at": _when(entry)})
+        out.append({"uuid": entry.get("uuid") or "", "text": text, "at": _when(entry),
+                    "midturn": entry.get("type") == "attachment"})
     return out
 
 
@@ -182,11 +193,27 @@ def carried(path, uuid: str) -> bool | None:
     A later prompt alone is not enough: that turn may have died too (another
     usage limit, a stop), and then nothing has answered it yet. None when the
     entry is not in the transcript at all (gone, rewritten) -- the caller
-    cannot tell, and should not guess either way."""
+    cannot tell, and should not guess either way.
+
+    Nor is a reply alone, for a prompt that began a request: its own turn's
+    work comes after it -- tool calls are replies -- and a turn the usage
+    limit cut off mid-work has replied that much and answered nothing. Only
+    a reply to a later request counts, so a later prompt must come first. A
+    message written into a running turn (`midturn`) is the exception: the
+    turn that took it answers it, in the replies that follow."""
     if not path or not uuid:
         return None
     entries = _entries(path)
     for i, e in enumerate(entries):
         if e.get("uuid") == uuid and not e.get("reply"):
-            return any(later.get("reply") for later in entries[i + 1:])
+            if e.get("midturn"):
+                return any(later.get("reply") for later in entries[i + 1:])
+            asked = False
+            for later in entries[i + 1:]:
+                if later.get("reply"):
+                    if asked:
+                        return True
+                elif not later.get("midturn"):
+                    asked = True
+            return False
     return None

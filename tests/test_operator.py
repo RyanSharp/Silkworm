@@ -2372,6 +2372,13 @@ out.runningSteady = runningMarkup === P.liveHtml(Object.assign({}, sRun, {turn: 
 P.setTview({key: "k", sid: "s", msgs: [], live: {running: false, turns: [{ref: "r0", state: "done"}]}});
 P.drawLive();
 out.idleLive = tl.innerHTML;
+// A turn the usage limit parked, and the same coming back after the reset:
+// a wait, said with its time, never a failure.
+const lim = {until: 1, known: true, detail: "waiting for the usage limit to reset at 17:00"};
+out.limitWait = P.liveHtml(sRun, {running: false, turns: [{ref: "r9", state: "blocked", why: "x", limit: lim}]}, []);
+out.limitResume = P.liveHtml(sRun, {running: false, turns: [{ref: "r9", state: "queued", limit: lim}]}, []);
+out.limitAlert = P.alertParts([], {ready: true, connected: true}, {state: "current"},
+  {until: 1, known: true, detail: lim.detail, parked: 3, resuming: false});
 // Motion: an item arriving after the first draw rises in; a tools line
 // unfolds a frame after its detail is drawn, and folds before it is dropped.
 const box2 = byId("tmsgs2");
@@ -2765,6 +2772,16 @@ def test_viz_phone_chat():
           and re.search(r"#jumppill\.show \{[^}]*visibility: visible;", css) is not None)
     check("the turn over, the indicator is gone", "typing" not in o["idleLive"] and "Working" not in o["idleLive"],
           o["idleLive"])
+    check("a turn parked on the usage limit says it waits, and until when",
+          "waiting for the usage limit to reset at 17:00" in o["limitWait"]
+          and "state bad" not in o["limitWait"] and "failed" not in o["limitWait"], o["limitWait"])
+    check("and, the limit reset, that it is resuming -- not queued behind anything",
+          "resuming after the usage limit" in o["limitResume"]
+          and "you · queued" not in o["limitResume"], o["limitResume"])
+    check("the alerts carry the limit, its time and how many turns wait",
+          len(o["limitAlert"]) == 1 and o["limitAlert"][0]["kind"] == "limit"
+          and "17:00" in o["limitAlert"][0]["sub"] and "3 turns" in o["limitAlert"][0]["sub"],
+          str(o["limitAlert"]))
     check("the thread's first draw does not animate", o["firstDrawEnter"] == [False, False],
           str(o["firstDrawEnter"]))
     check("what arrives after it rises in, and only that",

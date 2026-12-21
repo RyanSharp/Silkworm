@@ -765,6 +765,30 @@ def reply_message(key: str, task_id: str, title: str = "", text: str = "",
             "kind": "reply", "project": project or ""}
 
 
+def limit_resumed_message(waiting: list, sessions: dict | None = None) -> dict | None:
+    """The one notification that work the usage limit parked is resuming --
+    one, not one per thread, however many threads it cut off. `waiting` is
+    the parked tasks (each with its `thread`); the body names the threads by
+    title, so the owner knows which replies are coming. None with none."""
+    waiting = [w for w in (waiting or []) if isinstance(w, dict)]
+    if not waiting:
+        return None
+    sessions = sessions or {}
+    threads = list(dict.fromkeys(w.get("thread") or w.get("id") for w in waiting))
+    names = [((sessions.get(k) or {}).get("title") or "").strip() or "a task"
+             for k in threads]
+    shown = ", ".join(dict.fromkeys(names))
+    n = len(threads)
+    spell = min((w.get("limit_wait") or {}).get("since") or time.time() for w in waiting)
+    return {"title": "Usage limit reset · resuming",
+            "body": _line(f"{n} thread{'s' if n != 1 else ''} picking up where "
+                          f"{'they' if n != 1 else 'it'} stopped: {shown}", BODY_MAX),
+            "url": f"/?thread={threads[0]}" if n == 1 and ":" in str(threads[0]) else "/",
+            "tag": "usage-limit",
+            "dedupe": f"limit-resumed:{int(spell)}",
+            "kind": "reply", "project": ""}
+
+
 def tag_for(msg: dict) -> str:
     """The notification's tag: one per item, so a newer notification about
     the same thing replaces the older on the phone instead of piling up. Its

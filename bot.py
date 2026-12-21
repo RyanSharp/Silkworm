@@ -706,6 +706,8 @@ class ProgressMessage:
 
 
 WORKING, DONE, FAILED = "hourglass", "white_check_mark", "bangbang"
+#: On a message whose turn the usage limit parked: it will be answered.
+WAITING = "double_vertical_bar"
 
 
 class ThreadReactions:
@@ -744,16 +746,21 @@ class ThreadReactions:
                 log.debug("reaction %s on %s failed: %s", name, ts, e)
 
     def working(self) -> None:
-        self._apply(self.parent, add=WORKING, remove=(DONE,))
-        self._apply(self.msg, add=WORKING)
+        self._apply(self.parent, add=WORKING, remove=(DONE, WAITING))
+        self._apply(self.msg, add=WORKING, remove=(WAITING,))
 
     def done(self) -> None:
-        self._apply(self.parent, add=DONE, remove=(WORKING, FAILED))
-        self._apply(self.msg, add=DONE, remove=(WORKING,))
+        self._apply(self.parent, add=DONE, remove=(WORKING, FAILED, WAITING))
+        self._apply(self.msg, add=DONE, remove=(WORKING, WAITING))
 
     def failed(self) -> None:
-        self._apply(self.parent, add=FAILED, remove=(WORKING,))
-        self._apply(self.msg, add=FAILED, remove=(WORKING,))
+        self._apply(self.parent, add=FAILED, remove=(WORKING, WAITING))
+        self._apply(self.msg, add=FAILED, remove=(WORKING, WAITING))
+
+    def waiting(self) -> None:
+        """Parked until the usage limit resets: neither failed nor done."""
+        self._apply(self.parent, add=WAITING, remove=(WORKING,))
+        self._apply(self.msg, add=WAITING, remove=(WORKING,))
 
     def cleared(self) -> None:
         """Neither outcome — e.g. the user stopped the turn."""
@@ -951,6 +958,7 @@ def settle_marks(task_id: str) -> None:
                                     delivery.SOME_CAUSE)
         if marks.get("msg"):
             for fn, name in ((app.client.reactions_remove, FAILED),
+                             (app.client.reactions_remove, WAITING),
                              (app.client.reactions_add, DONE)):
                 try:
                     fn(channel=channel, timestamp=marks["msg"], name=name)
@@ -987,14 +995,28 @@ def fail_or_retry(task_id: str | None, error: str, started: bool = True) -> bool
     task is parked. And `started=False` -- the turn died before its first tool
     call -- refunds the attempt the run cost: an outage that never let the
     work begin must not spend the budget that decides when a person looks.
+
+    A usage limit (the 5-hour one or the weekly one) is refunded however far
+    the run got, counts as no false start either, and is never given up on:
+    it always lifts, at the time it states -- or, stating none, it is probed
+    every retry.QUOTA_FALLBACK_S. The task records that it waits on the limit
+    (`limit_wait`), which is what the thread and the dashboard show.
     """
     kind = retry.classify(error)
-    if kind:
+    usage = retry.is_usage_limit(error)
+    until, known = 0.0, True
+    if usage:
+        until, known = retry.limit_wait(error)
+        RUNNER_HOLD.close(until, error, cap=retry.hold_cap(error),
+                          kind=kind, known=known)
+    elif kind:
         RUNNER_HOLD.close(retry.wait_until(kind, error), error)
     if not task_id:
         return False
     task = task_store.get(task_id) or {}
-    if kind and not started:
+    if usage:
+        task = task_store.refund_attempt(task_id, false_start=False) or task
+    elif kind and not started:
         task = task_store.refund_attempt(task_id) or task
     plan = retry.retry_at(error, task.get("attempts") or 0,
                           false_starts=task.get("false_starts") or 0)
@@ -1002,16 +1024,86 @@ def fail_or_retry(task_id: str | None, error: str, started: bool = True) -> bool
         return False
     kind, when = plan
     try:
+        moved = {}
+        if usage:
+            since = (task.get("limit_wait") or {}).get("since") or retry.clock()
+            moved["limit_wait"] = {"until": when, "known": known, "since": since,
+                                   "cause": error[:160]}
         task_store.update(task_id, retry_at=when,
                           # Hand it to the runner: whatever was driving it (a
                           # Slack handler) is gone by the time it retries.
                           driver="queue")
-        task_store.transition(task_id, tasks.BLOCKED, retry.describe(kind, when))
+        detail = (retry.limit_detail(when, known) if usage
+                  else retry.describe(kind, when))
+        task_store.transition(task_id, tasks.BLOCKED, detail, fields=moved or None)
     except Exception:
         log.exception("could not park %s for retry", task_id)
         return False
-    log.info("task %s parked: %s", task_id, retry.describe(kind, when))
+    log.info("task %s parked: %s", task_id, detail)
     return True
+
+
+def restore_limit_hold(now: float | None = None) -> bool:
+    """After a restart, hold the runner again for a usage limit still under
+    way: the hold lives in memory, the parked turns on disk, and without this
+    the first beat would claim straight into the wall. Returns whether it
+    held."""
+    now = now if now is not None else retry.clock()
+    waits = [r["limit_wait"] for r in task_store.by_state(tasks.BLOCKED)
+             if (r.get("limit_wait") or {}).get("until", 0) > now]
+    if not waits:
+        return False
+    lw = max(waits, key=lambda w: w["until"])
+    RUNNER_HOLD.close(lw["until"], lw.get("cause") or "usage limit",
+                      cap=retry.hold_cap(lw.get("cause") or ""),
+                      kind=retry.QUOTA, known=lw.get("known", True))
+    return True
+
+
+def limit_status(now: float | None = None) -> dict | None:
+    """The usage-limit spell under way, for /status: {until, known, detail,
+    parked}, or None. From the hold, or from parked turns should the hold
+    have lapsed (or a restart lost it) before any turn got through."""
+    now = now if now is not None else retry.clock()
+    # Parked, not queued: one requeued and left unclaimed (a project held for
+    # its base, say) is the queue's to explain, and would keep this up forever.
+    parked = [r for r in task_store.by_state(tasks.BLOCKED) if r.get("limit_wait")]
+    spell = RUNNER_HOLD.limit()
+    if not spell and not parked:
+        return None
+    until = (spell or {}).get("until") or max(
+        (r["limit_wait"].get("until") or 0) for r in parked)
+    known = (spell or {}).get("known", True) if spell else all(
+        r["limit_wait"].get("known", True) for r in parked)
+    return {"until": until, "known": known, "parked": len(parked),
+            "detail": retry.limit_detail(until, known, now),
+            "resuming": until <= now}
+
+
+def limit_line(task_id: str | None) -> str:
+    """The progress line a turn parked on the usage limit leaves in its
+    thread, in place of the raw error: what it waits for, and that it will
+    carry on by itself. "" for any other turn."""
+    lw = (task_store.get(task_id) or {}).get("limit_wait") if task_id else None
+    if not lw or not lw.get("until"):
+        return ""
+    said = retry.limit_detail(lw["until"], lw.get("known", True))
+    return (f":double_vertical_bar: _{said[:1].upper() + said[1:]}"
+            f" -- this picks up where it stopped then, by itself._")
+
+
+def limit_resumed(spell: dict) -> None:
+    """A turn got through and that ended a usage-limit spell (RUNNER_HOLD.open
+    said so, once): announce that the work it parked is resuming -- one
+    notification, not one per thread. Never raises."""
+    try:
+        waiting = [r for r in task_store.all().values()
+                   if r.get("limit_wait") and r.get("state") in
+                   (tasks.BLOCKED, tasks.QUEUED, tasks.RUNNING)]
+        log.info("usage limit lifted; %d parked turn(s) resuming", len(waiting))
+        PUSH.event(push.limit_resumed_message(waiting, store.all()))
+    except Exception:
+        log.exception("could not announce the end of a usage limit")
 
 
 def stop_task(task_id: str) -> bool:
@@ -2606,7 +2698,10 @@ def handle_status(payload: dict) -> dict:
             "revision": revision.state(BASE_DIR, REVISION),
             "daemons": daemons.status(),
             "runner_hold": {"seconds": round(RUNNER_HOLD.remaining()),
-                            "reason": RUNNER_HOLD.reason()[:160]},
+                            "reason": RUNNER_HOLD.reason()[:160],
+                            # A usage limit under way: until when, and how
+                            # many turns it parked -- the dashboard's banner.
+                            "limit": limit_status()},
             "drain": {"seconds": round(DRAIN.remaining()),
                       "reason": DRAIN.reason()[:160]},
             # Due, unclaimed, past the grace: a promise to check back that is
@@ -6388,7 +6483,9 @@ def handle_prompt(event: dict, say, client) -> None:
                     sent.update(sid=kwargs["new_session_id"], since=time.time())
                     result = run_turn(prompt, session_id=None, **kwargs)
 
-                RUNNER_HOLD.open()
+                spell = RUNNER_HOLD.open()
+                if spell:
+                    limit_resumed(spell)
                 store.update(key, session_id=result.session_id, model=entry.get("model"), cwd=str(cwd))
                 carry_pending(key, result.session_id, task_id)
                 # The result reports the session's running total; what this
@@ -6446,10 +6543,16 @@ def handle_prompt(event: dict, say, client) -> None:
         if not fail_or_retry(task_id, str(e), started=worked[0]):
             task_state(task_id, tasks.FAILED, str(e)[:160])
     except ClaudeError as e:
-        progress.finalize(f":warning: {e}")
-        reactions.failed()
         store.add_event(key, "error", str(e)[:160])
         parked = fail_or_retry(task_id, str(e), started=worked[0])
+        waiting = limit_line(task_id) if parked else ""
+        # Cut off by the usage limit: not a failure, a wait -- the thread
+        # says until when, and that it carries on by itself.
+        progress.finalize(waiting or f":warning: {e}")
+        if waiting:
+            reactions.waiting()
+        else:
+            reactions.failed()
         sent["cause"] = retry.classify(str(e)) or ""
         held = note_delivery(task_id, sent, parked)
         if parked:
@@ -6941,8 +7044,10 @@ def execute_task(task: dict) -> None:
                     "starting it fresh", tid, resume_sid[:8], checkpoint["cwd"], cwd)
         lost_sid, resume_sid = resume_sid, ""
     if resume_sid:
-        log.info("task %s: resuming session %s after a restart", tid, resume_sid[:8])
-        progress.update(":arrows_counterclockwise: _Resuming where a restart "
+        why = ("the usage limit" if checkpoint.get("cause") == retry.QUOTA
+               else "a restart")
+        log.info("task %s: resuming session %s after %s", tid, resume_sid[:8], why)
+        progress.update(f":arrows_counterclockwise: _Resuming where {why} "
                         "interrupted this…_")
 
     outbox = OUTBOX_ROOT / key.replace(":", "__")
@@ -6981,6 +7086,8 @@ def execute_task(task: dict) -> None:
     worked = [False]
     ended = [False]
     mine = [None]                     # this turn's RunHandle, once it has one
+    # The session to resume once the usage limit lifts, if one cut this off.
+    keep_checkpoint = [""]
     turn_id = uuid.uuid4().hex        # names this turn's recovery marker
     sent: dict = {}                   # what reached the CLI; see note_delivery
     lock = _thread_lock(key)
@@ -6996,7 +7103,9 @@ def execute_task(task: dict) -> None:
             # interrupted turn's own session is not that: it is this task's,
             # whatever the role, and it is resumed.
             if resume_sid:
-                session_id, prompt = resume_sid, tasks.RESUME_PROMPT
+                session_id, prompt = resume_sid, (
+                    delivery.LIMIT_RESUME if checkpoint.get("cause") == retry.QUOTA
+                    else tasks.RESUME_PROMPT)
             else:
                 session_id = None if fresh else (task.get("session_id") or entry.get("session_id"))
                 if session_id and session_id == lost_sid:
@@ -7082,7 +7191,9 @@ def execute_task(task: dict) -> None:
                     on_start=on_start,
                 )
                 ended[0] = True
-                RUNNER_HOLD.open()
+                spell = RUNNER_HOLD.open()
+                if spell:
+                    limit_resumed(spell)
                 # A fresh run must not repoint the thread at its throwaway
                 # session, or the next Slack message resumes the review.
                 if not fresh:
@@ -7281,7 +7392,9 @@ def execute_task(task: dict) -> None:
                 tell_thread(key, roles.over_to_you(parked.get("needs_user"))
                             if parked.get("needs_user") else research.parked_note(
                                 parked, research.children(tid, task_store.all().values())))
-        if (task.get("source") == tasks.WAKE_SOURCE
+        # Not one resumed after the usage limit: the limit's end was announced
+        # once for every thread it parked (turn_got_through), not per reply.
+        if (task.get("source") == tasks.WAKE_SOURCE and not task.get("limit_wait")
                 and (task_store.get(tid) or {}).get("state") == tasks.DONE):
             # A scheduled check reporting back is the conversation resuming,
             # so it notifies as a reply does. One that found nothing returned
@@ -7309,13 +7422,23 @@ def execute_task(task: dict) -> None:
         progress.finalize(":octagonal_sign: Stopped.")
         task_state(tid, tasks.CANCELLED, "stopped by the user")
     except ClaudeError as e:
-        progress.finalize(f":warning: {e}")
         parked = fail_or_retry(tid, str(e), started=worked[0])
+        waiting = limit_line(tid) if parked else ""
+        progress.finalize(waiting or f":warning: {e}")
         sent["cause"] = retry.classify(str(e)) or ""
         # A timeout usually did part of the work: not a prompt left unanswered.
-        note_delivery(tid, sent, parked and not isinstance(e, ClaudeTimeout))
+        held = note_delivery(tid, sent, parked and not isinstance(e, ClaudeTimeout))
         if parked and not isinstance(e, ClaudeTimeout):
             mark_parked(tid, channel, None, progress.ts)
+        # Work cut off by the usage limit is resumed in its own session, not
+        # started again (see the finally): unless its prompt is a message the
+        # session holds unanswered, which its retry nudges or finds carried.
+        if (waiting and not held and sent.get("sid")
+                and (task.get("source") not in DELIVERY_SOURCES or tasks.isolated(task))
+                and (worked[0] or delivery.find(harvester.find_transcript(sent["sid"]),
+                                                sent.get("prompt") or "",
+                                                sent.get("since") or 0))):
+            keep_checkpoint[0] = sent["sid"]
         if not parked:
             task_state(tid, tasks.FAILED, str(e)[:160])
     except Exception as e:
@@ -7337,7 +7460,14 @@ def execute_task(task: dict) -> None:
         # Except a resume that died before doing anything (a quota wall right
         # after the restart, typically): that is a false start, retried later,
         # and the retry should still resume rather than redo the work.
-        if ended[0] or worked[0] or not resume_sid:
+        if keep_checkpoint[0]:
+            try:
+                task_store.update(tid, checkpoint={
+                    "session_id": keep_checkpoint[0], "at": time.time(),
+                    "cwd": str(cwd), "cause": retry.QUOTA})
+            except Exception:
+                log.exception("could not keep %s's session to resume", tid)
+        elif ended[0] or worked[0] or not resume_sid:
             try:
                 task_store.update(tid, checkpoint=None)
             except Exception:
@@ -10672,6 +10802,10 @@ def _task_scheduler() -> None:
     except Exception:
         log.exception("closing out interrupted tasks failed")
     try:
+        restore_limit_hold()
+    except Exception:
+        log.exception("could not restore the usage-limit hold")
+    try:
         # Titles and goals filed with the operator's "--by operator" still on
         # them, from before `silkworm task` took --by. Idempotent.
         cleaned = task_store.strip_leaked_flags()
@@ -10754,8 +10888,9 @@ def lane_filter(lane: str) -> dict:
     The review lane takes reviews and nothing else; the wake lane takes
     scheduled wake-ups and nothing else. The task workers take everything
     else -- and either of those too when its lane is switched off, or they
-    would never run at all. A quota retry is not a wake-up (its source is
-    whatever filed it), so it stays in the task lane.
+    would never run at all. A conversation turn the usage limit parked comes
+    back through the wake lane too (tasks.quick_lane): you are waiting on its
+    reply. Other quota retries -- work -- stay in the task lane.
     """
     if lane == "review":
         return {"only_roles": REVIEW_ROLES}
@@ -10792,7 +10927,7 @@ def wake_skip() -> set:
     skip = busy_threads()
     for r in task_store.by_state(tasks.QUEUED):
         thread = r.get("thread")
-        if not tasks.is_wakeup(r) or not thread or thread in skip:
+        if not tasks.quick_lane(r) or not thread or thread in skip:
             continue
         lk = _repo_lock((r.get("scope") or {}).get("cwd") or CLAUDE_CWD)
         if lk is not None and lk.locked():
