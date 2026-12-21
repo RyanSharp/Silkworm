@@ -675,6 +675,19 @@ _FILLER = frozenset({
 _NEGATE = frozenset({
     "no", "nope", "nah", "not", "don't", "dont", "never", "wait", "hold", "stop",
     "cancel", "later", "nevermind", "nvm", "negative", "n"})
+#: 2026-12-20: the sweep recorded a plan ("approve tsk_cba4186554", a
+#: trader-config entry) and said it needed its own yes; "Go with your
+#: recommendations" -- an instruction about the sweep's whole list -- was read
+#: as the yes to that plan and spent it, so the real "yes" after it was
+#: refused. A message deferring to recommendations answers the plan only if
+#: it also names it: entry numbers, the plan's own op words, or the plan.
+_RECOMMEND = frozenset({"recommendation", "recommendations", "recommended"})
+#: The plan, named as such.
+_PLAN_NOUNS = frozenset({"ops", "op", "plan", "entry", "entries", "item", "items",
+                         "step", "steps"})
+#: Words of a plan's ops that are only verbs ("approve tsk_x", "land tsk_x"):
+#: "go with your recommendations and approve them" names no entry of it.
+_PLAN_VERBS = frozenset({"land", "approve", "merge", "tsk", "run", "do"})
 _TOKEN = re.compile(r"#?\d+\s*(?:-|–|to)\s*\d+|#?\d+|[a-z]+(?:'[a-z]+)?|[,&]|[^\s.!]")
 
 
@@ -817,7 +830,10 @@ def plan_approval(text: str, count: int, words=()) -> tuple[frozenset, str]:
     Nothing: a question ("what does 2 do?"), a no, wait, hold, later or
     don't, a number that is not an entry, or any word beyond saying yes and
     naming entries or the plan's ops (`words`) -- "ok thanks", "do it in 2
-    hours", "all except the trader ones", "yes, and file a task for X".
+    hours", "all except the trader ones", "yes, and file a task for X"; and
+    "go with your recommendations" that names no entry, op or the plan (an
+    instruction about everything the operator recommended, not this plan's
+    answer -- _RECOMMEND).
     Phone typing is normalised first (normalise_answer) and a lead-in naming
     the plan is dropped (strip_lead_in): 'for trader\u2026 \u201cyes\u201d' is a yes.
     """
@@ -860,6 +876,11 @@ def plan_approval(text: str, count: int, words=()) -> tuple[frozenset, str]:
         for tok in tokens)
     if not affirmed and not only_numbers:
         return frozenset(), "the message does not say yes or name entries"
+    if set(tokens) & _RECOMMEND and not selected and not (
+            set(tokens) & ((set(words or ()) - _AFFIRM - _PLAN_VERBS) | _PLAN_NOUNS)):
+        return frozenset(), ("the message goes with your recommendations in general; it "
+                             "names no entry, op or the plan, so it approves nothing -- "
+                             "an item that needs its own yes still waits for it")
     bad = sorted({n for n in selected + excluded if not 1 <= n <= count})
     if bad:
         named_ = ", ".join(str(n) for n in bad if n > 0) or "such entry"

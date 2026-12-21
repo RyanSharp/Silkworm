@@ -3243,6 +3243,34 @@ def _plan(bot, *argv):
                    task="tsk_sweep")
 
 
+def test_operator_plan_waits_through_go_with_your_recommendations():
+    import tasks as T
+    print("\nthe operator: 'Go with your recommendations' leaves a guarded plan entry"
+          " waiting for its own yes (2026-12-20)")
+    repo = _op_repo()
+    bot = _lift_bot(repo)
+    task = _live_task(bot, state=T.AWAITING_APPROVAL, title="Market on close")
+    r = _plan(bot, "--approve", task)
+    check("the sweep records the guarded approve entry",
+          r.returncode == 0 and f"1. `approve {task}` -- needs trader-config" in r.stdout,
+          r.stdout + r.stderr)
+    g1, ts1 = _answer(bot, "Go with your recommendations")
+    check("the general instruction attaches no plan to its turn",
+          not (bot.ns["OPERATOR_GRANTS"].get(g1, HOME, bot.turn) or {}).get("plan"))
+    r = _as_user(bot, g1, "approve", task, "--notes", "go with your recommendations")
+    check("and approves nothing", r.returncode == 1 and task not in bot.landings,
+          r.stdout + r.stderr)
+    plan = bot.state.plan() or {}
+    check("the plan is still waiting, unanswered", plan and not plan.get("answered")
+          and ts1 in (plan.get("passed") or []), plan)
+    g2, ts2 = _answer(bot, "yes")
+    r = _as_user(bot, g2, "approve", task, "--notes", "you said yes")
+    check("the 'yes' after it carries out the entry",
+          r.returncode == 0 and bot.landings.count(task) == 1, r.stdout + r.stderr)
+    check("and the plan records that yes as its answer",
+          (bot.state.plan_view() or {}).get("answered") == ts2)
+
+
 def test_operator_trader_landing_lifts_on_a_yes_to_its_plan_entry():
     import tasks as T
     print("\nthe operator: a trader live-config landing lifts on your yes to its plan entry, once")

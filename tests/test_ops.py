@@ -1261,6 +1261,17 @@ def test_plan_answer_reads_answers_only():
               "how long does 1 take?", "what's the momentum universe now"):
         check(f"{t!r} is no answer: the plan waits", O.plan_answer(t, E) == "", t)
     check("an empty plan is never answered", O.plan_answer("yes", []) == "")
+    # 2026-12-20: a general instruction about the sweep's recommendations is
+    # no answer to the plan; naming the plan (its ops, entries) still is.
+    G = [{"name": "approve", "args": ["tsk_cba4186554"], "guard": "trader-config"}]
+    for t in ("Go with your recommendations", "go with your recommendations.",
+              "yes, go with your recommendations", "ok go with your recommended",
+              "go with your recommendations and approve them", "sounds good, your recommendations"):
+        check(f"{t!r} is no answer: the plan waits", O.plan_answer(t, G) == ""
+              and O.plan_answer(t, E) == "", t)
+    for t in ("go with your recommendations, and run the trader ops",
+              "go with your recommendations, 2", "go with your recommended ops"):
+        check(f"but {t!r} names the plan: it answers", O.plan_answer(t, E) == "approve", t)
     # Once a message has passed the plan by, a bare acknowledgement is about
     # that message's reply, not the plan.
     for t in ("ok", "okay", "sure", "k", "fine", "sounds good", "ok!", "👍 sure", "👍",
