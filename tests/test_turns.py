@@ -3956,17 +3956,21 @@ def test_a_new_threads_first_message_is_not_split_across_sessions():
 def test_the_usage_limit_is_read_as_the_cli_says_it():
     import retry as R
     from datetime import datetime
+    from zoneinfo import ZoneInfo
     print("\nthe usage limit's own words: which, until when")
+    # The weekly message names its zone, so its times are read in that zone,
+    # not this machine's; the zoneless ones below are local, as the CLI means.
+    la = ZoneInfo("America/Los_Angeles")
     weekly = "You've hit your weekly limit · resets Nov 25 at 6am (America/Los_Angeles)"
-    now = datetime(2026, 11, 22, 4, 30).timestamp()
+    now = datetime(2026, 11, 22, 4, 30, tzinfo=la).timestamp()
     for text in (weekly, "You've hit your 5-hour limit · resets 5pm (America/Los_Angeles)",
                  "You've hit your session limit · resets 7:40pm (America/Los_Angeles)",
                  "You've hit your limit\u2026"):
         check(f"a usage limit: {text[14:44]}", R.classify(text) == R.QUOTA)
     at = R.reset_at(weekly, now)
     check("the weekly limit's date is read, not just its hour",
-          at and datetime.fromtimestamp(at).strftime("%m-%d %H:%M") == "11-25 06:00",
-          str(at and datetime.fromtimestamp(at)))
+          at and datetime.fromtimestamp(at, la).strftime("%m-%d %H:%M") == "11-25 06:00",
+          str(at and datetime.fromtimestamp(at, la)))
     when, known = R.limit_wait(weekly, now)
     check("and waited out, just past it", known and 0 < when - at <= 120)
     check("a weekly limit may hold the queue for its days",
@@ -3985,9 +3989,10 @@ def test_the_usage_limit_is_read_as_the_cli_says_it():
     when, known = R.limit_wait("You've hit your 5-hour limit · resets 6pm", six)
     check("a reset already past (the limit outlasted it) is probed, not hammered",
           not known and when - six == 15 * 60, f"{when - six:.0f}s")
-    when, known = R.limit_wait(weekly, datetime(2026, 11, 26, 9, 0).timestamp())
+    after = datetime(2026, 11, 26, 9, 0, tzinfo=la).timestamp()
+    when, known = R.limit_wait(weekly, after)
     check("nor is a weekly one read after its date",
-          not known and when - datetime(2026, 11, 26, 9, 0).timestamp() == 15 * 60)
+          not known and when - after == 15 * 60)
     for text in ("Disk quota exceeded", "API Error: 429 rate_limit_error"):
         check(f"not the usage limit, so it keeps its budget: {text}",
               not R.is_usage_limit(text)
