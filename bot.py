@@ -921,12 +921,14 @@ CARRIED_LINE = ("_:leftwards_arrow_with_hook: Cut off by {cause}; the message "
 
 
 def mark_parked(task_id: str | None, channel: str, msg_ts: str | None,
-                progress_ts: str | None) -> None:
+                progress_ts: str | None, parent_ts: str | None = None) -> None:
     """Remember where a turn parked for a retry left its failure in Slack:
-    the owner's message (its :bangbang:) and the progress line now showing the
-    error. If a later turn carries the message (carry_pending), settle_marks
-    puts both right. A retry that is cut off again adds its own line; the
-    owner's message stays the first turn's. Never raises."""
+    the owner's message (its :bangbang:), the thread's first message (whose
+    :double_vertical_bar: or :bangbang: shows the thread's state) and the
+    progress line now showing the error. If a later turn carries the message
+    (carry_pending), settle_marks puts them right. A retry that is cut off
+    again adds its own line; the owner's message and the thread's first stay
+    the first turn's. Never raises."""
     if not task_id or not channel:
         return
     try:
@@ -937,6 +939,7 @@ def mark_parked(task_id: str | None, channel: str, msg_ts: str | None,
         task_store.update(task_id, slack_marks={
             "channel": old.get("channel") or channel,
             "msg": old.get("msg") or msg_ts or "",
+            "parent": old.get("parent") or parent_ts or "",
             "progress": lines[-5:]})
     except Exception:
         log.exception("could not record where %s's failure shows in Slack", task_id)
@@ -947,7 +950,11 @@ def settle_marks(task_id: str) -> None:
     its own retry: its message was answered,
     so the owner's message loses its :bangbang: for a :white_check_mark:, and
     each line the turn left saying it hit a usage limit says it was answered
-    later instead. Never raises: it must not cost the turn that carried it."""
+    later instead. The thread's first message, which the parked turn marked
+    too, loses its :double_vertical_bar: and :bangbang: -- the thread is no
+    longer waiting -- but gains no check mark: the turn that carried it may
+    not be the thread's latest. Never raises: it must not cost the turn
+    that carried it."""
     try:
         rec = task_store.get(task_id) or {}
         marks = rec.get("slack_marks") or {}
@@ -956,6 +963,14 @@ def settle_marks(task_id: str) -> None:
             return
         cause = delivery.CAUSES.get((rec.get("delivered") or {}).get("cause") or "",
                                     delivery.SOME_CAUSE)
+        parent = marks.get("parent")
+        if parent and parent != marks.get("msg"):
+            for name in (FAILED, WAITING):
+                try:
+                    app.client.reactions_remove(channel=channel, timestamp=parent,
+                                                name=name)
+                except Exception as e:      # already so, or the message is gone
+                    log.debug("reaction %s on %s: %s", name, parent, e)
         if marks.get("msg"):
             for fn, name in ((app.client.reactions_remove, FAILED),
                              (app.client.reactions_remove, WAITING),
@@ -6557,7 +6572,8 @@ def handle_prompt(event: dict, say, client) -> None:
         held = note_delivery(task_id, sent, parked)
         if parked:
             mark_parked(task_id, channel,
-                        None if event.get("_web") else msg_ts, progress.ts)
+                        None if event.get("_web") else msg_ts, progress.ts,
+                        thread_ts)
         if held and not (store.get(key) or {}).get("session_id"):
             # A thread's first message, stranded in the session it began: the
             # thread is pointed at it, so the next message carries it rather

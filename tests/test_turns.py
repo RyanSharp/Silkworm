@@ -3735,6 +3735,22 @@ def test_a_carried_message_loses_its_usage_limit_marks_in_slack():
           and "hit your" not in text, text)
     check("and the marks are spent", not rec.get("slack_marks"))
 
+    # The thread's first message carries the thread's state: the parked
+    # turn's :double_vertical_bar: (or a timeout's :bangbang:) goes when the
+    # message is answered, with no check mark of its own.
+    for answer in ("wake-up", "retry"):
+        root, cli, bot, key = _delivery_world()
+        owner = _owner_says(bot, cli, A1, ts="2.0")
+        check(f"({answer}) the parked turn records the thread's first message",
+              (bot.tasks.get(owner["id"]).get("slack_marks") or {}).get("parent") == "1.0")
+        bot.slack.reactions["1.0"] = {"double_vertical_bar", "bangbang"}
+        if answer == "wake-up":
+            _wake_up(bot, key)
+        else:
+            _retry(bot, owner["id"])
+        check(f"({answer}) the thread's first message loses :double_vertical_bar:"
+              " and :bangbang:", not bot.slack.reactions["1.0"], str(bot.slack.reactions))
+
     # Carried, found by the retry itself (the runner claimed it first).
     root, cli, bot, key = _delivery_world()
     owner = _owner_says(bot, cli, A1, ts="2.0")
