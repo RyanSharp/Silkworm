@@ -3727,13 +3727,23 @@ def test_dashshots_perf_probe():
           src.count("method: \"POST\"") == 1 and "taskCall" not in src and "taskAction" not in src)
     d = (root / "bin" / "dashshots").read_text()
     check("dashshots --perf runs it on the phone widths, both copies, alternating runs",
-          'ap.add_argument("--perf"' in d and "def perf_phone(" in d and "perf-{width}.json" in d)
+          'ap.add_argument("--perf"' in d and "def perf_phone(" in d and '{name}-{width}.json' in d
+          and 'name: str = "perf"' in d)
+    # --thread-perf: the same runs, opening one thread (bin/threadprobe.js).
+    tsrc = (root / "bin" / "threadprobe.js").read_text()
+    check("dashshots --thread-perf runs bin/threadprobe.js into threadperf-<width>.json",
+          'ap.add_argument("--thread-perf"' in d and "THREAD_JS" in d and 'name="threadperf"' in d
+          and 'query="tperf="' in d)
+    check("the thread probe answers only to ?tperf= and changes nothing",
+          "/[?&]tperf=([^&]+)/.exec(location.search)" in tsrc and "if (!m) return;" in tsrc
+          and tsrc.count('method: "POST"') == 1 and "cmdSend" not in tsrc and "/api/send" not in tsrc)
     node = shutil.which("node")
     if node:
-        r = _sp.run([node, "--check", str(root / "bin" / "perfprobe.js")], capture_output=True, text=True)
-        check("bin/perfprobe.js parses", r.returncode == 0, r.stderr[-400:])
+        for js in ("perfprobe.js", "threadprobe.js"):
+            r = _sp.run([node, "--check", str(root / "bin" / js)], capture_output=True, text=True)
+            check(f"bin/{js} parses", r.returncode == 0, r.stderr[-400:])
     else:
-        node_missing("bin/perfprobe.js not parsed")
+        node_missing("bin/perfprobe.js and bin/threadprobe.js not parsed")
 
 
 # --- the chat: what the harness says as the user ----------------------------

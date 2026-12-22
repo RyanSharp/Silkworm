@@ -4,6 +4,7 @@
     bin/dashshots [--out DIR] [--views sessions,board,...] [--widths 375,430,1280,1440,1920]
                   [--source DIR] [--before DIR] [--wait 5] [--list]
     bin/dashshots --perf [--before DIR] [--perf-runs 3] [--widths 375,430]
+    bin/dashshots --thread-perf KEY [--before DIR] [--perf-runs 3] [--widths 375,1032]
 
 Mobile Safari in an iOS Simulator for the phone widths (375: iPhone SE (3rd
 generation), 430: iPhone 16 Plus) and 1032 (an iPad Pro, upright: the desktop
@@ -568,6 +569,7 @@ def trader_projects(home: Path, tmp: Path, live: bool) -> None:
 
 PROBE_JS = REPO / "bin" / "scrollprobe.js"
 PERF_JS = REPO / "bin" / "perfprobe.js"
+THREAD_JS = REPO / "bin" / "threadprobe.js"
 VIDEO_JS = REPO / "bin" / "videoprobe.js"
 SEND_JS = REPO / "bin" / "sendprobe.js"
 #: --send-probe's thread: where a message was drawn twice (2026-12-04).
@@ -1352,10 +1354,12 @@ def video_phone(width: int, base: str, path: str, out: Path, timeout: float = 24
         simctl("shutdown", udid, check=False)
 
 
-def perf_phone(width: int, targets, out: Path, runs: int = 3, timeout: float = 180):
+def perf_phone(width: int, targets, out: Path, runs: int = 3, timeout: float = 180,
+               query: str = "perf=1", phase: str = "perf", name: str = "perf"):
     """Each target's page runs the performance probe in Mobile Safari `runs`
     times, alternating targets so neither always goes first; what it measured
-    is written to out/perf-<width>.json, every run kept."""
+    is written to out/<name>-<width>.json, every run kept. --thread-perf runs
+    bin/threadprobe.js the same way (query tperf=<key>, phase "tperf")."""
     udid = device_for(width)
     print(f"  {DEVICES[width][0]} ({udid})")
     state = json.loads(simctl("list", "devices", "-j"))
@@ -1373,27 +1377,38 @@ def perf_phone(width: int, targets, out: Path, runs: int = 3, timeout: float = 1
         for n in range(runs):
             for suffix, base in targets:
                 PROBE.reset()
-                simctl("openurl", udid, f"{base}/?perf=1&n={n}")
+                simctl("openurl", udid, f"{base}/?{query}&n={n}")
                 t0, got = time.time(), None
                 while time.time() - t0 < timeout:
                     with PROBE.lock:
                         log = list(PROBE.log)
                     if any(e.get("phase") in ("done", "error") for e in log):
-                        got = next((e for e in log if e.get("phase") == "perf"), None)
+                        got = next((e for e in log if e.get("phase") == phase), None)
                         err = next((e for e in log if e.get("phase") == "error"), None)
                         if err:
                             print("    probe error:", err.get("error"))
                         break
                     time.sleep(0.25)
                 results[suffix or "page"].append(got)
-                if got:
+                if got and phase == "tperf" and n == 0:
+                    # Where the probe left it: scrolled up, earlier history loaded.
+                    shot = out / f"{name}-{width}{suffix}-top.png"
+                    simctl("io", udid, "screenshot", str(shot))
+                    print(f"    {shot.name}")
+                if got and phase == "tperf":
+                    f = (got.get("fetch") or [{}])[0]
+                    print(f"    {suffix or 'page'} run {n + 1}: first paint {got.get('first_paint_ms')}ms, "
+                          f"done {got.get('done_ms')}ms, read {f.get('ms')}ms "
+                          f"({f.get('wire_bytes')} B on the wire, {f.get('bytes')} B), dom {got.get('dom')}, "
+                          f"earlier {got.get('earlier')}")
+                elif got:
                     print(f"    {suffix or 'page'} run {n + 1}: list drawn {got.get('list_drawn_ms')}ms, "
                           f"fcp {got.get('paint', {}).get('first-contentful-paint')}ms, "
                           + ", ".join(f"{k} {v.get('fps')}fps/p95 {v.get('p95_ms')}ms"
                                       for k, v in got.items() if isinstance(v, dict) and "fps" in v))
                 else:
                     print(f"    {suffix or 'page'} run {n + 1}: no answer")
-        (out / f"perf-{width}.json").write_text(json.dumps(results, indent=1))
+        (out / f"{name}-{width}.json").write_text(json.dumps(results, indent=1))
     finally:
         simctl("shutdown", udid, check=False)
     return results
@@ -1497,6 +1512,12 @@ def main():
                     help="measure first paint and scroll/sheet frame rates (bin/perfprobe.js) on the "
                          "phone widths instead of shooting views; with --before, both, alternating")
     ap.add_argument("--perf-runs", type=int, default=3, help="with --perf: runs per target")
+    ap.add_argument("--thread", default="", metavar="KEY",
+                    help="the conversation the thread views show (default: the most recently updated)")
+    ap.add_argument("--thread-perf", default="", metavar="KEY",
+                    help="open thread KEY as a tap would and time it (bin/threadprobe.js): first paint, "
+                         "the read's size, the DOM drawn, and loading earlier history; phone widths and "
+                         "1032 (the desktop layout); --perf-runs times; with --before, both")
     ap.add_argument("--deploy", action="store_true",
                     help="photograph a deploy landing while the app is open (phone widths)")
     ap.add_argument("--deploy-from", default="",
@@ -1544,7 +1565,7 @@ def main():
             return
         port = free_port()
         proc = start_dashboard(Path(a.source).resolve(), home, tmp, bot_port, port, a.trader_live,
-                               PERF_JS if a.perf else VIDEO_JS if a.video_probe
+                               PERF_JS if a.perf else THREAD_JS if a.thread_perf else VIDEO_JS if a.video_probe
                                else SEND_JS if a.send_probe else FILE_JS if a.file_probe
                                else SHELL_JS if a.shell_probe else a.scroll_probe)
         base = f"http://127.0.0.1:{port}"
@@ -1556,9 +1577,16 @@ def main():
                 bport = free_port()
                 procs.append(start_dashboard(Path(a.before).resolve(), home, btmp, bot_port, bport,
                                              a.trader_live, PERF_JS if a.perf
+                                             else THREAD_JS if a.thread_perf
                                              else SEND_JS if a.send_probe
                                              else SHELL_JS if a.shell_probe else a.scroll_probe))
                 targets = [("-before", f"http://127.0.0.1:{bport}"), ("-after", base)]
+            if a.thread_perf:
+                print(f"thread probe: {a.thread_perf} at {base} (stand-in bot :{bot_port}) -> {out}")
+                for w in [int(x) for x in a.widths.split(",") if x and int(x) in DEVICES]:
+                    perf_phone(w, targets, out, a.perf_runs, query="tperf=" + quote(a.thread_perf),
+                               phase="tperf", name="threadperf")
+                return
             if a.perf:
                 print(f"perf probe: dashboard copy at {base} (stand-in bot :{bot_port}) -> {out}")
                 for w in [int(x) for x in a.widths.split(",") if x and int(x) in DEVICES]:
@@ -1582,6 +1610,8 @@ def main():
                         shoot_desktop(targets, shots, out, wait, tmp, w)
                 return
             ex = pick_examples(base, a.project)
+            if a.thread:
+                ex["thread"] = a.thread
             if a.shell_probe:
                 base_views = SHELL_VIEWS + [("thread", f"/?thread={quote(ex['thread'])}")]
                 shots = [(f"shell-{v}-{e}", p + ("&" if "?" in p else "?") + f"shprobe={e}")

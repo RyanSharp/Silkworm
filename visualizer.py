@@ -9,6 +9,7 @@ Talks to the running bot (localhost) for live thread status and to relay
 messages/commands into threads. Stdlib only; binds 127.0.0.1 only.
 """
 
+import bisect
 import gzip
 import http.client
 import hashlib
@@ -720,6 +721,8 @@ def load_sessions() -> dict:
         [(e.get("pending") or {}).get("session_id") or e.get("session_id")
          for e in entries.values() if e.get("pending")])
     counts = unread_counts(entries)
+    # The long threads you were in last: parsed now, so opening one is quick.
+    warm_transcripts(entries)
     shelved = archived_projects()
     due = check_ins()
     out = []
@@ -945,18 +948,6 @@ def _as_message(d: dict) -> dict | None:
     return None
 
 
-def iter_entries(path: Path):
-    for line in path.read_text().splitlines():
-        try:
-            d = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(d, dict):
-            m = _as_message(d)
-            if m is not None:
-                yield m
-
-
 def _complete_lines(path: Path, start: int) -> tuple[list, int, bool]:
     """The whole lines written after byte `start`, and the offset just past the
     last of them. A line still being written is left for the next read. A file
@@ -1132,26 +1123,12 @@ def _as_events(d: dict, blocks: list, wakes) -> tuple:
     return ev, [b for b in blocks if b["type"] != "text"]
 
 
-def load_transcript(session_id: str, cursor: int | None = None,
-                    thread: str | None = None) -> dict:
-    """The transcript's messages. With `cursor` (a byte offset a previous
-    answer returned), only those written since: the page polls the open
-    thread every four seconds and used to take the whole file each time."""
-    path = find_transcript(session_id)
-    if not path:
-        return {"error": "no transcript found for this session"}
-    reset = False
-    if cursor is None:
-        entries = iter_entries(path)
-    else:
-        try:
-            lines, cursor, reset = _complete_lines(path, max(0, cursor))
-        except OSError:
-            return {"error": "no transcript found for this session"}
-        entries = _entries_of(lines)
-    messages = []
-    wakes = wake_goals(thread)
-    for d in entries:
+def _messages_of(entries, wakes) -> list:
+    """Transcript entries ((line start, entry) pairs) as the chat's messages,
+    each as (line start, message): what Claude Code adds as the user and what
+    the harness says as the user are not the owner's bubbles."""
+    out = []
+    for src, d in entries:
         msg = d.get("message") or {}
         blocks = _block_list(msg.get("content"))
         # What Claude Code adds as the user -- reminders, a skill's body -- is
@@ -1162,8 +1139,8 @@ def load_transcript(session_id: str, cursor: int | None = None,
         ev, blocks = _as_events(d, blocks, wakes)
         blocks = _as_shown(d["type"], blocks)
         if ev is not None:
-            messages.append({"role": "system", "ts": d.get("timestamp", ""),
-                             "blocks": [], "event": ev})
+            out.append((src, {"role": "system", "ts": d.get("timestamp", ""),
+                              "blocks": [], "event": ev}))
         if not blocks:
             continue
         item = {"role": d["type"], "ts": d.get("timestamp", ""), "blocks": blocks}
@@ -1178,10 +1155,247 @@ def load_transcript(session_id: str, cursor: int | None = None,
                 "cache_create": usage.get("cache_creation_input_tokens", 0),
             }
             item["model"] = msg.get("model")
-        messages.append(item)
-    out = {"session_id": session_id, "path": str(path), "messages": messages}
+        out.append((src, item))
+    return out
+
+
+#: A line that can be a message the chat shows: the entry types _as_message
+#: takes. Most of a long transcript is neither (API request records, queue
+#: operations, cost state...), and is skipped without json.loads.
+_MAYBE_MESSAGE = re.compile(rb'"type":\s*"(?:user|assistant|attachment)"')
+
+
+#: How much of a transcript is read at a time: a 200MB transcript read whole
+#: (and its lines sliced out of it) held 450MB at its peak.
+SCAN_BLOCK = 8 << 20
+
+
+def _scan(path: Path, start: int, wakes=frozenset()) -> tuple[list, int, bool]:
+    """The chat's messages ((line start byte, message), _messages_of) in the whole lines after
+    byte `start`, the offset just past the last whole line, and whether the
+    file was replaced (now shorter than `start`: read from the top). Read a
+    block at a time; a line still being written is left for the next read."""
+    reset = False
+    out = []
+    with open(path, "rb") as f:
+        size = os.fstat(f.fileno()).st_size
+        if start > size:
+            start, reset = 0, True
+        f.seek(start)
+        at, left, carry = start, size - start, b""      # `at`: where `carry` starts
+        while left > 0:
+            block = f.read(min(SCAN_BLOCK, left))
+            if not block:
+                break
+            left -= len(block)
+            chunk = carry + block if carry else block
+            end = chunk.rfind(b"\n") + 1
+            pos = 0
+            while pos < end:
+                nl = chunk.index(b"\n", pos)
+                if _MAYBE_MESSAGE.search(chunk, pos, nl):
+                    try:
+                        d = json.loads(chunk[pos:nl])
+                    except (json.JSONDecodeError, UnicodeDecodeError):
+                        d = None
+                    if isinstance(d, dict):
+                        m = _as_message(d)
+                        if m is not None:
+                            # Made a message at once: the entry itself can
+                            # carry megabytes of screenshots.
+                            out += _messages_of(((at + pos, m),), wakes)
+                pos = nl + 1
+            carry = chunk[end:]
+            at += end
+    return out, at, reset
+
+
+#: Parsed transcripts, by (path, the wake-up goals they were read with): the
+#: chat's messages and where each line starts. A long thread's transcript is
+#: hundreds of megabytes (the Mondays thread: 204MB, 26,540 lines, 0.4-1.7s
+#: to parse); after the first read only what was appended since is read.
+#: The few most recently read are kept.
+TRANSCRIPT_CACHE_MAX = 4
+_tcache_lock = threading.Lock()
+_tcache: dict = {}
+
+
+def _cached_messages(path: Path, wakes) -> tuple[list, list, int, bool]:
+    """(messages, their line starts, the offset read to, whether the file was
+    replaced since last read), every message the transcript holds now --
+    parsed once, then only from what was appended."""
+    key = (str(path), wakes)
+    with _tcache_lock:
+        rec = _tcache.pop(key, None)
+        if rec is None:
+            rec = {"lock": threading.Lock(), "ino": None, "offset": 0, "msgs": [], "srcs": []}
+        _tcache[key] = rec                       # the most recently read last
+        while len(_tcache) > TRANSCRIPT_CACHE_MAX:
+            _tcache.pop(next(iter(_tcache)))
+    with rec["lock"]:
+        # Looked at under the lock: read before it, a size another read has
+        # since read past would look like a file grown shorter -- replaced.
+        st = path.stat()
+        replaced = rec["ino"] is not None and (
+            rec["ino"] != st.st_ino or st.st_size < rec["offset"]
+            # Changed, but not by an append: rewritten in place, as long or longer.
+            or (st.st_mtime_ns != rec.get("mtime") and _tail_sig(path, rec["offset"]) != rec.get("sig")))
+        if replaced or rec["ino"] is None:
+            rec.update(ino=st.st_ino, offset=0, msgs=[], srcs=[])
+        rec["mtime"] = st.st_mtime_ns
+        if st.st_size > rec["offset"]:
+            got, offset, reset = _scan(path, rec["offset"], wakes)
+            if reset:
+                rec.update(msgs=[], srcs=[])
+                replaced = True
+            for src, m in got:
+                rec["srcs"].append(src)
+                rec["msgs"].append(m)
+            rec["offset"] = offset
+            rec["sig"] = _tail_sig(path, offset)
+        return list(rec["msgs"]), list(rec["srcs"]), rec["offset"], replaced
+
+
+def _tail_sig(path: Path, offset: int) -> bytes:
+    """The last bytes before `offset`: an append leaves them as they were."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(max(0, offset - 256))
+            return f.read(min(offset, 256))
+    except OSError:
+        return b""
+
+
+#: A transcript this big is parsed ahead (warm_transcripts) when its thread is
+#: among the most recently active: its first open after a restart would
+#: otherwise wait on the parse (the Mondays thread: half a second and more).
+WARM_MIN_BYTES = 20 << 20
+#: How many of the most recently active threads are looked at for one.
+WARM_LOOK = 12
+#: Looked at no more often than this: the thread list is polled every few seconds.
+WARM_EVERY_S = 30.0
+_warming = threading.Lock()
+_warm_at = [0.0]
+
+
+def warm_transcripts(entries: dict) -> bool:
+    """Parse ahead, on a thread of its own, the long transcripts of the threads
+    most recently active (sessions.json's `entries`) that are not parsed yet:
+    one at a time, never more than the cache keeps. False when one is already
+    under way, looked at too lately, or there is nothing to do. The paths come
+    from the transcript index as it is, one dict: a poll's per-row lookups
+    stay the unread count's and has_transcript's."""
+    now = time.monotonic()
+    if now - _warm_at[0] < WARM_EVERY_S:
+        return False
+    _warm_at[0] = now
+    index = transcript_index() if PROJECTS_DIR.exists() else {}
+    recent = sorted(((e.get("updated") or 0, k, live_session(e)) for k, e in entries.items()
+                     if isinstance(e, dict) and not e.get("hidden") and live_session(e)), reverse=True)
+    todo, big = [], 0
+    for _, key, sid in recent[:WARM_LOOK]:
+        # The first few long ones only, parsed or not: counting only those
+        # not parsed yet, more of them than the cache keeps would push each
+        # other out, and be parsed again, every poll.
+        if big >= TRANSCRIPT_CACHE_MAX - 1:
+            break
+        path = index.get(sid)
+        try:
+            size = path.stat().st_size if path is not None else 0
+        except OSError:
+            continue
+        if size < WARM_MIN_BYTES:
+            continue
+        big += 1
+        wakes = wake_goals(key)
+        rec = _tcache.get((str(path), wakes))
+        if rec is None or rec.get("offset", 0) < size:
+            todo.append((path, wakes))
+    if not todo or not _warming.acquire(blocking=False):
+        return False
+
+    def run():
+        try:
+            for path, wakes in todo:
+                try:
+                    _cached_messages(path, wakes)
+                except OSError:
+                    pass
+        finally:
+            _warming.release()
+    threading.Thread(target=run, name="warm-transcripts", daemon=True).start()
+    return True
+
+
+def turn_start(m: dict) -> bool:
+    """Whether a message begins a turn as the page groups them (chatItems): a
+    harness line, or the owner's words (text, not a tool's result)."""
+    if m.get("event"):
+        return True
+    blocks = m.get("blocks") or ()
+    return (m.get("role") == "user" and any(b["type"] == "text" for b in blocks)
+            and not any(b["type"] == "tool_result" for b in blocks))
+
+
+def _window_start(msgs: list, want: int, size: int) -> int:
+    """Where a window of `size` messages that should start at `want` does
+    start: back at the turn it falls in, so no turn's chain of calls is cut in
+    two (a turn longer than four windows is cut, at `want`)."""
+    want = max(0, want)
+    floor = max(0, want - 4 * max(1, size))
+    for i in range(want, floor - 1, -1):
+        if i == 0 or turn_start(msgs[i]):
+            return i
+    return want
+
+
+#: Messages a thread opens on (the newest, back to a turn's start), and that
+#: each "load earlier" brings: the Mondays thread's 9,390 messages were 33,000
+#: elements and 2.5s to first paint on the phone, all drawn up front.
+TRANSCRIPT_PAGE = 300
+
+
+def load_transcript(session_id: str, cursor: int | None = None,
+                    thread: str | None = None, tail: int | None = None,
+                    before: int | None = None, limit: int | None = None) -> dict:
+    """The transcript's messages. With `cursor` (a byte offset a previous
+    answer returned), only those written since: the page polls the open
+    thread every four seconds and used to take the whole file each time.
+
+    Paged, for a long thread: `tail` -- the newest `tail` messages, from a
+    turn's start; `before` -- the `limit` messages before message number
+    `before` (the start of what the page holds), from a turn's start. Each
+    says `start` (its first message's number in the whole transcript) and
+    `total`; a cursor read that finds the file replaced is answered as a
+    `tail` read, when one was asked for. Messages are numbered from the
+    transcript's top, and only ever appended, so a number stays put."""
+    path = find_transcript(session_id)
+    if not path:
+        return {"error": "no transcript found for this session"}
+    wakes = wake_goals(thread)
+    try:
+        msgs, srcs, offset, replaced = _cached_messages(path, wakes)
+    except OSError:
+        return {"error": "no transcript found for this session"}
+    total = len(msgs)
+    out = {"session_id": session_id, "path": str(path), "total": total}
+    if before is not None:
+        end = max(0, min(total, before))
+        size = max(1, limit or TRANSCRIPT_PAGE)
+        start = _window_start(msgs, end - size, size)
+        out.update(messages=msgs[start:end], start=start)
+        return out
+    reset = False
+    if cursor is None:
+        start = 0
+    else:
+        reset = cursor > offset or replaced and cursor > 0
+        start = 0 if reset else bisect.bisect_left(srcs, max(0, cursor))
+    if tail and (cursor is None or cursor == 0 or reset):
+        start = max(start, _window_start(msgs, total - tail, tail))
+    out.update(messages=msgs[start:], start=start)
     if cursor is not None:
-        out.update(cursor=cursor, reset=reset)
+        out.update(cursor=offset, reset=reset)
     return out
 
 
@@ -1194,14 +1408,16 @@ def live_session(entry: dict) -> str:
             or entry.get("session_id") or "")
 
 
-def load_thread(key: str, held: str, cursor: int) -> dict:
+def load_thread(key: str, held: str, cursor: int, tail: int | None = None) -> dict:
     """The open thread, by its key: the transcript of the session it is on now
     from `cursor`, and what it is doing (the bot's /thread-state).
 
     `held` is the session the page has drawn so far. When the thread has moved
     on to another -- reset, a new thread's first session appearing, a move
     into a project -- the read starts again from the top and says `reset`,
-    so the page never appends one session's messages to another's. A thread
+    so the page never appends one session's messages to another's. With
+    `tail`, a read from the top (the first, or after a reset) is the newest
+    `tail` messages only (load_transcript). A thread
     with no session yet, or whose new session has written nothing yet, is an
     empty transcript rather than an error: it is the moment just after
     sending, and the page shows the message as on its way.
@@ -1212,10 +1428,11 @@ def load_thread(key: str, held: str, cursor: int) -> dict:
     if not sid:
         data = {"session_id": "", "messages": [], "cursor": 0, "reset": moved}
     else:
-        data = load_transcript(sid, 0 if moved else max(0, cursor), thread=key)
+        data = load_transcript(sid, 0 if moved else max(0, cursor), thread=key, tail=tail)
         if data.get("error") and entry.get("pending"):
             data = {"session_id": sid, "messages": [], "cursor": 0}
-        data.update(session_id=sid, reset=moved)
+        # Started over: another session, or this one's file replaced.
+        data.update(session_id=sid, reset=moved or bool(data.get("reset")))
     data["key"] = key
     data["live"] = bot_call("/thread-state", {"key": key}, timeout=1.0) or {"offline": True}
     # What the bot said here outside a turn -- a command's answer, the digest,
@@ -2638,13 +2855,20 @@ class Handler(BaseHTTPRequestHandler):
             data = load_sessions()
             self._json(data, sessions_tag(data))
         elif url.path == "/api/session":
-            frm = qs.get("from", [""])[0]
-            cursor = int(frm) if frm.isdigit() else None
+            num = lambda name: (int(qs[name][0]) if qs.get(name, [""])[0].isdigit() else None)
+            cursor, tail = num("from"), num("tail")
             key = qs.get("key", [""])[0]
-            if key:
-                self._cached(load_thread(key, qs.get("id", [""])[0], cursor or 0))
+            if num("before") is not None:
+                # Earlier history, for a thread the page is scrolled to the top of.
+                self._cached(load_transcript(qs.get("id", [""])[0], thread=key or None,
+                                             before=num("before"),
+                                             limit=min(num("limit") or TRANSCRIPT_PAGE, 2000)))
+            elif key:
+                self._cached(load_thread(key, qs.get("id", [""])[0], cursor or 0,
+                                         tail=min(tail, 5000) if tail else None))
             else:
-                self._cached(load_transcript(qs.get("id", [""])[0], cursor))
+                self._cached(load_transcript(qs.get("id", [""])[0], cursor,
+                                             tail=min(tail, 5000) if tail else None))
         elif url.path == "/api/stats":
             self._cached(cached_stats())
         elif url.path == "/api/trader":
@@ -3685,6 +3909,8 @@ PAGE = r"""<!doctype html>
   #tlive .msg.out .bubble { opacity: .82; }
   #tlive .msg.out .fchips { justify-content: flex-end; }
   #tlive .state { font-size: var(--fs-sm); color: var(--muted); margin-top: var(--sp-1); }
+  #tearlier { display: flex; justify-content: center; padding: var(--sp-2) 0; }
+  #tearlier:empty { display: none; }
   #tlive .state.bad { color: var(--bad); }
   #tlive .note .bubble { background: transparent; border: 1px dashed var(--line);
                          font-size: var(--fs-md); }
@@ -5355,7 +5581,7 @@ PAGE = r"""<!doctype html>
     <div id="content">
       <div id="inbox" class="inbox"></div>
       <div id="dash"></div>
-      <div id="transcript"><div id="thead"><div class="empty">Pick a session on the left.</div></div><div id="tmsgs"></div><div id="tlive"></div><div id="tplan"></div></div>
+      <div id="transcript"><div id="thead"><div class="empty">Pick a session on the left.</div></div><div id="tearlier"></div><div id="tmsgs"></div><div id="tlive"></div><div id="tplan"></div></div>
     </div>
     <div id="composer">
       <button id="jumppill" onclick="toEnd(true)">↓ New messages</button>
@@ -6709,15 +6935,20 @@ function usageLine(m) {
 // where a step is {kind: "call", name, arg, input, output, error, done,
 // start, end} or {kind: "thinking", text}. A turn starts at a message the
 // owner wrote (text, not a tool's result). An id is where the item starts
-// ("<message>.<block>"); messages are only ever appended, so an item keeps
-// its id as the thread grows, and a turn's line keeps its id (and whether it
+// ("<message>.<block>"), the message numbered from the transcript's top
+// (`base`: the number of the first one held, a long thread being read from
+// its newest turns back); messages are only ever appended, and earlier ones
+// put before them a whole turn at a time, so an item keeps its id as the
+// thread grows either way, and a turn's line keeps its id (and whether it
 // is open) as calls stream into it.
 const ATTACH_NOTE = /\s*\[The user attached \d+ file\(s\), saved locally:\n[\s\S]*\]\s*$/;
-function chatItems(messages) {
+function chatItems(messages, base) {
+  base = base || 0;
   const items = [];
   let group = null;
   const byId = new Map();      // tool ids are unique in a thread: a result finds its call
-  messages.forEach((m, i) => {
+  messages.forEach((m, k) => {
+    const i = base + k;
     const blocks = m.blocks || [];
     const at = m.ts ? Date.parse(m.ts) : NaN;
     // What the harness said as the user (load_transcript's harness_event):
@@ -8256,11 +8487,18 @@ function liveLine(items, live) {
   return null;
 }
 let chatItemsNow = [];
-function drawChat(msgs, messages, sessionId, files, notes) {
-  const items = chatItems(messages);
+// `start`: the number of the first message held (a long thread is read from
+// its newest turns back, CHAT_PAGE messages at a time). While earlier ones
+// are still to load, a note or a file from before the first held message is
+// left for when they are: placed now, it would sit on the wrong message.
+function drawChat(msgs, messages, sessionId, files, notes, start, earlier) {
+  start = start || 0;
+  const items = chatItems(messages, start);
   chatItemsNow = items;
-  placeFiles(items, files);
-  placeNotes(items, notes);
+  const from = start > 0 && messages.length ? Date.parse(messages[0].ts || "") : NaN;
+  const held = t => !(t * 1000 < from);
+  placeFiles(items, from >= 0 ? (files || []).filter(f => held(f.ts || 0)) : files);
+  placeNotes(items, from >= 0 ? (notes || []).filter(n => held(n.at || 0)) : notes);
   if (!items.length) {
     chatEls.clear();
     msgs.innerHTML = sessionId ? "" : `<div class="empty">No messages yet — say something below.</div>`;
@@ -8270,7 +8508,8 @@ function drawChat(msgs, messages, sessionId, files, notes) {
   const want = new Set(items.map(x => x.id));
   for (const [k, div] of chatEls) if (!want.has(k)) { div.remove(); chatEls.delete(k); }
   if (msgs.querySelector && msgs.querySelector(".empty")) msgs.innerHTML = "";
-  const animate = chatEls.size > 0 && !reducedMotion();
+  // New messages rise in; earlier history put above (`earlier`) does not.
+  const animate = chatEls.size > 0 && !earlier && !reducedMotion();
   const divs = items.map(it => {
     let div = chatEls.get(it.id);
     if (!div) {
@@ -8289,17 +8528,24 @@ function drawChat(msgs, messages, sessionId, files, notes) {
     else setHTML(div, chatHtml(it));
     return div;
   });
-  // Only what is new is appended: moving an element takes it out of the
-  // page and back, which drops a selection or focus inside it.
+  // Only what is new is appended, and earlier history put before what is
+  // there: moving an element takes it out of the page and back, which drops
+  // a selection or focus inside it.
   const now = [...(msgs.children || [])];
   let k = 0;
   while (k < now.length && k < divs.length && now[k] === divs[k]) k++;
+  const p = now.length ? divs.indexOf(now[0]) : -1;
   if (k === now.length) for (const d of divs.slice(k)) msgs.appendChild(d);
+  else if (p > 0 && now.every((d, i) => divs[p + i] === d) && msgs.insertBefore) {
+    for (const d of divs.slice(0, p)) msgs.insertBefore(d, now[0]);
+    for (const d of divs.slice(p + now.length)) msgs.appendChild(d);
+  }
   else for (const d of divs) msgs.appendChild(d);   // reordered: rare (a reset)
+  drawEarlier();
 }
 function redrawChat() {
   if (active && tview.key === active.key)
-    drawChat(document.getElementById("tmsgs"), tview.msgs || [], tview.sid, tview.files, tview.notes);
+    drawChat(document.getElementById("tmsgs"), tview.msgs || [], tview.sid, tview.files, tview.notes, tview.start);
 }
 function toggleTools(id) {
   const div = () => chatEls.get(id);
@@ -8738,6 +8984,10 @@ function onScroll() {
   pinned = atEnd();
   if (pinned) { anchor = null; showJump(false); markSeen(); }
   else noteAnchor();
+  // Near the top of what is held, with earlier history still to come: fetch it.
+  if (m && m.scrollTop < EARLIER_AT && active && tview.key === active.key && tview.start > 0
+      && !(Date.now() - (tview.earlierFailed || 0) < EARLIER_RETRY_MS))
+    loadEarlier();
 }
 // Draws with `fn`, then keeps the reader where they were: at the end if they
 // were following it, else where they are (the same message at the same
@@ -8836,12 +9086,14 @@ async function loadTranscript(scroll) {
   // when that is not the one drawn so far.
   if (scroll) { closeViewer(); showReading(); }
   if (scroll || tview.key !== s.key) {
-    tview = {key: s.key, sid: "", cursor: 0, busy: false, error: false, msgs: [], files: []};
+    tview = {key: s.key, sid: "", cursor: 0, busy: false, error: false, msgs: [], files: [],
+             start: 0, total: 0, earlierBusy: false};
     chatOpen.clear(); chatShown.clear(); chatEls.clear(); callOpen.clear();
     // Until the first read lands: the shape of a chat, not an empty screen
     // (that read starts the messages over, so this goes with it).
     const m0 = document.getElementById("tmsgs");
     if (m0) m0.innerHTML = skel("chat", 2);
+    drawEarlier();
     closeDrawer(); closeViewer();
   }
   const want = tview, from = want.cursor;
@@ -8852,8 +9104,12 @@ async function loadTranscript(scroll) {
   let data, files;
   try {
     [data, files] = await Promise.all([
+      // From the top -- the first read, or the server starting over (a
+      // reset) -- only the newest turns (CHAT_PAGE messages): the rest come
+      // as the reader scrolls up to them (loadEarlier).
       (await fetch("/api/session?key=" + encodeURIComponent(s.key) + "&id=" +
-                   encodeURIComponent(want.sid || "") + "&from=" + from)).json(),
+                   encodeURIComponent(want.sid || "") + "&from=" + from +
+                   "&tail=" + CHAT_PAGE)).json(),
       readJSON("/api/artifacts?key=" + encodeURIComponent(s.key)),
     ]);
   } finally { want.busy = false; }
@@ -8880,21 +9136,24 @@ async function loadTranscript(scroll) {
       if (from === 0 || data.reset || want.error) {
         msgs.innerHTML = ""; want.msgs = []; chatEls.clear(); chatOpen.clear(); chatShown.clear();
         callOpen.clear();
+        want.start = data.start || 0;
+        want.earlierBusy = false;
       }
       want.error = false;
       want.msgs = want.msgs.concat(data.messages);
+      want.total = want.start + want.msgs.length;
       // Drawn again when what it shows moved: new messages, the files, or
       // the turn starting or ending (a line's spinner, its time).
       const running = !!(data.live && data.live.running);
       if (data.messages.length || !msgs.innerHTML || filesChanged || notesChanged
           || running !== !!want.wasRunning) {
         want.live = data.live || null;
-        drawChat(msgs, want.msgs, data.session_id, want.files, want.notes);
+        drawChat(msgs, want.msgs, data.session_id, want.files, want.notes, want.start);
       }
       want.wasRunning = running;
       want.cursor = data.cursor || 0;
       want.live = data.live || null;
-      arrived(s.key, want.msgs, (want.live && want.live.turns) || [], data.session_id || "");
+      arrived(s.key, want.msgs, (want.live && want.live.turns) || [], data.session_id || "", want.start);
     }
     if (data.session_id !== undefined) want.sid = data.session_id || "";
     want.live = data.live || null;
@@ -8905,6 +9164,60 @@ async function loadTranscript(scroll) {
   }, scroll);
   markSeen();
   if (want.again && tview === want) { want.again = false; loadTranscript(false); }
+}
+
+// --- earlier history ---
+// A long thread opens on its newest turns only -- CHAT_PAGE messages, back to
+// where a turn starts (load_transcript's `tail`): the Mondays thread's 9,390
+// messages, drawn whole, were 33,000 elements and two and a half seconds to
+// first paint on the phone. Scrolled to within EARLIER_AT of the top, or the
+// button above the messages pressed, the CHAT_PAGE before them come
+// (`before`), and are put above what is there with the reader's place kept.
+const CHAT_PAGE = 300;          // TRANSCRIPT_PAGE on the server
+const EARLIER_AT = 800;
+const EARLIER_RETRY_MS = 5000;  // after a failed read, before scrolling tries again
+function drawEarlier() {
+  const el = document.getElementById("tearlier");
+  if (!el) return;
+  const t = typeof tview !== "undefined" ? tview : null;
+  const more = !!(t && active && t.key === active.key && t.start > 0);
+  setHTML(el, !more ? "" : `<button class="ghost" type="button" onclick="loadEarlier()"${
+    t.earlierBusy ? " disabled" : ""}>${t.earlierBusy ? "Loading earlier messages…"
+    : `↑ Load earlier messages (${t.start} more)`}</button>`);
+}
+async function loadEarlier() {
+  const want = tview;
+  if (!active || want.key !== active.key || !(want.start > 0) || want.earlierBusy) return;
+  want.earlierBusy = true;
+  drawEarlier();
+  const sid = want.sid, before = want.start;
+  let data = null;
+  try {
+    const r = await fetch("/api/session?key=" + encodeURIComponent(want.key) + "&id=" +
+                          encodeURIComponent(sid) + "&before=" + before + "&limit=" + CHAT_PAGE);
+    data = await r.json();
+  } catch (e) { data = null; }
+  want.earlierBusy = false;
+  // Superseded meanwhile -- another thread, or a reset -- or not read: the
+  // button stays, to try again; scrolling tries again only after a while.
+  if (tview !== want || want.sid !== sid || want.start !== before) { drawEarlier(); return; }
+  if (!data || data.error || !Array.isArray(data.messages) || !(data.start >= 0) || data.start >= before) {
+    want.earlierFailed = Date.now();
+    drawEarlier();
+    return;
+  }
+  want.earlierFailed = 0;
+  const got = data.messages.slice(0, before - data.start);
+  const m = scroller(), box = document.getElementById("tmsgs");
+  // The reader stays on what they were reading: the page grows above it.
+  noteAnchor();
+  const a = anchor, h0 = m ? m.scrollHeight : 0, top0 = m ? m.scrollTop : 0;
+  want.msgs = got.concat(want.msgs);
+  want.start = data.start;
+  pinned = false;
+  if (box) drawChat(box, want.msgs, want.sid, want.files, want.notes, want.start, true);
+  if (a) holdAnchor();
+  else if (m) m.scrollTop = top0 + (m.scrollHeight - h0);
 }
 
 // --- the live end of the open thread ---
@@ -8947,7 +9260,8 @@ function promptIs(said, it) {
   const t = (it.text || "").trim() || "(see the attached files)";
   return body === t || body.startsWith(t + "\n");
 }
-function arrived(key, messages, turns, sid) {
+function arrived(key, messages, turns, sid, start) {
+  start = start || 0;
   const items = sentFor(key);
   // Only a message whose turn has not ended can be arriving now: the same
   // words sent again after a failed turn are the new one.
@@ -8963,9 +9277,11 @@ function arrived(key, messages, turns, sid) {
   const took = claimed.get(key);
   const known = i => i.sid === (sid || "");
   const baseOf = i => (known(i) ? i.base || 0 : 0);
+  // `j` numbers the transcript's messages from its top; the page holds those
+  // from `start` on (a long thread is read from its newest turns back).
   const from = Math.min(...open.map(baseOf));
-  for (let j = Math.max(0, from); j < messages.length; j++) {
-    const m = messages[j];
+  for (let j = Math.max(start, from); j < start + messages.length; j++) {
+    const m = messages[j - start];
     if (!m || m.role !== "user" || took.has(`${sid || ""}#${j}`)) continue;
     const said = m.blocks.filter(b => b.type === "text").map(b => b.text).join("\n");
     if (!said) continue;
@@ -9202,7 +9518,7 @@ async function sendText(text, files) {
               kind: text.startsWith("!") ? "command" : "prompt", at: Date.now(),
               // Before the thread's first read has landed its sid is "": then
               // no session's lines are known to be older (see `arrived`).
-              base: here ? (tview.msgs || []).length : 0, sid: here ? tview.sid || "" : ""};
+              base: here ? (tview.start || 0) + (tview.msgs || []).length : 0, sid: here ? tview.sid || "" : ""};
   sentFor(key).push(it);
   drawLive(true);                // what was just sent is in view
   let r;

@@ -396,7 +396,7 @@ def test_dashboard_draws_notes_among_the_messages():
     lt = src[src.index("def load_thread"):src.index("_usage_lock = threading.Lock()")]
     check("the thread read carries its notes", 'data["notes"] = threadnotes.for_page(BASE_DIR, key)' in lt)
     check("a change in the notes redraws the thread",
-          "notesChanged" in src and "drawChat(msgs, want.msgs, data.session_id, want.files, want.notes)" in src)
+          "notesChanged" in src and "drawChat(msgs, want.msgs, data.session_id, want.files, want.notes, want.start)" in src)
     node = shutil.which("node")
     if not node:
         check("node is here to run the page's placeNotes", False, "node not found")

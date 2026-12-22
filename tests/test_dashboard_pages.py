@@ -916,16 +916,18 @@ def test_dashboard_polls_without_redrawing():
     check("a reorder moves the same cards",
           o["reordered"] == ["beta", "alpha"] and o["reusedOnReorder"], o["reordered"])
     # By the thread's key: the server answers for the session it is on now.
+    # Every read says how much to send if it starts from the top (&tail=):
+    # the newest turns only, earlier ones on scroll-up.
     check("the transcript reads from its cursor",
-          o["transcriptAsks"] == ["/api/session?key=A%3A1&id=&from=0", "/api/session?key=A%3A1&id=&from=40",
-                                  "/api/session?key=A%3A1&id=&from=90"], o["transcriptAsks"])
+          o["transcriptAsks"] == ["/api/session?key=A%3A1&id=&from=0&tail=300", "/api/session?key=A%3A1&id=&from=40&tail=300",
+                                  "/api/session?key=A%3A1&id=&from=90&tail=300"], o["transcriptAsks"])
     check("new messages are appended to what is there",
           "first msg" in o["t1"] and "first msg" in o["t2"] and "second msg" in o["t2"]
           and o["t3"] == o["t2"])
     check("an unchanged header is not redrawn", o["headStill"])
     check("a failed read says so", "no transcript found" in o["errored"])
     check("and the next read starts over, showing every message once",
-          o["recoverAsk"].endswith("&from=0") and o["recovered"].count("first msg") == 1
+          o["recoverAsk"].endswith("&from=0&tail=300") and o["recovered"].count("first msg") == 1
           and "second msg" in o["recovered"] and "no transcript" not in o["recovered"],
           o["recoverAsk"])
     check("a read asked for during another is run after it", o["queued"] == 2, o["queued"])
