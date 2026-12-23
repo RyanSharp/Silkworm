@@ -4334,6 +4334,94 @@ def _result(text):
             "total_cost_usd": 0.0, "duration_ms": 1, "num_turns": 1}
 
 
+def test_work_the_cli_stopped_at_its_wait_ceiling_is_still_left_running():
+    """Captured live (CLI 2.1.353, `claude -p --output-format stream-json`,
+    2026-12-23): a run that is not interactive waits ~10 minutes after its
+    answer for background work, then stops it -- a task_notification with
+    status "stopped" per task, then background_tasks_changed with an EMPTY
+    list, before it exits. For a background shell it even runs a further turn
+    about the stop. That empty list is the CLI clearing up, not the work
+    finishing: the run still left it unfinished."""
+    import claude_runner as R
+    print("\nrun_turn: background work the CLI stopped at its 10-minute ceiling")
+    init = {"type": "system", "subtype": "init", "session_id": "S9"}
+
+    def run(events):
+        return R.run_turn("go", binary=_fake_claude(events), cwd=tempfile.gettempdir(),
+                          permission_args=[], idle_timeout=30)
+
+    def listed(*tasks):
+        return {"type": "system", "subtype": "background_tasks_changed", "tasks": list(tasks)}
+
+    agent = {"task_id": "a694bd80e67f0ee7d", "task_type": "local_agent",
+             "subagent_type": "general-purpose",
+             "description": "Run sleep command three times"}
+    call = {"type": "assistant", "parent_tool_use_id": None, "message": {"content": [
+        {"type": "tool_use", "id": "toolu_A", "name": "Agent",
+         "input": {"description": "Run sleep command three times",
+                   "prompt": "sleep", "run_in_background": True}}]}}
+    # The agent capture, in the order the CLI wrote it: the answer's result
+    # came out only after the stop and the emptied list.
+    agent_run = [
+        init, call, listed(agent),
+        {"type": "system", "subtype": "task_started", "task_id": agent["task_id"],
+         "tool_use_id": "toolu_A", "is_backgrounded": True, "task_type": "local_agent"},
+        {"type": "system", "subtype": "task_started", "task_id": "b33urjnlp",
+         "owned_by_subagent": True, "parent_task_id": agent["task_id"],
+         "task_type": "local_bash", "description": "Sleep 590 seconds (run 1 of 3)"},
+        {"type": "system", "subtype": "task_notification", "task_id": "b33urjnlp",
+         "owned_by_subagent": True, "status": "completed",
+         "summary": "Sleep 590 seconds (run 1 of 3)"},
+        {"type": "system", "subtype": "task_updated", "task_id": agent["task_id"],
+         "patch": {"status": "killed"}},
+        {"type": "system", "subtype": "task_notification", "task_id": agent["task_id"],
+         "tool_use_id": "toolu_A", "status": "stopped",
+         "summary": "Run sleep command three times"},
+        listed(),
+        _result("LAUNCHED"),
+        {"type": "system", "subtype": "task_notification", "task_id": "bv4gg5ifx",
+         "owned_by_subagent": True, "status": "stopped",
+         "summary": "Sleep 590 seconds (run 2 of 3)"},
+    ]
+    r = run(agent_run)
+    check("an agent the CLI stopped at its ceiling is reported as left running",
+          r.background_left == ["Run sleep command three times"], str(r.background_left))
+
+    shell = {"task_id": "b5b11yqan", "task_type": "local_bash",
+             "description": "Launch 30-minute sleep in background"}
+    shell_call = {"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "id": "toolu_B", "name": "Bash",
+         "input": {"command": "sleep 1800", "run_in_background": True,
+                   "description": "Launch 30-minute sleep in background"}}]}}
+    stopped = {"type": "system", "subtype": "task_notification", "task_id": "b5b11yqan",
+               "tool_use_id": "toolu_B", "status": "stopped",
+               "summary": 'Background command "Launch 30-minute sleep in background" '
+                          "was stopped after reaching its background time limit"}
+    r = run([init, shell_call, listed(shell), _result("LAUNCHED"),
+             {"type": "system", "subtype": "task_updated", "task_id": "b5b11yqan",
+              "patch": {"status": "killed"}},
+             stopped, listed(), init, _result("The background sleep was stopped.")])
+    check("a background shell the CLI stopped is reported, by its listed name, "
+          "despite the further turn about the stop",
+          r.background_left == ["Launch 30-minute sleep in background"],
+          str(r.background_left))
+
+    stop_call = {"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "id": "toolu_C", "name": "TaskStop",
+         "input": {"task_id": "b5b11yqan"}}]}}
+    r = run([init, shell_call, listed(shell), stop_call, stopped, listed(),
+             _result("stopped it, no longer needed")])
+    check("work the turn stopped itself is not left running",
+          r.background_left == [], str(r.background_left))
+
+    r = run([init, shell_call, listed(shell),
+             {"type": "system", "subtype": "task_notification", "task_id": "b5b11yqan",
+              "status": "completed", "summary": "done"},
+             listed(), _result("started it"), _result("it finished")])
+    check("work that completed inside the run is still not left running",
+          r.background_left == [], str(r.background_left))
+
+
 def test_the_runner_reports_background_work_its_run_left_running():
     import claude_runner as R
     print("\nrun_turn: background work still going when the run ended")

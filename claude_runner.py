@@ -467,6 +467,17 @@ def run_turn(
     bg_listed: list = []
     bg_seen = [False]
     bg_launched: list = []
+    # Work the CLI itself stopped unfinished. A run that is not interactive
+    # waits a while (~10 minutes) for background work after its answer, then
+    # stops what is still going -- and says so as each task's
+    # task_notification (status "stopped") and then an emptied list, before
+    # it exits. That empty list is the CLI clearing up, not the work being
+    # done, so what it stopped is still work the run left unfinished. Those
+    # the turn stopped itself (TaskStop) are not. Names come from the
+    # listed tasks, by id.
+    bg_names: dict = {}
+    bg_stopped: list = []
+    bg_self_stopped: set = set()
 
     def finish_input(why: str) -> None:
         """The turn has answered and nothing more is coming of its own
@@ -558,6 +569,9 @@ def run_turn(
                 handle.background = len(event.get("tasks") or [])
                 bg_seen[0] = True
                 bg_listed[:] = [_bg_name(t) for t in event.get("tasks") or []]
+                for t in event.get("tasks") or []:
+                    if isinstance(t, dict) and t.get("task_id"):
+                        bg_names[t["task_id"]] = _bg_name(t)
                 if interactive and between[0] and not handle.background:
                     # The last of it ended with the turn already answered:
                     # the CLI runs a further turn for its result, whose own
@@ -566,6 +580,18 @@ def run_turn(
                     t = threading.Timer(ECHO_GRACE_S, finish_if_idle)
                     t.daemon = True
                     t.start()
+                continue
+
+            if (etype == "system" and event.get("subtype") == "task_notification"
+                    and event.get("status") in ("stopped", "killed")
+                    and not event.get("owned_by_subagent")):
+                # One of the run's own background tasks ended unfinished
+                # (a subagent's own shell calls are its business, not ours).
+                tid = event.get("task_id")
+                if tid not in bg_self_stopped:
+                    name = bg_names.get(tid) or _bg_name(event)
+                    if name not in bg_stopped:
+                        bg_stopped.append(name)
                 continue
 
             if etype == "assistant" or (etype == "system"
@@ -582,6 +608,11 @@ def run_turn(
                     if block.get("type") != "tool_use":
                         continue
                     tin = block.get("input") or {}
+                    if (block.get("name") in ("TaskStop", "KillShell", "KillBash")
+                            and isinstance(tin, dict)):
+                        for k in ("task_id", "shell_id", "id"):
+                            if isinstance(tin.get(k), str):
+                                bg_self_stopped.add(tin[k])
                     if isinstance(tin, dict) and tin.get("run_in_background"):
                         bg_launched.append([_bg_name(tin, block.get("name", "")), 0,
                                             block.get("id")])
@@ -691,6 +722,8 @@ def run_turn(
 
     result.background_left = (list(bg_listed) if bg_seen[0]
                               else [b[0] for b in bg_launched])
+    result.background_left += [n for n in bg_stopped
+                               if n not in result.background_left]
     if not result.text:
         result.text = NO_OUTPUT
     return result
