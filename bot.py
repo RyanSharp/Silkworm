@@ -10923,6 +10923,15 @@ def _task_scheduler() -> None:
     except Exception:
         log.exception("clearing interrupted landings failed")
     try:
+        # A project's suite runs in its own session, so the restart that
+        # ended the bot waiting on it did not end it. Nothing will read its
+        # result or stop it at its timeout, and it holds its project's lock.
+        ended = verify.end_abandoned()
+        if ended:
+            log.info("stopped test runs a restart left behind: %s", ", ".join(ended))
+    except Exception:
+        log.exception("stopping test runs left by a restart failed")
+    try:
         # A press on the plan's card runs on a daemon thread too: what a
         # restart cut off is said to be, not left "running…" on the card.
         cut = OPERATOR.clear_interrupted_results()

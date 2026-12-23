@@ -2422,6 +2422,175 @@ def test_one_suite_run_per_project_at_a_time():
           not takes, f"called at line(s) {takes}")
 
 
+_BOT = r"""
+import sys
+sys.path.insert(0, sys.argv[1])
+import verify
+verify.LOCK_DIR = sys.argv[2]
+verify.run(sys.argv[3], sys.argv[4], project=sys.argv[5])
+"""
+
+
+def _alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    # A zombie is gone for our purposes: reap it if it is ours.
+    try:
+        return os.waitpid(pid, os.WNOHANG) == (0, 0)
+    except ChildProcessError:
+        r = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)],
+                           capture_output=True, text=True)
+        return bool(r.stdout.strip()) and not r.stdout.strip().startswith("Z")
+
+
+def test_a_restart_does_not_let_two_runs_of_a_suite_overlap():
+    import signal
+    import verify as V
+    print("\na suite a restart left running is not overlapped by the next run")
+    d = Path(tempfile.mkdtemp())
+    locks = d / "locks"
+    saved = V.LOCK_DIR
+    V.LOCK_DIR = str(locks)
+    py = sys.executable
+    bot = d / "bot.py"; bot.write_text(_BOT)
+    probe = d / "probe.py"; probe.write_text(_PROBE)
+
+    def leftover(log, sleep=60):
+        """A 'bot' starts a run of the suite, and is killed mid-run."""
+        pidfile = d / f"{log.name}.pid"
+        cmd = (f"sh -c 'echo $$ > {pidfile}; exec {py} {probe} {log} {sleep}'")
+        b = subprocess.Popen([py, str(bot), str(BASE), str(locks), cmd, str(d),
+                              "cadence"], stdin=subprocess.DEVNULL)
+        deadline = time.time() + 15
+        while not _suite_events(log) and time.time() < deadline:
+            time.sleep(0.05)
+        b.kill(); b.wait()
+        return b.pid, int(pidfile.read_text())
+
+    try:
+        log = d / "a.log"
+        owner, suite = leftover(log)
+        check("the suite outlives the bot that started it (its own session)",
+              _alive(suite))
+        started = time.time()
+        r = V.run(f"{py} {probe} {log} 0.2", d, project="cadence")
+        check("the next run of that suite still runs, and promptly",
+              r["ok"] and time.time() - started < 20, f"{r} after {time.time()-started:.1f}s")
+        check("and the abandoned run is stopped, not run beside it",
+              not _alive(suite) and _suite_events(log) == ["start", "start", "end"],
+              f"alive={_alive(suite)} events={_suite_events(log)}")
+
+        # At startup, without waiting for the next run of that project.
+        log = d / "b.log"
+        owner, suite = leftover(log)
+        ended = V.end_abandoned()
+        deadline = time.time() + 5
+        while _alive(suite) and time.time() < deadline:
+            time.sleep(0.05)
+        check("startup stops a run the restart left behind",
+              ended == ["cadence"] and not _alive(suite), f"{ended} alive={_alive(suite)}")
+        check("and leaves alone a lock nobody holds", V.end_abandoned() == [])
+
+        # A live run in another process is waited on, not stopped or overlapped.
+        log = d / "c.log"
+        b = subprocess.Popen([py, str(bot), str(BASE), str(locks),
+                              f"{py} {probe} {log} 1.5", str(d), "cadence"],
+                             stdin=subprocess.DEVNULL)
+        deadline = time.time() + 15
+        while not _suite_events(log) and time.time() < deadline:
+            time.sleep(0.05)
+        try:
+            with V.project_lock("cadence", wait=False):
+                busy = ""
+        except V.Busy as e:
+            busy = str(e)
+        check("a run elsewhere that is still owned makes wait=False busy",
+              "already running" in busy, busy)
+        check("and startup leaves it alone", V.end_abandoned() == [])
+        r = V.run(f"{py} {probe} {log} 0.1", d, project="cadence")
+        b.wait(15)
+        ev = _suite_events(log)
+        check("a run elsewhere is waited on, not overlapped",
+              r["ok"] and b.returncode == 0 and _never_overlapped(ev) and len(ev) == 4,
+              f"{ev} rc={b.returncode}")
+
+        # Something a finished run started outside its group still holds the
+        # file: the next run does not wait on it for ever.
+        stray = d / "stray.pid"
+        r = V.run(f"{py} -c \"import os,time,sys\nif os.fork()==0:\n os.setsid()\n"
+                  f" open('{stray}','w').write(str(os.getpid()))\n time.sleep(60)\n"
+                  f"sys.exit(0)\"", d, project="cadence")
+        deadline = time.time() + 5
+        while not stray.exists() and time.time() < deadline:
+            time.sleep(0.05)
+        started = time.time()
+        r2 = V.run("true", d, project="cadence")
+        check("a stray process holding the lock file does not block the next run",
+              r["ok"] and r2["ok"] and time.time() - started < 10,
+              f"{r} {r2} {time.time()-started:.1f}s")
+        with contextlib.suppress(Exception):
+            os.kill(int(stray.read_text()), signal.SIGKILL)
+
+        # When the abandoned run cannot be identified -- lsof failed, or the
+        # bot died before writing down its group -- it is waited on, as a
+        # live run is, never run beside; and only for as long as a run lasts.
+        saved_h, saved_stale = V._holders, V.STALE_S
+        try:
+            V._holders = lambda path: None
+            log = d / "e.log"
+            owner, suite = leftover(log)
+            try:
+                with V.project_lock("cadence", wait=False):
+                    busy = ""
+            except V.Busy as e:
+                busy = str(e)
+            check("a leftover run lsof cannot find is not run beside",
+                  "already running" in busy and _alive(suite), busy)
+            check("nor counted as stopped at startup", V.end_abandoned() == [])
+            V.STALE_S = 0.5
+            time.sleep(1)
+            started = time.time()
+            r = V.run("true", d, project="cadence")
+            check("but once older than any run could be, it is waited on no longer",
+                  r["ok"] and time.time() - started < 10, f"{r}")
+            with contextlib.suppress(OSError):
+                os.killpg(suite, signal.SIGKILL)
+        finally:
+            V._holders, V.STALE_S = saved_h, saved_stale
+
+        # A record cut short or garbled, on a held file: waited on, not
+        # mistaken for nobody's.
+        path = V._lock_path("cadence")
+        hold = subprocess.Popen([py, "-c", "import fcntl,os,sys,time\n"
+                                 "fd=os.open(sys.argv[1],os.O_RDWR|os.O_CREAT)\n"
+                                 "fcntl.flock(fd,fcntl.LOCK_EX)\n"
+                                 "os.pwrite(fd,b'{garbage',0)\nprint('held',flush=True)\n"
+                                 "time.sleep(60)", path], stdout=subprocess.PIPE, text=True)
+        hold.stdout.readline()
+        try:
+            with V.project_lock("cadence", wait=False):
+                busy = ""
+        except V.Busy as e:
+            busy = str(e)
+        check("a held lock with an unreadable record counts as running",
+              "already running" in busy, busy)
+        hold.kill(); hold.wait()
+
+        # Two spellings of a project share one file; so they share one lock.
+        check("project names the disk would fold together share one lock",
+              V._lock_key("Cadence") == V._lock_key("cadence")
+              and V._lock_path("a/b") == V._lock_path("a_b"))
+        r = V.run("true", d, project="Cadence")
+        check("and a record is one whole block, never cut short",
+              r["ok"] and len(Path(V._lock_path("cadence")).read_bytes()) == V.RECORD_BYTES)
+    finally:
+        V.LOCK_DIR = saved
+
+
 def test_a_simulator_that_would_not_launch_gets_one_more_go():
     import verify as V
     print("\na landing retries a suite that failed to launch, once")

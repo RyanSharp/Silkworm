@@ -16,13 +16,17 @@ Silence is not confidence.
 
 import codecs
 import contextlib
+import fcntl
+import json
 import logging
 import os
 import re
 import shlex
 import signal
 import subprocess
+import tempfile
 import threading
+import time
 
 log = logging.getLogger("silkworm.verify")
 
@@ -173,9 +177,288 @@ def failures(output: str) -> str:
 _project_locks: dict[str, threading.Lock] = {}
 _project_locks_guard = threading.Lock()
 
+#: Where each project's lock file lives. None: a directory in the system temp
+#: directory, which a bot restart keeps (a reboot does not, and nor does it
+#: keep a suite) and a test run's own TMPDIR keeps apart from the live one.
+LOCK_DIR = None
+
+#: How often a run waiting on another process's run of the suite looks again.
+POLL_S = 1.0
+
 
 class Busy(Exception):
     """project_lock(wait=False) found the project's suite already running."""
+
+
+def _lock_dir() -> str:
+    d = LOCK_DIR or os.path.join(tempfile.gettempdir(), "silkworm-suite-locks")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    return d
+
+
+def _lock_key(project) -> str:
+    """The one name a project's thread lock and lock file share. A file name,
+    so nothing in it may climb out -- and folded to lower case, as the disk
+    folds it: two spellings that share a file must share the thread lock."""
+    return (re.sub(r"[^A-Za-z0-9._-]", "_", str(project)).lstrip(".")
+            or "_").lower()
+
+
+def _lock_path(project) -> str:
+    return os.path.join(_lock_dir(), _lock_key(project) + ".lock")
+
+
+def _started(pid: int):
+    """When process `pid` started, as ps says it, or None. With the pid it
+    names one process: a pid alone can have been reused since."""
+    try:
+        r = subprocess.run(["ps", "-o", "lstart=", "-p", str(int(pid))],
+                           capture_output=True, text=True, timeout=10,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    return r.stdout.strip() or None
+
+
+_me = None
+
+
+def _owner() -> dict:
+    global _me
+    if _me is None or _me["pid"] != os.getpid() or not _me["started"]:
+        # Not kept when ps could not answer: a record without it could not
+        # tell this bot from a later process given the same pid.
+        _me = {"pid": os.getpid(), "started": _started(os.getpid())}
+    return dict(_me)
+
+
+def _owner_alive(rec: dict):
+    """True, False, or None (no owner written yet: a lock just taken)."""
+    try:
+        pid = int(rec["pid"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if pid == os.getpid():
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    want = rec.get("started")
+    if not want:
+        return True
+    now = _started(pid)
+    # ps that cannot answer is not evidence the owner has gone.
+    return now is None or now == want
+
+
+def _read(fd) -> dict:
+    try:
+        raw = os.pread(fd, 65536, 0)
+        rec = json.loads(raw.decode("utf-8", "replace") or "{}")
+        return rec if isinstance(rec, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+#: Every record is written as one block this size, in one write: a bot killed
+#: mid-write cannot leave half a record (truncate-then-write could leave none).
+RECORD_BYTES = 1024
+
+
+def _write(fd, rec: dict):
+    data = json.dumps(rec).encode()[:RECORD_BYTES]
+    os.pwrite(fd, data.ljust(RECORD_BYTES), 0)
+
+
+def _flock(fd) -> bool:
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except BlockingIOError:
+        return False
+
+
+def _holders(path) -> list[int]:
+    """Processes with `path` open: lsof, which is slow, so only when an
+    abandoned run has to be found."""
+    try:
+        # By path: /usr/sbin is not on every PATH (not on a task's).
+        lsof = "/usr/sbin/lsof" if os.path.exists("/usr/sbin/lsof") else "lsof"
+        r = subprocess.run([lsof, "-t", "--", path], capture_output=True,
+                           text=True, timeout=30, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    # lsof exits 1 both when nothing has the file open and when it failed:
+    # only "nothing" prints nothing on stderr.
+    if r.returncode != 0 and r.stderr.strip():
+        return None
+    return [int(x) for x in r.stdout.split() if x.strip().isdigit()]
+
+
+def _pgid(pid):
+    try:
+        return os.getpgid(pid)
+    except OSError:
+        return None
+
+
+def _end_abandoned(project, path, rec: dict):
+    """End a run of `project`'s suite whose owner has gone. True when there
+    was a run to signal, False when there was none, None when it cannot be
+    told (lsof failed, or the run's group was never written down) -- and then
+    the run is waited on, never run beside.
+
+    A suite runs in its own session (see _run), so the bot restarting does not
+    end it -- and nothing is left to read its result, or to stop it at its
+    timeout. It holds the project's lock through the lock file it inherited,
+    so until it ends every new run would wait on it, or, with an in-memory
+    lock, overlap it. Only the run's own process group is signalled, and only
+    while a member of it holds the lock file: never a group merely numbered
+    as that run once was.
+    """
+    pgid = rec.get("pgid")
+    holders = _holders(path)
+    if not isinstance(pgid, int) or holders is None:
+        # The owner went between starting the suite and saying which group
+        # it is, or lsof could not say who holds the file.
+        log.warning("tests for %s: a run left by a restart (owner %s) may "
+                    "still be going, and cannot be identified to stop; "
+                    "waiting on it", project, rec.get("pid"))
+        return None
+    killed = []
+    if pgid != os.getpgid(0) and any(
+            _pgid(p) == pgid for p in holders if p != os.getpid()):
+        with contextlib.suppress(OSError):
+            os.killpg(pgid, signal.SIGKILL)
+            killed.append(pgid)
+    log.warning("tests for %s: a run left by a restart (owner %s) was still "
+                "going; stopped it (%s)", project, rec.get("pid"),
+                f"process group {killed[0]}" if killed else "nothing left to stop")
+    return bool(killed)
+
+
+class _Hold:
+    """A held project lock: the lock file a suite inherits, so the lock lasts
+    as long as the suite does -- across a bot restart too."""
+
+    def __init__(self, project, fd, path):
+        self.project, self.fd, self.path = project, fd, path
+
+    def started(self, pgid):
+        """The suite is running as process group `pgid`."""
+        with contextlib.suppress(OSError):
+            _write(self.fd, {**_owner(), "pgid": pgid, "at": time.time()})
+
+
+#: A held lock whose owner cannot be told apart, and whose run cannot be
+#: found to stop, is waited on no longer than a run could last.
+STALE_S = TIMEOUT_S + 60
+
+#: How often an abandoned run that could not be identified is looked for again.
+RETRY_S = 30
+
+
+def _age(fd, rec: dict) -> float:
+    at = rec.get("at")
+    if not isinstance(at, (int, float)):
+        try:
+            at = os.fstat(fd).st_mtime
+        except OSError:
+            return 0.0
+    return time.time() - at
+
+
+def _replace(fd, path, project, why: str) -> int:
+    """Give up on the lock file `fd` -- something nothing will read the result
+    of still holds it -- and open a fresh one in its place."""
+    log.warning("tests for %s: %s; replacing the lock file", project, why)
+    try:
+        if os.path.samestat(os.fstat(fd), os.stat(path)):
+            # Only the file we judged: not one another process put there since.
+            os.unlink(path)
+    except OSError:
+        pass
+    os.close(fd)
+    return os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+
+
+def _take_file(project, wait: bool):
+    """The project's lock file, flock'd. Waits on a live run elsewhere (or
+    raises Busy, without `wait`); ends a run whose owner has gone."""
+    path = _lock_path(project)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        said = False
+        ended = None          # when an abandoned run was signalled
+        looked = None         # when one was last looked for, and not found
+        while True:
+            if _flock(fd):
+                # The file we locked may have been replaced under us by a
+                # run that gave up on an unkillable holder: lock the new one.
+                try:
+                    same = os.path.samestat(os.fstat(fd), os.stat(path))
+                except OSError:
+                    same = False
+                if same:
+                    _write(fd, {**_owner(), "pgid": None, "at": time.time()})
+                    return fd, path
+                os.close(fd)
+                fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+                continue
+            rec = _read(fd)
+            if rec.get("pid") == os.getpid():
+                # Ours, while we hold this project's thread lock: no run of
+                # ours is going, so what holds the file is something a
+                # finished run started outside its process group.
+                fd = _replace(fd, path, project, "a finished run's lock is still held")
+                continue
+            alive = _owner_alive(rec)
+            if alive is False:
+                now = time.monotonic()
+                if ended is not None:
+                    if now - ended > DRAIN_S:
+                        # What was stopped still holds the file: something it
+                        # started outside its group. Its result has no reader.
+                        fd = _replace(fd, path, project,
+                                      "the stopped run's lock is still held")
+                        ended = None
+                        continue
+                elif looked is None or now - looked > RETRY_S:
+                    got = _end_abandoned(project, path, rec)
+                    if got is True:
+                        ended = now
+                    elif got is False:
+                        fd = _replace(fd, path, project, "an abandoned run's lock "
+                                      "is held by nothing of that run")
+                        continue
+                    else:
+                        looked = now
+                if ended is None:
+                    # Could not be found to stop: wait on it as on a live run,
+                    # no longer than it could last.
+                    alive = None
+            if alive is not False:
+                if _age(fd, rec) > STALE_S and alive is None:
+                    # Older than any run could be, and no owner to ask.
+                    fd = _replace(fd, path, project, "a lock nobody can account "
+                                  f"for is {int(_age(fd, rec))}s old")
+                    looked = None
+                    continue
+                if not wait:
+                    raise Busy(f"{project}'s tests are already running")
+                if not said:
+                    log.info("tests for %s waiting on another run of the same suite",
+                             project)
+                    said = True
+            time.sleep(0.2 if ended is not None else POLL_S)
+    except BaseException:
+        os.close(fd)
+        raise
 
 
 @contextlib.contextmanager
@@ -190,16 +473,26 @@ def project_lock(project, wait: bool = True):
 
     Different projects share nothing and stay concurrent. No project, no lock.
 
+    Two layers. A thread lock, for runs in this process. And a lock file the
+    suite itself inherits: a suite runs in its own session, so a bot restart
+    leaves it running, and an in-memory lock alone would let the restarted bot
+    start a second run beside it. The file stays locked while the suite (or
+    anything it started) holds it, and a run whose owner has gone -- nothing
+    will read its result, nor stop it at its timeout -- is ended rather than
+    waited on.
+
+    Yields a _Hold (None without a project) for run() to hand the suite.
+
     Always the innermost lock. It is held only around the subprocess, and
     nothing is acquired while it is held, so a landing that takes it inside
     `repo_guard` cannot deadlock against a run waiting on it: that run never
     goes on to want the checkout.
     """
     if not project:
-        yield
+        yield None
         return
     with _project_locks_guard:
-        lock = _project_locks.setdefault(str(project), threading.Lock())
+        lock = _project_locks.setdefault(_lock_key(project), threading.Lock())
     if not lock.acquire(blocking=False):
         if not wait:
             # A caller with someone waiting on its answer (a named op) says
@@ -211,9 +504,48 @@ def project_lock(project, wait: bool = True):
         lock.acquire()
         log.info("tests for %s no longer waiting", project)
     try:
-        yield
+        fd, path = _take_file(project, wait)
+        try:
+            yield _Hold(project, fd, path)
+        finally:
+            # Our copy only: a suite still holding its inherited one (a
+            # grandchild that outlived it) keeps the lock until it goes.
+            with contextlib.suppress(OSError):
+                os.close(fd)
     finally:
         lock.release()
+
+
+def end_abandoned() -> list[str]:
+    """At startup: end every suite a previous run of the bot left running.
+
+    Nothing will read their results, and nothing will stop them at their
+    timeout; left alone they hold their project's lock (and its simulator)
+    until they finish, if they ever do. Returns the projects whose run ended.
+    """
+    try:
+        names = sorted(os.listdir(_lock_dir()))
+    except OSError:
+        return []
+    done = []
+    for name in names:
+        if not name.endswith(".lock"):
+            continue
+        path = os.path.join(_lock_dir(), name)
+        try:
+            fd = os.open(path, os.O_RDWR)
+        except OSError:
+            continue
+        try:
+            if _flock(fd):
+                continue     # nobody holds it
+            rec = _read(fd)
+            if (_owner_alive(rec) is False
+                    and _end_abandoned(name[:-len(".lock")], path, rec)):
+                done.append(name[:-len(".lock")])
+        finally:
+            os.close(fd)
+    return done
 
 
 def launch_failure(result: dict) -> bool:
@@ -234,12 +566,12 @@ def run(command: str, cwd, timeout: int = TIMEOUT_S, project=None,
     when it failed to *launch* rather than failed a test -- for a landing,
     where a refusal rolls work back.
     """
-    with project_lock(project):
-        result = _run(command, cwd, timeout)
+    with project_lock(project) as hold:
+        result = _run(command, cwd, timeout, hold)
         if retry_launch and launch_failure(result):
             log.warning("tests for %s failed to launch, not on a test; "
                         "running them once more", project or cwd)
-            result = _run(command, cwd, timeout)
+            result = _run(command, cwd, timeout, hold)
     return result
 
 
@@ -315,22 +647,27 @@ def _drain(readers):
                     "outside it; using what it printed so far")
 
 
-def _run(command: str, cwd, timeout: int) -> dict:
+def _run(command: str, cwd, timeout: int, hold=None) -> dict:
     command = (command or "").strip()
     if not command:
         return {"ran": False, "ok": False, "code": None,
                 "output": "no test command is configured for this project"}
     try:
         # Its own process group, so a timeout kills the whole suite -- a
-        # runner's children too -- and not only the process we started.
+        # runner's children too -- and not only the process we started. It
+        # also outlives a bot restart, so it holds the project's lock file
+        # itself: see project_lock.
         proc = subprocess.Popen(shlex.split(command), cwd=str(cwd),
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                stdin=subprocess.DEVNULL, start_new_session=True)
+                                stdin=subprocess.DEVNULL, start_new_session=True,
+                                pass_fds=(hold.fd,) if hold else ())
     except (OSError, ValueError) as e:
         # A missing binary or an unparseable command line is a configuration
         # problem, not a failing test -- say which.
         return {"ran": False, "ok": False, "code": None,
                 "output": f"could not run {command!r}: {e}"}
+    if hold:
+        hold.started(proc.pid)
     readers = [_Reader(proc.stdout), _Reader(proc.stderr)]
     for r in readers:
         r.start()
