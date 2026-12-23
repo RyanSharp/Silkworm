@@ -1659,6 +1659,19 @@ class TaskStore:
                        and r.get("thread") == thread and r.get("retry_at")
                        for r in self._data.values())
 
+    def pending_wakeups(self, thread: str) -> list[dict]:
+        """The thread's scheduled wake-ups still waiting, soonest first."""
+        with self._lock:
+            waiting = [dict(r) for r in self._data.values()
+                       if r.get("state") == BLOCKED and is_wakeup(r)
+                       and r.get("thread") == thread and r.get("retry_at")]
+        return sorted(waiting, key=lambda r: r["retry_at"])
+
+    def next_wakeup(self, thread: str) -> dict | None:
+        """The thread's soonest scheduled wake-up still waiting, or None."""
+        waiting = self.pending_wakeups(thread)
+        return waiting[0] if waiting else None
+
     def late_wakeups(self, now: float, after: float = LATE_WAKE_S) -> list[dict]:
         """Wake-ups due for longer than `after` that nobody has claimed."""
         with self._lock:

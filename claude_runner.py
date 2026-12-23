@@ -54,6 +54,13 @@ class TurnResult:
     cost_usd: float = 0.0
     duration_ms: int = 0
     num_turns: int = 0
+    #: Background work (agents, background shells) the turn started that was
+    #: still running when the run ended -- and so ended with it: the CLI
+    #: stops its own background children when it exits. A wake-up on
+    #: 2026-12-22 launched a deploy agent, replied "I'll report when it's
+    #: live", and the agent was cut off ten minutes later with nothing
+    #: scheduled to notice (followthrough.py). One description each.
+    background_left: list = field(default_factory=list)
 
 
 class Injection:
@@ -450,6 +457,16 @@ def run_turn(
     # Between a result and whatever the CLI does next: the turn has answered.
     # Read by the finishing timer off the reader thread; a bool is enough.
     between = [False]
+    # Background work, for TurnResult.background_left: what the CLI last said
+    # is still going, once it has said anything (`bg_seen`); before that,
+    # every background launch the turn made, as the conservative answer --
+    # less those followed by a further turn's result: the CLI runs a further
+    # turn when background work ends, so a second result after a launch
+    # means it finished inside the run -- and those whose call was refused.
+    # Each entry is [name, results since, tool_use id].
+    bg_listed: list = []
+    bg_seen = [False]
+    bg_launched: list = []
 
     def finish_input(why: str) -> None:
         """The turn has answered and nothing more is coming of its own
@@ -526,9 +543,21 @@ def run_turn(
                             unanswered.append(inj)
                 continue
 
+            if etype == "user" and bg_launched:
+                # A background call refused or failed never started: it is
+                # not work left running (a denied `run_in_background`).
+                content = (event.get("message") or {}).get("content")
+                for block in content if isinstance(content, list) else ():
+                    if (isinstance(block, dict) and block.get("type") == "tool_result"
+                            and block.get("is_error")):
+                        bg_launched[:] = [b for b in bg_launched
+                                          if b[2] != block.get("tool_use_id")]
+
             if etype == "system" and event.get("subtype") == "background_tasks_changed":
                 # The whole list each time: what is still going.
                 handle.background = len(event.get("tasks") or [])
+                bg_seen[0] = True
+                bg_listed[:] = [_bg_name(t) for t in event.get("tasks") or []]
                 if interactive and between[0] and not handle.background:
                     # The last of it ended with the turn already answered:
                     # the CLI runs a further turn for its result, whose own
@@ -550,11 +579,20 @@ def run_turn(
 
             elif etype == "assistant":
                 for block in event.get("message", {}).get("content", []):
-                    if block.get("type") == "tool_use" and on_activity:
-                        on_activity(block.get("name", "tool"), block.get("input") or {})
+                    if block.get("type") != "tool_use":
+                        continue
+                    tin = block.get("input") or {}
+                    if isinstance(tin, dict) and tin.get("run_in_background"):
+                        bg_launched.append([_bg_name(tin, block.get("name", "")), 0,
+                                            block.get("id")])
+                    if on_activity:
+                        on_activity(block.get("name", "tool"), tin)
 
             elif etype == "result":
                 saw_result = True
+                for b in bg_launched:
+                    b[1] += 1
+                bg_launched[:] = [b for b in bg_launched if b[1] < 2]
                 said = event.get("result") or ""
                 if said.strip() and not event.get("is_error"):
                     texts.append(said)
@@ -651,6 +689,20 @@ def run_turn(
             + (f"\n```{detail}```" if detail else "")
         )
 
+    result.background_left = (list(bg_listed) if bg_seen[0]
+                              else [b[0] for b in bg_launched])
     if not result.text:
         result.text = NO_OUTPUT
     return result
+
+
+def _bg_name(item, tool: str = "") -> str:
+    """A short description of one piece of background work: a listed task
+    or a background tool call's input."""
+    if not isinstance(item, dict):
+        return str(item)[:80]
+    for k in ("description", "summary", "name", "command", "id", "task_id"):
+        v = item.get(k)
+        if isinstance(v, str) and v.strip():
+            return v.strip()[:80]
+    return tool or "background work"

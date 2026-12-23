@@ -106,7 +106,8 @@ SHARED_HELPERS = ("send_back", "review_addendum", "task_base", "unmerged_survey"
                   "dashboard_owner", "grant_starter", "plan_guard_refused", "release_lift",
                   "recommend_task", "_switched_note", "stale_review",
                   "reverify_on_land", "filing_waits", "park_for_deps",
-                  "not_injectable", "not_injected", "live_gate", "task_live_paths")
+                  "not_injectable", "not_injected", "live_gate", "task_live_paths",
+                  "follow_through")
 
 
 #: What a lifted function gets for a bot.py global that is not a module and
@@ -536,7 +537,8 @@ def _bot_func(name, **namespace):
     from unittest.mock import MagicMock
     # Pure arithmetic over records, with nothing to stub: a mock here would
     # only turn a cost into an object the store cannot serialise.
-    real = {r: __import__(r) for r in ("costs", "dedup", "delivery", "deps")}
+    real = {r: __import__(r) for r in ("costs", "dedup", "delivery", "deps",
+                                       "followthrough")}
     mod = types.ModuleType(f"bot_{name}")
     mod.__dict__.update(namespace)
     # The shared helpers lifted alongside it read globals of their own

@@ -47,6 +47,7 @@ import defer
 import delivery
 import digest
 import feedback
+import followthrough
 import drain
 import email_ingest
 import git_guard
@@ -6465,6 +6466,7 @@ def handle_prompt(event: dict, say, client) -> None:
                 kwargs["env"][operator_role.GRANT_VAR] = grant
             try:
                 try:
+                    began = time.time()
                     sent.update(sid=running_sid, prompt=prompt, since=time.time())
                     result = run_turn(prompt, session_id=session_id, **kwargs)
                 except (ClaudeStopped, ClaudeTimeout):
@@ -6520,7 +6522,12 @@ def handle_prompt(event: dict, say, client) -> None:
         total = (store.get(key) or {}).get("cost", 0.0)
         footer = (f"\n\n_:stopwatch: {fmt_duration(result.duration_ms)} · "
                   f"${turn_cost:.4f} · thread total ${total:.2f} {COST_NOTE}_")
-        parts = chunk(to_mrkdwn(result.text))
+        # A run that ended with its background work still going ended that
+        # work too: something has to come back to it (followthrough.py).
+        ft_note, _ = follow_through(key, text, result, began)
+        if ft_note:
+            threadnotes.add(BASE_DIR, key, ft_note)
+        parts = chunk(to_mrkdwn(result.text + ("\n\n" + ft_note if ft_note else "")))
         parts[-1] += footer
         progress.finalize(parts[0])
         with localslack.quiet():          # the reply: in the transcript already
@@ -6771,6 +6778,50 @@ def tell_thread(key: str, text: str) -> None:
         app.client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=text)
     except Exception:
         log.exception("could not post to %s", key)
+
+
+def follow_through(key: str, goal: str, result, began: float, *,
+                   wakeup: bool = False, quiet: bool = False,
+                   depth: int = 0, can_schedule: bool = True) -> tuple[str, bool]:
+    """What a finished turn left promised, and whether anything keeps it
+    (followthrough.py): schedules a check on background work the run cut
+    off, and says when a wake-up defers again. Returns (note for the thread,
+    stalled), stalled meaning the turn should wait on you rather than close
+    `done`. Never raises: it is attached to a reply already written."""
+    try:
+        left = list(getattr(result, "background_left", None) or [])
+        pending = task_store.pending_wakeups(key)
+        nxt = pending[0] if pending else None
+        # Scheduled during this run: what it put off, as opposed to a watch
+        # the thread already had.
+        mine = [w for w in pending if (w.get("created") or 0) >= began]
+        action = followthrough.decide(
+            wakeup=wakeup, text=result.text, background_left=left,
+            pending_at=nxt["retry_at"] if nxt else None, quiet=quiet,
+            can_schedule=can_schedule)
+        if action == "stopped":
+            return followthrough.stopped_note(left), False
+        if action == "follow_up":
+            r = handle_defer({"key": key, "delay": followthrough.FOLLOW_UP_DELAY,
+                              "goal": followthrough.follow_up_goal(goal, left),
+                              "depth": depth})
+            at = r.get("at") if r.get("ok") else None
+            log.info("%s ended with background work still running (%s): %s",
+                     key, "; ".join(left)[:200],
+                     f"follow-up {r.get('id')} scheduled" if at
+                     else f"no follow-up ({r.get('error')})")
+            return followthrough.follow_up_note(left, at), at is None
+        if action == "stalled":
+            log.info("%s: wake-up ended without doing its job or scheduling it", key)
+            return followthrough.stalled_note(result.text), True
+        if left and nxt:
+            # A check is coming; the work itself still stopped.
+            return followthrough.follow_up_note(left, (mine or pending)[0]["retry_at"]), False
+        if wakeup and not quiet and mine:
+            return followthrough.deferred_note(mine[0]["retry_at"]), False
+    except Exception:
+        log.exception("follow-through check failed for %s", key)
+    return "", False
 
 
 def task_base(task: dict) -> str:
@@ -7191,6 +7242,7 @@ def execute_task(task: dict) -> None:
                                               "cwd": str(cwd)})
 
             try:
+                began = time.time()
                 sent.update(sid=running_sid, prompt=prompt, since=time.time())
                 result = run_turn(
                     prompt, session_id=session_id,
@@ -7237,6 +7289,19 @@ def execute_task(task: dict) -> None:
         total = (store.get(key) or {}).get("cost", 0.0)
         footer = (f"\n\n_:stopwatch: {fmt_duration(result.duration_ms)} · "
                   f"${turn_cost:.4f} · thread total ${total:.2f} {COST_NOTE}_")
+        # Background work this run left running stopped with it; a wake-up
+        # that promised later and arranged nothing did not do its job.
+        # Only the thread's own conversation, resumed in its home checkout,
+        # is something a scheduled check can pick back up: not a run in a
+        # task checkout of its own, nor a fresh session (a reviewer's).
+        # And an operator's turn never parks in Needs you (roles.py); its
+        # incident wake-ups say what they did in the operator thread.
+        ft_note, stalled = follow_through(
+            key, task.get("goal") or "", result, began,
+            wakeup=tasks.is_wakeup(task) and role_name != roles.OPERATOR,
+            quiet=result.text.strip() == defer.QUIET,
+            depth=task.get("defers") or 0,
+            can_schedule=not worktree and not fresh)
         if role_name == roles.OPERATOR and operator_role.is_sweep(task):
             # The sweep promises one message: what it did, what needs you.
             # Never swallowed as "nothing yet", never chunked into several.
@@ -7259,6 +7324,9 @@ def execute_task(task: dict) -> None:
                                                   SLACK_MSG_LIMIT, brief=brief,
                                                   tail=fb_block)
             threadnotes.add(BASE_DIR, f"{channel}:{thread_ts}", brief)
+            if ft_note:
+                tell_thread(key, ft_note)
+                threadnotes.add(BASE_DIR, key, ft_note)
             noted = (threadnotes.add(BASE_DIR, f"{channel}:{thread_ts}", fb_block)
                      if fb_block else "")
             advance_feedback(fb_results, posted == 1 and (noted or not fb_block))
@@ -7281,11 +7349,16 @@ def execute_task(task: dict) -> None:
                               result={"text": defer.QUIET,
                                       **costs.add_run(task_store.get(tid), turn_cost),
                                       "cost_reported_total": result.cost_usd})
-            if task_store.has_pending_wakeup(key):
-                progress.delete()
+            if task_store.has_pending_wakeup(key) and not stalled:
+                if ft_note:
+                    # Quiet about the watch, not about work that just stopped.
+                    progress.finalize(ft_note)
+                    threadnotes.add(BASE_DIR, key, ft_note)
+                else:
+                    progress.delete()
                 task_state(tid, tasks.DONE, "nothing to report yet")
             else:
-                progress.finalize(defer.STOPPED)
+                progress.finalize(defer.STOPPED + (f"\n\n{ft_note}" if ft_note else ""))
                 task_state(tid, tasks.NEEDS_INPUT, "watch ended without scheduling")
             return
 
@@ -7307,6 +7380,8 @@ def execute_task(task: dict) -> None:
                                  | {"cost_reported_total": result.cost_usd},
                                  result.session_id)
             worktree = None                      # released (or named) already
+            if ft_note:
+                line += "\n\n" + ft_note
             parts = chunk(to_mrkdwn(result.text + "\n\n" + line))
             progress.finalize(parts[0])
             with localslack.quiet():
@@ -7368,6 +7443,8 @@ def execute_task(task: dict) -> None:
                            f"\n\n_:deciduous_tree: Isolated checkout {note}._")
 
         verdict = ("\n\n" + verify.summary(checked)) if checked else ""
+        if ft_note:
+            verdict += "\n\n" + ft_note
         parts = chunk(to_mrkdwn(result.text + wt_note + verdict))
         parts[-1] += footer
         progress.finalize(parts[0])
@@ -7402,9 +7479,17 @@ def execute_task(task: dict) -> None:
         if not resolve_review(task, role_name, result.text, channel, thread_ts):
             # Done -- or, if this run said the rest is yours, waiting on you.
             ending, why = tasks.ending(task_store.get(tid))
+            if stalled and ending == tasks.DONE:
+                # It promised a step nothing will take: never a quiet `done`.
+                # The note is in the reply above.
+                ending, why = (tasks.NEEDS_INPUT,
+                               "ended without doing its job or scheduling it")
             task_state(tid, ending, why)
             parked = task_store.get(tid) or {}
-            if ending == tasks.NEEDS_INPUT and parked.get("state") == tasks.NEEDS_INPUT:
+            # A stalled wake-up's note is in its reply; the research
+            # "Findings ready" line is no part of it.
+            if (ending == tasks.NEEDS_INPUT and parked.get("state") == tasks.NEEDS_INPUT
+                    and not stalled):
                 tell_thread(key, roles.over_to_you(parked.get("needs_user"))
                             if parked.get("needs_user") else research.parked_note(
                                 parked, research.children(tid, task_store.all().values())))

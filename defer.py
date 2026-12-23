@@ -64,6 +64,17 @@ def next_depth(depth) -> int:
     return d + 1
 
 
+#: Background agents and shells die with the run that started them.
+BACKGROUND = (
+    "In a scheduled check or a task run, anything you start in the "
+    "background -- an agent, a background shell -- is stopped when the turn "
+    "ends; it does not carry on afterwards. Do "
+    "long work in the foreground and wait for it in this turn, or schedule a "
+    "wake-up to check on it before you finish. If you end the turn with "
+    "background work still running, Silkworm schedules a check on it for "
+    "you and tells the thread the work stopped."
+)
+
 WAKE_NOTE = (
     "This is a wake-up you scheduled earlier, on the same conversation -- your "
     "earlier context is intact.\n\n"
@@ -71,7 +82,10 @@ WAKE_NOTE = (
     f"- If it has, or if something happened worth interrupting for, say so.\n"
     f"- If nothing has changed, schedule another check and reply with exactly "
     f"{QUIET} and nothing else. That reply is swallowed, so the thread stays "
-    "quiet until there is news."
+    "quiet until there is news.\n"
+    "- If the job this check was for is still not done and you put it off "
+    "again, say so in your reply, with when you will try next.\n\n"
+    + "{background}"
 )
 
 HOW_TO = (
@@ -81,7 +95,8 @@ HOW_TO = (
     "    {bin} defer <delay> \"<what to check when you wake>\"\n"
     "for example: {bin} defer 10m \"check whether the deploy finished\"\n"
     "It resumes this same conversation later, so write the note to yourself. "
-    f"Delays run from {MIN_DELAY_S}s to {int(MAX_DELAY_S / 3600)}h."
+    f"Delays run from {MIN_DELAY_S}s to {int(MAX_DELAY_S / 3600)}h.\n\n"
+    + "{background}"
 )
 
 
@@ -92,3 +107,7 @@ STOPPED = (":warning: _I was watching something for you and just checked "
            "again — nothing had changed, but I failed to schedule the next "
            "check, so this watch has stopped. Tell me to resume it if you "
            "still want it._")
+
+
+WAKE_NOTE = WAKE_NOTE.replace("{background}", BACKGROUND)
+HOW_TO = HOW_TO.replace("{background}", BACKGROUND)

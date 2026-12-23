@@ -3411,6 +3411,9 @@ class _FakeCLI:
         self.requests = []                 # the prompts each API request carried
         self.systems = []                  # each turn's appended system prompt
         self.fail = None                   # an exception the next turn raises after writing
+        self.reply = "the reply"           # what a turn that goes through says
+        self.background = []               # background work it leaves running
+        self.during = None                 # called mid-turn: what the model does
 
     def path(self, sid):
         return self.root / f"{sid}.jsonl"
@@ -3461,11 +3464,13 @@ class _FakeCLI:
             elif e["type"] == "user" and isinstance(e["message"]["content"], str):
                 carried.append(e["message"]["content"])
         self.requests.append(carried)
+        if self.during:
+            self.during()
         self._write(sid, {"type": "assistant", "message": {
             "model": "claude-opus-5-5", "role": "assistant",
-            "content": [{"type": "text", "text": "the reply"}]}})
+            "content": [{"type": "text", "text": self.reply}]}})
         return types.SimpleNamespace(session_id=sid, cost_usd=0.0, duration_ms=1,
-                                     text="the reply")
+                                     text=self.reply, background_left=list(self.background))
 
     def times_sent(self, text):
         return sum(r.count(text) for r in self.requests)
@@ -3532,6 +3537,10 @@ def _delivery_bot(root, cli):
         working = done = failed = cleared = waiting = lambda self: None
     app = MagicMock()
     app.client = slack
+    # The real /defer route: a follow-up Silkworm schedules is the same
+    # durable wake-up a turn schedules for itself.
+    handle_defer = lift("handle_defer", store=st, task_store=ts, CLAUDE_CWD=root,
+                        OPERATOR=types.SimpleNamespace(thread=lambda: ""))["handle_defer"]
     ns = lift("note_delivery", "carry_pending", "fail_or_retry", "DELIVERY_SOURCES", "CARRY_NOTE",
               "settle_marks", "mark_parked", "CARRIED_LINE", "limit_line",
               task_store=ts, harvester=harv, RUNNER_HOLD=hold, app=app,
@@ -3554,7 +3563,7 @@ def _delivery_bot(root, cli):
                   refresh_brief=lambda *a: None, log=logging.getLogger("test"),
                   ClaudeStopped=ClaudeStopped, ClaudeTimeout=ClaudeTimeout,
                   ClaudeError=ClaudeError, defer=__import__("defer"),
-                  retry=__import__("retry"), **helpers)
+                  retry=__import__("retry"), handle_defer=handle_defer, **helpers)
     prompt = _bot_func(
         "handle_prompt", **common,
         _dedup=lambda c, t: False, _already_handled=lambda k, t: False, ALLOWED_USERS=set(),
@@ -3573,7 +3582,7 @@ def _delivery_bot(root, cli):
         resolve_review=lambda *a, **k: False, ProgressMessage=Progress,
         app=app, PUSH=MagicMock())
     return types.SimpleNamespace(store=st, tasks=ts, prompt=prompt, execute=execute,
-                                 slack=slack)
+                                 slack=slack, handle_defer=handle_defer)
 
 
 def _delivery_world():
@@ -4282,3 +4291,286 @@ def test_the_quick_lane_takes_turns_the_limit_parked():
     check("and the task lane only the work", (st.claim(wakeups=False) or {}).get("id") == work)
     st.transition(turn, T.DONE)
     check("finished, it no longer says it waits", not st.get(turn).get("limit_wait"))
+
+
+# --- follow-through: a turn's later promises, and what keeps them -----------
+# 2026-12-22, thread C0BHXCFM9FA:1788047977.035029: the 00:22 wake-up
+# (tsk_220554fa44) launched a background deploy agent, replied "I'll report
+# when everything is live and installable", and its run ended; the CLI
+# stopped the agent at 00:33 ("[Request interrupted by user for tool use]"),
+# the task closed `done`, and nothing happened until the owner asked
+# "status?" at 09:28.
+
+#: That wake-up's reply, word for word.
+DEPLOY_REPLY = (
+    "All of last night's late-publish windows have closed, so I've started the "
+    "deploy: the four server changes, then the fix that turns on instant "
+    "notifications. Each goes through a practice run first, with undo copies "
+    "saved, one change at a time.\n\nAfter that, I'll re-run the full tests and "
+    "cut iPhone 1.5 (64) and Android 1.0 (6). Those builds include your "
+    "recommendations, the per-video mute button and Stephanie's countdown fix."
+    "\n\nI'll report when everything is live and installable.")
+
+
+def _fake_claude(events):
+    """A `claude` binary that reads its prompt and prints `events` as
+    stream-json -- what the CLI says about background work included."""
+    d = Path(tempfile.mkdtemp())
+    (d / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events))
+    exe = d / "claude"
+    exe.write_text(f'#!/bin/sh\ncat >/dev/null\ncat "{d / "events.jsonl"}"\n')
+    exe.chmod(0o755)
+    return str(exe)
+
+
+def _agent_call(desc="Deploy 1.5c server + cut builds"):
+    return {"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "id": "t1", "name": "Agent",
+         "input": {"description": desc, "run_in_background": True, "prompt": "go"}}]}}
+
+
+def _result(text):
+    return {"type": "result", "result": text, "session_id": "S9",
+            "total_cost_usd": 0.0, "duration_ms": 1, "num_turns": 1}
+
+
+def test_the_runner_reports_background_work_its_run_left_running():
+    import claude_runner as R
+    print("\nrun_turn: background work still going when the run ended")
+    init = {"type": "system", "subtype": "init", "session_id": "S9"}
+
+    def run(events):
+        return R.run_turn("go", binary=_fake_claude(events), cwd=tempfile.gettempdir(),
+                          permission_args=[], idle_timeout=30)
+
+    r = run([init, _agent_call(), _result(DEPLOY_REPLY)])
+    check("a background agent the reply left behind is reported",
+          r.background_left == ["Deploy 1.5c server + cut builds"], str(r.background_left))
+    check("and the reply is still the reply", "I'll report when" in r.text)
+    r = run([init, _agent_call(), _result("started it"), _result("it finished: all live")])
+    check("one that finished inside the run (a further turn's result) is not",
+          r.background_left == [], str(r.background_left))
+    r = run([init, _agent_call(),
+             {"type": "system", "subtype": "background_tasks_changed",
+              "tasks": [{"id": "a1", "description": "Deploy agent"}]},
+             _result("started it")])
+    check("the CLI's own list wins when it gives one",
+          r.background_left == ["Deploy agent"], str(r.background_left))
+    r = run([init, _agent_call(),
+             {"type": "system", "subtype": "background_tasks_changed", "tasks": []},
+             _result("done")])
+    check("an empty list means nothing was left", r.background_left == [])
+    r = run([init, {"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "id": "t2", "name": "Bash", "input": {"command": "ls"}}]}},
+        _result("listed it")])
+    check("foreground work is not background work", r.background_left == [])
+    r = run([init, _agent_call(),
+             {"type": "user", "message": {"role": "user", "content": [
+                 {"type": "tool_result", "tool_use_id": "t1", "is_error": True,
+                  "content": "permission denied"}]}},
+             _result("could not start it")])
+    check("a background call that was refused never ran, so is not left running",
+          r.background_left == [], str(r.background_left))
+
+
+def test_followthrough_decides_both_failure_shapes():
+    import followthrough as F
+    print("\nfollowthrough.decide: what a finished turn left promised")
+    check("background left, nothing scheduled: schedule a check",
+          F.decide(wakeup=True, text=DEPLOY_REPLY, background_left=["agent"],
+                   pending_at=None) == "follow_up")
+    check("on any turn, not only a wake-up",
+          F.decide(wakeup=False, text="started it", background_left=["agent"],
+                   pending_at=None) == "follow_up")
+    check("it scheduled its own check: nothing to add",
+          F.decide(wakeup=True, text=DEPLOY_REPLY, background_left=["agent"],
+                   pending_at=1.0) == "ok")
+    check("a wake-up promising later with nothing scheduled has stalled",
+          F.decide(wakeup=True, text=DEPLOY_REPLY, background_left=[],
+                   pending_at=None) == "stalled")
+    check("as has one that said nothing",
+          F.decide(wakeup=True, text="(no output)", background_left=[],
+                   pending_at=None) == "stalled")
+    check("a wake-up that reports the job done is fine",
+          F.decide(wakeup=True, text="All four server changes are live and both "
+                   "builds are installable.", background_left=[], pending_at=None) == "ok")
+    check("an ordinary turn's promise is the conversation's, not a stall",
+          F.decide(wakeup=False, text="I'll report back", background_left=[],
+                   pending_at=None) == "ok")
+    check("a quiet check-in is never a stall here (defer.STOPPED has it)",
+          F.decide(wakeup=True, text="NOTHING YET", background_left=[],
+                   pending_at=None, quiet=True) == "ok")
+    for said in ("I'll pick it back up at about 12:20 AM.", "I’ll let you know.",
+                 "I will report once it is done."):
+        check(f"a promise: {said!r}", F.promises_later(said))
+    check("a run that cannot be resumed by a check is only told it stopped",
+          F.decide(wakeup=False, text="started it", background_left=["agent"],
+                   pending_at=None, can_schedule=False) == "stopped")
+    for said in ("It will be live at noon.", "All done; the builds are installable.",
+                 "Illness aside", "If you want, I'll send the notes.",
+                 "Say the word and I'll post it.", "I'll confirm once you reply."):
+        check(f"not a promise: {said!r}", not F.promises_later(said))
+    now = time.time()
+    check("a deferral note names the new time",
+          "next attempt at" in F.deferred_note(now + 9000, now)
+          and "(in 2h 30m)" in F.deferred_note(now + 9000, now),
+          F.deferred_note(now + 9000, now))
+
+
+def _new_wakeups(bot, key, besides=()):
+    import tasks as T
+    return [r for r in bot.tasks.all().values()
+            if r.get("state") == T.BLOCKED and T.is_wakeup(r)
+            and r.get("thread") == key and r["id"] not in besides]
+
+
+def test_a_wake_up_that_leaves_its_agent_running_gets_a_follow_up():
+    import tasks as T
+    print("\nshape 1: a wake-up starts a background agent and ends its turn")
+    root, cli, bot, key = _delivery_world()
+    cli.reply, cli.background = DEPLOY_REPLY, ["Deploy 1.5c server + cut builds"]
+    t0 = time.time()
+    tid = _wake_up(bot, key, goal="Mondays deploy retry: deploy 1.5c, then cut builds")
+    check("the turn itself reported, so it is done",
+          bot.tasks.get(tid)["state"] == T.DONE, bot.tasks.get(tid)["state"])
+    follow = _new_wakeups(bot, key)
+    check("a check on the stopped work is scheduled for it", len(follow) == 1,
+          str([f["goal"][:60] for f in follow]))
+    if follow:
+        f = follow[0]
+        check("soon, not hours later", t0 + 60 <= f["retry_at"] <= time.time() + 180,
+              str(f["retry_at"] - t0))
+        check("naming the work and the job it was for",
+              "Deploy 1.5c server + cut builds" in f["goal"]
+              and "Mondays deploy retry" in f["goal"], f["goal"][:200])
+        check("in the same chain, so it stays capped",
+              f["defers"] == 1, str(f.get("defers")))
+    line = "\n".join(bot.slack.lines.values())
+    check("the thread is told the work stopped, and when it is picked up",
+          "stopped with the turn" in line and "pick it up at" in line, line[-300:])
+
+
+def test_a_wake_up_that_schedules_its_own_check_is_left_alone():
+    print("\nshape 1, done right: the turn scheduled its own check on the agent")
+    root, cli, bot, key = _delivery_world()
+    cli.reply, cli.background = DEPLOY_REPLY, ["Deploy agent"]
+    cli.during = lambda: bot.handle_defer({"key": key, "delay": "20m",
+                                           "goal": "check the deploy agent"})
+    _wake_up(bot, key)
+    follow = _new_wakeups(bot, key)
+    check("only its own check, none added", len(follow) == 1
+          and follow[0]["goal"] == "check the deploy agent", str([f["goal"] for f in follow]))
+    line = "\n".join(bot.slack.lines.values())
+    check("the thread still hears the work stopped, with the check's time",
+          "stopped with the turn" in line, line[-300:])
+
+
+def test_a_wake_up_that_promises_later_and_arranges_nothing_waits_on_you():
+    import tasks as T
+    print("\nshape 2: a wake-up ends with a promise and nothing to keep it")
+    root, cli, bot, key = _delivery_world()
+    cli.reply = "Holding the deploy for now. I'll report when everything is live."
+    tid = _wake_up(bot, key)
+    rec = bot.tasks.get(tid)
+    check("never a silent done: it waits on you", rec["state"] == T.NEEDS_INPUT,
+          rec["state"])
+    line = "\n".join(bot.slack.lines.values())
+    check("with a note in the thread saying why",
+          "nothing is scheduled to take it" in line, line[-300:])
+    check("and nothing scheduled behind your back", not _new_wakeups(bot, key))
+    told = []
+    bot.execute.__globals__["tell_thread"] = lambda k, t: told.append(t)
+    _wake_up(bot, key)
+    check("no research 'Findings ready' line on top of it: the note is in the reply",
+          told == [], str(told))
+
+    root, cli, bot, key = _delivery_world()
+    cli.reply = ""
+    tid = _wake_up(bot, key)
+    check("a wake-up that said nothing at all waits on you too",
+          bot.tasks.get(tid)["state"] == T.NEEDS_INPUT, bot.tasks.get(tid)["state"])
+    check("saying so", "without doing its job" in "\n".join(bot.slack.lines.values()))
+
+
+def test_an_operator_wake_up_never_parks_in_needs_you():
+    import tasks as T, roles
+    print("\nthe operator's incident wake-ups say what they did; they never park")
+    root, cli, bot, key = _delivery_world()
+    cli.reply = "I filed a fix task; I'll report when it lands."
+    tid = bot.tasks.create("incident: trader gateway", source="defer", driver="queue",
+                           thread=key, role=roles.OPERATOR,
+                           scope={"cwd": str(root)})["id"]
+    bot.tasks.transition(tid, T.RUNNING, "claimed")
+    g = bot.execute.__globals__
+    saved = {k: g.get(k) for k in ("operator_note", "operator_role")}
+    g["operator_note"] = lambda task: ""
+    g["operator_role"] = types.SimpleNamespace(is_sweep=lambda t: False)
+    try:
+        bot.execute(bot.tasks.get(tid))
+    finally:
+        g.update(saved)
+    check("done, not needs_input", bot.tasks.get(tid)["state"] == T.DONE,
+          bot.tasks.get(tid)["state"])
+
+
+def test_a_wake_up_that_does_its_job_closes_quietly():
+    import tasks as T
+    print("\ncontrol: a wake-up that did the job is simply done")
+    root, cli, bot, key = _delivery_world()
+    cli.reply = "All four server changes are live, and both builds are installable."
+    tid = _wake_up(bot, key)
+    check("done", bot.tasks.get(tid)["state"] == T.DONE)
+    line = "\n".join(bot.slack.lines.values())
+    check("with no note added", ":alarm_clock:" not in line and ":warning:" not in line,
+          line[-300:])
+    check("and nothing scheduled", not _new_wakeups(bot, key))
+
+
+def test_a_wake_up_that_defers_again_says_when():
+    import tasks as T
+    print("\n(c): putting a promised job off again says so, with the new time")
+    root, cli, bot, key = _delivery_world()
+    # 2026-12-21 21:52, the first wake-up: a late-publish window still open.
+    cli.reply = "Holding the deploy: one group's late window is still open."
+    cli.during = lambda: bot.handle_defer({"key": key, "delay": "150m",
+                                           "goal": "Mondays deploy retry"})
+    tid = _wake_up(bot, key)
+    check("done: it did what it could and arranged the rest",
+          bot.tasks.get(tid)["state"] == T.DONE, bot.tasks.get(tid)["state"])
+    line = "\n".join(bot.slack.lines.values())
+    check("the thread says it was deferred again, and until when",
+          "Deferred again" in line and "(in 2h 2" in line, line[-300:])
+
+    # A check left over from before this turn is not this turn deferring.
+    root, cli, bot, key = _delivery_world()
+    bot.handle_defer({"key": key, "delay": "3h", "goal": "an older watch"})
+    cli.reply = "Checked: the build is still processing at Apple."
+    _wake_up(bot, key)
+    check("an older check already waiting is not announced as a deferral",
+          "Deferred again" not in "\n".join(bot.slack.lines.values()))
+
+
+def test_a_conversation_turn_that_leaves_background_work_gets_a_follow_up():
+    print("\nany turn: a reply over background work its run then stopped")
+    root, cli, bot, key = _delivery_world()
+    cli.reply, cli.background = "Started the build in the background.", ["make test-ios"]
+    bot.prompt({"channel": "D1", "ts": "3.0", "thread_ts": "1.0", "user": "U1",
+                "text": "cut the build please"}, lambda **k: None, None)
+    follow = _new_wakeups(bot, key)
+    check("a check is scheduled for it", len(follow) == 1
+          and "make test-ios" in follow[0]["goal"]
+          and "cut the build please" in follow[0]["goal"],
+          str([f["goal"][:80] for f in follow]))
+    check("and the reply says so",
+          "stopped with the turn" in "\n".join(bot.slack.lines.values()))
+
+
+def test_wake_ups_are_told_background_work_ends_with_the_turn():
+    import defer
+    print("\nthe prompts: background work stops with the turn")
+    check("a wake-up is told", "stopped when the turn" in defer.WAKE_NOTE
+          and "{background}" not in defer.WAKE_NOTE)
+    check("and told to say when it defers again",
+          "with when you will try next" in defer.WAKE_NOTE)
+    note = defer.HOW_TO.format(bin="silkworm")
+    check("as is a task run", "stopped when the turn" in note and "{" not in note)
