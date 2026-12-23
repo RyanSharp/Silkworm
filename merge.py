@@ -99,10 +99,17 @@ def _tests_failed(stage: str, why: str, result: dict) -> dict:
     run that failed without naming a check (a launch failure, a timeout).
     """
     output = str(result.get("output", ""))
-    named = (result.get("failures") or verify.failures(output)).strip()
     # By name, every one, for comparing with the base's (basered.py). From the
     # run's own list where it has one: that was read off the whole output.
     failed = list(result.get("failed") or verify.failed_tests(output))
+    if result.get("timed_out"):
+        # Say it hung before anything else: both details below keep only the
+        # end of the output, and its first line -- "did not finish within
+        # Ns" -- would be cut, leaving a hang looking like a plain failure.
+        head, _, rest = output.partition("\n")
+        why = f"{why}: {head or verify.TIMED_OUT}"
+        output = rest[-400:]
+    named = (result.get("failures") or verify.failures(output)).strip()
     if not named:
         return {**_fail(stage, f"{why}:\n{output}"), "failed": failed}
     # Under 800 in all: summary() quotes the detail's last 800 characters, and

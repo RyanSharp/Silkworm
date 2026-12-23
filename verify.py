@@ -14,10 +14,13 @@ A project with no declared command is never verified and never auto-merged.
 Silence is not confidence.
 """
 
+import codecs
 import contextlib
 import logging
+import os
 import re
 import shlex
+import signal
 import subprocess
 import threading
 
@@ -28,6 +31,11 @@ TIMEOUT_S = 1800
 
 #: Enough of the tail to see what failed, in a Slack message.
 OUTPUT_CHARS = 2000
+
+#: How a timed-out run's output begins. failed_tests() reads a run that
+#: starts with it as naming nothing, whatever its tail goes on to show: a
+#: suite that hung has not been shown to fail the same tests as anything.
+TIMED_OUT = "tests did not finish within"
 
 
 #: What a suite says when it never got as far as running a test: the simulator
@@ -130,6 +138,8 @@ def failed_tests(output: str) -> list[str]:
     empty list means the run named nothing -- a crash, a timeout, a launch
     failure -- which nothing may read as "the same failures as the base".
     """
+    if (output or "").lstrip().startswith(TIMED_OUT):
+        return []   # a hang, whatever its tail shows: see _run
     names: list[str] = []
     for line in (output or "").splitlines():
         m = _UNITTEST.match(line)
@@ -233,23 +243,118 @@ def run(command: str, cwd, timeout: int = TIMEOUT_S, project=None,
     return result
 
 
+#: After killing a timed-out suite, how long its output readers get to drain.
+#: A grandchild that escaped the process group can hold a pipe open for ever.
+DRAIN_S = 5
+
+class _Reader(threading.Thread):
+    """Drains one pipe into a buffer, so neither pipe can fill and block.
+
+    Reads whatever has arrived (os.read), not a fixed amount: a buffered
+    read(n) waits for n characters, so a suite that printed a line and then
+    hung would keep that line from us until it was killed -- or for ever, if
+    something outside its process group still holds the pipe.
+    """
+
+    def __init__(self, pipe):
+        super().__init__(daemon=True)
+        self.pipe = pipe
+        # All of it, as subprocess.run kept: failures and launch errors are
+        # read off the whole output, and one cut from the top would be lost.
+        self.parts: list[str] = []
+        self._decode = codecs.getincrementaldecoder("utf-8")("replace")
+
+    def run(self):
+        fd = self.pipe.fileno()
+        try:
+            while True:
+                chunk = os.read(fd, 65536)
+                if not chunk:
+                    break
+                self._add(self._decode.decode(chunk))
+            self._add(self._decode.decode(b"", final=True))
+        except (OSError, ValueError):
+            pass   # the pipe was closed under us
+
+    def _add(self, text: str):
+        if not text:
+            return
+        self.parts.append(text)
+
+    def text(self) -> str:
+        return "".join(list(self.parts))
+
+
+def _kill_group(proc):
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (OSError, ProcessLookupError):
+        with contextlib.suppress(OSError):
+            proc.kill()
+
+
+def _drain(readers):
+    """Let the readers finish, then close the pipes they are done with.
+
+    A pipe whose reader is still blocked is left open, not closed: closing it
+    would wait on the reader's lock, and the reader waits on whatever still
+    holds the pipe's other end -- a grandchild that left the process group.
+    Its thread is a daemon and goes when that process does.
+    """
+    for r in readers:
+        r.join(DRAIN_S)
+    held = False
+    for r in readers:
+        if r.is_alive():
+            held = True
+        else:
+            with contextlib.suppress(OSError):
+                r.pipe.close()
+    if held:
+        log.warning("a test run's output is still held open by a process "
+                    "outside it; using what it printed so far")
+
+
 def _run(command: str, cwd, timeout: int) -> dict:
     command = (command or "").strip()
     if not command:
         return {"ran": False, "ok": False, "code": None,
                 "output": "no test command is configured for this project"}
     try:
-        proc = subprocess.run(shlex.split(command), cwd=str(cwd), timeout=timeout,
-                              capture_output=True, text=True)
-    except subprocess.TimeoutExpired:
-        return {"ran": True, "ok": False, "code": None,
-                "output": f"tests did not finish within {timeout}s"}
+        # Its own process group, so a timeout kills the whole suite -- a
+        # runner's children too -- and not only the process we started.
+        proc = subprocess.Popen(shlex.split(command), cwd=str(cwd),
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                stdin=subprocess.DEVNULL, start_new_session=True)
     except (OSError, ValueError) as e:
         # A missing binary or an unparseable command line is a configuration
         # problem, not a failing test -- say which.
         return {"ran": False, "ok": False, "code": None,
                 "output": f"could not run {command!r}: {e}"}
-    out = ((proc.stdout or "") + (proc.stderr or "")).strip()
+    readers = [_Reader(proc.stdout), _Reader(proc.stderr)]
+    for r in readers:
+        r.start()
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_group(proc)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=DRAIN_S)
+        _drain(readers)
+        # Interleaved where it can be: stdout then stderr, as a finished run.
+        # The tail is the point -- it shows the test that was running when
+        # the suite hung, which "did not finish" alone never could.
+        tail = (readers[0].text() + readers[1].text()).strip()[-OUTPUT_CHARS:]
+        head = f"{TIMED_OUT} {timeout}s"
+        out = (f"{head}; the last of its output:\n{tail}" if tail
+               else f"{head}, and printed nothing before it was stopped")
+        # Names no failures and no launch failure: what it shows is where it
+        # hung, and a hang is not the base's failures nor a retryable launch.
+        return {"ran": True, "ok": False, "code": None, "output": out,
+                "failures": failures(tail), "failed": [],
+                "launch_failure": False, "timed_out": True}
+    _drain(readers)
+    out = (readers[0].text() + readers[1].text()).strip()
     # Read off the whole output, not the tail kept below: the launch error can
     # sit above a long summary.
     return {"ran": True, "ok": proc.returncode == 0, "code": proc.returncode,

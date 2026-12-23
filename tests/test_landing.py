@@ -452,7 +452,7 @@ def test_verification():
 
     src = (BASE / "verify.py").read_text()
     check("verification is a subprocess, not an agent",
-          "claude" not in src.lower() and "subprocess.run" in src,
+          "claude" not in src.lower() and "subprocess.Popen" in src,
           "a model in the loop could report a suite green that was not")
 
     bot = (BASE / "bot.py").read_text()
@@ -497,6 +497,122 @@ def test_verification():
     check("the record says whether work was proven", "verified" in T.FIELDS)
     check("with None meaning not run, not False",
           T.default("verified") is None)
+
+
+def test_a_timed_out_run_keeps_its_tail():
+    import verify as V, basered as B, merge as M
+    print("\na suite that times out says what it was doing, and still names no failure")
+    # trader tsk_2d11a198da: an 1800s landing timeout said only "did not
+    # finish", and nothing could tell which test hung.
+    t0 = time.time()
+    r = V.run("sh -c 'echo test_alpha ok; echo test_beta running >&2; "
+              "echo \"✘ test_gamma — boom\"; sleep 30'", "/tmp", timeout=1)
+    took = time.time() - t0
+    check("it ran and failed, with no exit status",
+          r["ran"] is True and r["ok"] is False and r["code"] is None, str(r))
+    check("it still says it did not finish, first",
+          r["output"].startswith("tests did not finish within 1s"), r["output"])
+    check("and keeps what the suite printed, stdout and stderr",
+          all(w in r["output"] for w in ("test_alpha ok", "test_beta running", "test_gamma")),
+          r["output"])
+    check("without waiting out the sleep", took < 10, f"{took:.1f}s")
+    check("the failures shown carry the tail's failing line",
+          "test_gamma" in (r.get("failures") or ""), str(r.get("failures")))
+    check("but it names no failed tests", r.get("failed") == [], str(r.get("failed")))
+    check("and reading its output back names none either",
+          V.failed_tests(r["output"]) == [], str(V.failed_tests(r["output"])))
+    check("a timeout is not a launch failure", not V.launch_failure(r))
+    check("even one whose tail mentions the simulator",
+          not V.launch_failure(V.run("sh -c 'echo CoreSimulator busy; sleep 30'",
+                                     "/tmp", timeout=1)))
+    check("a merge refusal over it names no failed test",
+          M._named_failures(r) == [] and M._tests_failed("tests", "x", r)["failed"] == [])
+    for out in (r, V.run("sh -c 'for i in $(seq 80); do echo test_$i ok; done; sleep 30'",
+                         "/tmp", timeout=1)):
+        d = M._tests_failed("tests-after-merge", "tests failed after merging", out)["detail"]
+        check("a landing refused over it still says it did not finish",
+              "did not finish within 1s" in d, d)
+    check("and the base-red comparison cannot hold it",
+          not B.only_failing_on_base(M._named_failures(r), ["test_gamma — boom", "test_gamma"]))
+
+    class _Store:
+        def __init__(self): self.rec = {"slug": "p"}
+        def get(self, slug): return dict(self.rec)
+        def update(self, slug, **kw): self.rec.update(kw)
+    entry = B.check(_Store(), "p", "abc123", lambda sha: r)
+    check("a base that times out is recorded as naming nothing",
+          entry is not None and entry["failed"] == [] and not entry["ok"], str(entry))
+
+    quiet = V.run("sleep 30", "/tmp", timeout=1)
+    check("a timeout with no output says so",
+          "printed nothing" in quiet["output"] and quiet["output"].startswith(
+              "tests did not finish within"), quiet["output"])
+
+
+def test_a_timed_out_run_kills_its_whole_group():
+    import shlex
+    import verify as V
+    print("\na timeout stops the suite's children too, and a held pipe cannot hang the run")
+    pidfile = Path(tempfile.mkdtemp()) / "pid"
+    t0 = time.time()
+    r = V.run(f"sh -c 'sleep 60 & echo $! > {pidfile}; echo started; wait'", "/tmp", timeout=1)
+    took = time.time() - t0
+    check("the run returned soon after the timeout", took < V.DRAIN_S, f"{took:.1f}s")
+    check("with what it printed", "started" in r["output"], r["output"])
+    gone = False
+    try:
+        pid = int(pidfile.read_text().strip())
+        for _ in range(20):
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                gone = True
+                break
+            time.sleep(0.1)
+        if not gone:
+            os.kill(pid, 9)
+    except (OSError, ValueError):
+        pass
+    check("the grandchild it started is gone", gone)
+
+    # One that left the group holds the pipe open for ever: the run still ends.
+    saved = V.DRAIN_S
+    V.DRAIN_S = 1
+    escaped = Path(tempfile.mkdtemp()) / "escaped"
+    try:
+        script = ("import os,subprocess,sys;"
+                  "c=subprocess.Popen(['sleep','60'],start_new_session=True);"
+                  f"open({str(escaped)!r},'w').write(str(c.pid));"
+                  "print('parent up',flush=True);"
+                  "import time;time.sleep(60)")
+        cmd = f"{shlex.quote(sys.executable)} -c {shlex.quote(script)}"
+        t0 = time.time()
+        r2 = V.run(cmd, "/tmp", timeout=1)
+        took = time.time() - t0
+    finally:
+        V.DRAIN_S = saved
+        with contextlib.suppress(OSError, ValueError):
+            os.kill(int(escaped.read_text().strip()), 9)
+    check("a grandchild outside the group holding the pipe does not hang it",
+          took < 8, f"{took:.1f}s")
+    check("and what was printed is still there", "parent up" in r2["output"], r2["output"])
+
+
+def test_a_run_reads_both_pipes_at_once():
+    import shlex
+    import verify as V
+    print("\nstdout and stderr are read side by side, so a full pipe cannot deadlock a run")
+    big = "import sys; sys.stderr.write('e'*1000000); sys.stderr.flush(); print('done')"
+    t0 = time.time()
+    r = V.run(f"{shlex.quote(sys.executable)} -c {shlex.quote(big)}", "/tmp", timeout=20)
+    took = time.time() - t0
+    check("a suite writing a megabyte to stderr finishes", r["ok"] and r["code"] == 0,
+          str({k: r[k] for k in ("ok", "code")}) + r["output"][:200])
+    check("promptly", took < 10, f"{took:.1f}s")
+    check("and its stderr is in the output", r["output"].endswith("e" * 50), r["output"][-80:])
+    fin = V.run("sh -c 'echo \"✘ test_x — no\"; exit 1'", "/tmp")
+    check("a finished failing run still names its failures",
+          fin["failed"] == ["test_x"] and "timed_out" not in fin, str(fin))
 
 
 # --- landing work without a person -----------------------------------------------
