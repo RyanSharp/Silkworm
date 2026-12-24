@@ -2495,6 +2495,29 @@ def test_a_restart_does_not_let_two_runs_of_a_suite_overlap():
               ended == ["cadence"] and not _alive(suite), f"{ended} alive={_alive(suite)}")
         check("and leaves alone a lock nobody holds", V.end_abandoned() == [])
 
+        # The restarted bot was given the dead bot's pid: the record names our
+        # pid, but not our start time. Its run is abandoned, not ours -- it is
+        # stopped, not run beside.
+        log = d / "r.log"
+        owner, suite = leftover(log)
+        path = V._lock_path("cadence")
+        fd = os.open(path, os.O_RDWR)
+        try:
+            rec = V._read(fd)
+            check("the leftover recorded its group", isinstance(rec.get("pgid"), int), f"{rec}")
+            V._write(fd, {**rec, "pid": os.getpid(), "started": "Thu Jan  1 00:00:00 1970"})
+        finally:
+            os.close(fd)
+        check("a record with our pid but another start time is not ours",
+              V._is_me({"pid": os.getpid(), "started": "Thu Jan  1 00:00:00 1970"}) is False
+              and V._is_me(V._owner()) is True)
+        r = V.run(f"{py} {probe} {log} 0.2", d, project="cadence")
+        check("a reused pid's leftover run is stopped, not run beside",
+              r["ok"] and not _alive(suite) and _suite_events(log) == ["start", "start", "end"],
+              f"{r} alive={_alive(suite)} events={_suite_events(log)}")
+        with contextlib.suppress(OSError):
+            os.killpg(suite, signal.SIGKILL)
+
         # A live run in another process is waited on, not stopped or overlapped.
         log = d / "c.log"
         b = subprocess.Popen([py, str(bot), str(BASE), str(locks),

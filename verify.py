@@ -234,14 +234,33 @@ def _owner() -> dict:
     return dict(_me)
 
 
+def _is_me(rec: dict):
+    """Whether the lock record names this process: True, False, or None when
+    it cannot be told. A pid alone is not enough -- a restarted bot can be
+    given the pid of the one that died, whose suite may still be running --
+    so the recorded start time must match ours too."""
+    try:
+        if int(rec["pid"]) != os.getpid():
+            return False
+    except (KeyError, TypeError, ValueError):
+        return False
+    want, me = rec.get("started"), _owner()["started"]
+    if not want or not me:
+        return None
+    return want == me
+
+
 def _owner_alive(rec: dict):
-    """True, False, or None (no owner written yet: a lock just taken)."""
+    """True, False, or None (no owner written yet: a lock just taken, or one
+    whose owner cannot be told apart from this process)."""
     try:
         pid = int(rec["pid"])
     except (KeyError, TypeError, ValueError):
         return None
     if pid == os.getpid():
-        return True
+        # Our pid, but a dead bot may have had it first: False when the start
+        # times differ (its run is abandoned), None when they cannot be read.
+        return _is_me(rec)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -411,7 +430,7 @@ def _take_file(project, wait: bool):
                 fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
                 continue
             rec = _read(fd)
-            if rec.get("pid") == os.getpid():
+            if _is_me(rec) is True:
                 # Ours, while we hold this project's thread lock: no run of
                 # ours is going, so what holds the file is something a
                 # finished run started outside its process group.
