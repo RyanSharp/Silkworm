@@ -241,7 +241,11 @@ def test_research_routes():
         R.reset()
     tree = ast.parse((BASE / "visualizer.py").read_text())
     post = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "do_POST")
-    check("do_POST still names no trader route", "trader" not in ast.unparse(post))
+    # One trader route only, the Settings card's (tests/test_trader_settings.py).
+    src_ = ast.unparse(post)
+    rest = src_.replace("url.path == '/api/trader/settings'", "").replace("self._trader_settings(payload)", "")
+    check("do_POST still names no trader route but the Settings card's",
+          src_.count("'/api/trader/settings'") == 1 and "trader" not in rest)
 
 
 RESEARCH_DRIVER = r"""

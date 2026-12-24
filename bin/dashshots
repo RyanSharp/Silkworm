@@ -535,6 +535,14 @@ def stand_in_trader(tmp: Path, fixture: Path = None) -> Path:
     # a doc embeds, copied (read-only) from the real checkout when it has them.
     shutil.copytree(RESEARCH_FIXTURE, root, dirs_exist_ok=True)
     shutil.copytree(COMPANIES_FIXTURE, root, dirs_exist_ok=True)
+    # The Settings tab reads .env for set / not set: a fake contact, saved
+    # from the card, and no login yet. Fake values only.
+    env = root / ".env"
+    env.write_text('BROKER=ibkr\nEDGAR_USER_AGENT="TraderJoe research owner.fake@example.com"\n')
+    env.chmod(0o600)
+    (root / "data" / "env-backups").mkdir(parents=True, exist_ok=True)
+    (root / "data" / "env-backups" / "settings-saved.json").write_text(
+        json.dumps({"edgar": "2026-12-24T09:41:00-0800"}))
     real = live_trader_cwd()
     if real:
         for png in Path(real, "docs").glob("*/*.png"):
@@ -1113,6 +1121,9 @@ def views(ex: dict, project: str) -> list[tuple[str, str]]:
         ("companies-brk", "/?view=trader&tab=companies&t=BRK.B"),
         ("companies-brk-peers", "/?view=trader&tab=companies&t=BRK.B&sec=peers"),
         ("light-companies-cat", "/?view=trader&tab=companies&t=CAT&theme=light"),
+        # The Settings tab (trader_settings.py): a contact set, no login yet.
+        ("trader-settings", "/?view=trader&tab=settings"),
+        ("light-trader-settings", "/?view=trader&tab=settings&theme=light"),
         # The Playground (mocks.py): the list, a mock running, its comments,
         # and a 1280 mock on a phone / a 375 one on a laptop.
         ("playground", "/?view=playground"),

@@ -51,6 +51,7 @@ import dismissals
 import threemf
 import trader_companies
 import trader_research
+import trader_settings
 import unread
 
 #: Where this code is (assets), and where the install is (state, .env). The
@@ -2886,6 +2887,12 @@ class Handler(BaseHTTPRequestHandler):
                 self._cached(trader_companies.company(trader_cwd(), qs["ticker"][0], time.time))
             else:
                 self._cached(trader_companies.index(trader_cwd(), time.time))
+        elif url.path == "/api/trader/settings":
+            # The Settings card: set / not set, when, a masked contact -- never
+            # a value (trader_settings.status). Saving is POST only, below.
+            # The masked contact goes to the owner alone; anyone else on the
+            # token -- an agent's curl on loopback -- learns set / not set.
+            self._json(trader_settings.status(trader_cwd(), hint=bool(self._owner()[0])))
         elif url.path == "/api/trader/report":
             self._cached(trader_research.report(trader_cwd(), qs.get("name", [""])[0]))
         elif url.path == "/api/trader/asset":
@@ -2997,6 +3004,37 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": False, "error": "bot is offline" if bot_failure() == "offline"
                     else "the bot did not answer (still rendering, or it restarted); try again"}
         return answer
+
+    def _trader_settings(self, payload: dict) -> dict:
+        """/api/trader/settings: save one of the Settings card's values into
+        trader's .env, or queue the refresh that uses them. Only the owner:
+        unlike any other route, a plain loopback caller is refused too --
+        that is the CLI, an SSH tunnel or an agent in a Silkworm turn, and
+        none of them may write a credential. dashowner.verify asks for the
+        Tailscale login, the cross-site checks and a connection tailscaled
+        opened, which no process on the mini can forge. The value is passed
+        straight to trader_settings and never logged, echoed or forwarded."""
+        owner, why = self._owner()
+        if not owner:
+            log_owner_refusal(why)
+            return {"ok": False, "error": "only the owner, on the dashboard through Tailscale, "
+                                          "can change these settings"}
+        action = (payload or {}).get("action")
+        cwd = trader_cwd()
+        if not cwd:
+            return {"ok": False, "error": "no trader project in projects.json"}
+        if action == "save":
+            return trader_settings.save(cwd, str(payload.get("field") or ""), payload.get("value"))
+        if action == "refresh":
+            answer = bot_call("/tasks", trader_settings.refresh_task(), timeout=15)
+            if not answer:
+                return {"ok": False, "error": "bot is offline"}
+            if not answer.get("ok", True) or answer.get("error"):
+                return {"ok": False, "error": str(answer.get("error") or "the bot refused it")[:300]}
+            task = answer.get("task") if isinstance(answer.get("task"), dict) else {}
+            return {"ok": True, "task": str(task.get("id") or ""),
+                    "held": str(answer.get("held") or "")[:300]}
+        return {"ok": False, "error": "unknown action"}
 
     def do_POST(self):
         url = urlparse(self.path)
@@ -3127,6 +3165,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(answer or {"ok": False, "error": "bot is offline"})
         elif url.path == "/api/models":
             self._json(self._open_model(payload))
+        elif url.path == "/api/trader/settings":
+            self._json(self._trader_settings(payload))
         elif url.path == "/api/summaries":
             # Generating a summary runs a model, so allow a generous timeout.
             answer = bot_call("/summaries", payload, timeout=180)
@@ -4313,6 +4353,18 @@ PAGE = r"""<!doctype html>
             font: inherit; font-size: var(--fs-md); padding: var(--sp-1) var(--sp-3); cursor: pointer; }
   .tr-tab.on { background: var(--panel); border-color: var(--fill-3); font-weight: var(--fw-semi); }
   .tr-card.wide { grid-column: 1 / -1; }
+  /* the Settings tab: values only the owner types (trader_settings.py) */
+  .st-field { padding: var(--sp-3) 0; border-top: 1px solid var(--line-soft); }
+  .st-field label { display: block; font-weight: var(--fw-semi); margin-bottom: var(--sp-1); }
+  .st-state { font-size: var(--fs-sm); color: var(--muted); margin-bottom: var(--sp-2); overflow-wrap: anywhere; }
+  .st-row { display: flex; gap: var(--sp-2); align-items: stretch; }
+  .st-row input { flex: 1 1 auto; min-width: 0; background: var(--sunken); color: var(--ink); border: 1px solid var(--line);
+    border-radius: var(--r-md); font: inherit; font-size: var(--fs-base); padding: var(--sp-15) var(--sp-25); min-height: var(--tap); }
+  .st-row input:focus { outline: none; border-color: var(--accent-line); }
+  .st-row button { flex: 0 0 auto; min-height: var(--tap); }
+  .st-msg { margin-top: var(--sp-2); font-size: var(--fs-sm); }
+  .st-msg.bad { color: var(--bad); }
+  .st-msg button { margin-top: var(--sp-2); min-height: var(--tap); }
   .tr-card h4 .tr-st { text-transform: none; letter-spacing: 0; font-size: var(--fs-xs); margin-left: var(--sp-1); }
   .tr-card h4.tr-name { text-transform: none; letter-spacing: 0; font-size: var(--fs-base); color: var(--ink); margin-bottom: var(--sp-05); }
   .tr-card h4.tr-sh { margin: var(--sp-3) 0 var(--sp-1); }
@@ -5730,7 +5782,7 @@ PAGE = r"""<!doctype html>
   <div class="box">
     <button class="ghost xclose" onclick="toggleTrader()" title="close">✕</button>
     <h2>📈 Trader <span class="ro">read-only</span> <span class="asof" id="trasof"></span></h2>
-    <div class="tr-tabs" role="tablist"><button id="trtab-summary" class="tr-tab on" role="tab" onclick="trTab('summary')">Summary</button><button id="trtab-sleeves" class="tr-tab" role="tab" onclick="trTab('sleeves')">Sleeves</button><button id="trtab-activity" class="tr-tab" role="tab" onclick="trTab('activity')">Activity</button><button id="trtab-plumbing" class="tr-tab" role="tab" onclick="trTab('plumbing')">Plumbing</button><button id="trtab-shadow" class="tr-tab" role="tab" onclick="trTab('shadow')">Shadow</button><button id="trtab-research" class="tr-tab" role="tab" onclick="trTab('research')">Research</button><button id="trtab-companies" class="tr-tab" role="tab" onclick="trTab('companies')">Companies</button></div>
+    <div class="tr-tabs" role="tablist"><button id="trtab-summary" class="tr-tab on" role="tab" onclick="trTab('summary')">Summary</button><button id="trtab-sleeves" class="tr-tab" role="tab" onclick="trTab('sleeves')">Sleeves</button><button id="trtab-activity" class="tr-tab" role="tab" onclick="trTab('activity')">Activity</button><button id="trtab-plumbing" class="tr-tab" role="tab" onclick="trTab('plumbing')">Plumbing</button><button id="trtab-shadow" class="tr-tab" role="tab" onclick="trTab('shadow')">Shadow</button><button id="trtab-research" class="tr-tab" role="tab" onclick="trTab('research')">Research</button><button id="trtab-companies" class="tr-tab" role="tab" onclick="trTab('companies')">Companies</button><button id="trtab-settings" class="tr-tab" role="tab" onclick="trTab('settings')">Settings</button></div>
     <div id="trbody"><div class="hint">Reading trader's status…</div><div class="skels" aria-hidden="true"><div class="skel tr-skel-banner"></div><div class="skel-grid"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div></div></div>
     <div id="trtip" class="tr-tip" role="tooltip"></div>
   </div>
@@ -11128,8 +11180,9 @@ if (typeof document !== "undefined" && document.addEventListener)
 
 // --- trader ---
 // Read-only: trader's scripts/trader_status.py prints one status document, the
-// server runs it (cached a minute) and this only draws it. Nothing here posts,
-// and nothing on the view is a button that does anything but close it.
+// server runs it (cached a minute) and this only draws it. Nothing here posts
+// to trader, and nothing on the view acts on it -- except the Settings tab
+// (stSave), which saves the owner's own values into trader's .env.
 // The document: {v:1, generated_at, verdict, sections:{summary, sleeves, gate,
 // universe, dispatches, fills, jobs, freshness, health, host, shadow, env},
 // watch?}. Each section has status (ok/warn/bad/unknown), reason, source,
@@ -11324,7 +11377,7 @@ function trDoc(doc, tab) {
 //     series:[{date, shadow, backtest}], series_note, stats:[{name, total,
 //     vol, max_dd}], correlation, tracking_error, note}, blend:{status, label, reason, last}
 const TRADER_TABS = [["summary", "Summary"], ["sleeves", "Sleeves"], ["activity", "Activity"],
-  ["plumbing", "Plumbing"], ["shadow", "Shadow"], ["research", "Research"], ["companies", "Companies"]];
+  ["plumbing", "Plumbing"], ["shadow", "Shadow"], ["research", "Research"], ["companies", "Companies"], ["settings", "Settings"]];
 const trList = v => Array.isArray(v) ? v.filter(x => x != null) : [];
 const trObj = v => v && typeof v === "object" && !Array.isArray(v) ? v : {};
 const trSec = (doc, k) => trObj((trObj(doc).sections || {})[k]);
@@ -11961,11 +12014,108 @@ function trNormalize(doc) {
   }
   return d;
 }
+// --- the Settings tab: values only the owner types ---
+// trader_settings.py writes them into trader's .env. The page sends a value
+// once, on Save, and never gets one back: /api/trader/settings answers only
+// set / not set, when it was saved, and a masked contact (r…@gmail.com). The
+// inputs are cleared the moment a save is sent. A poll updates only the state
+// lines, so a half-typed value is never redrawn away. No <form>, and
+// autocomplete off: a submitted password form is what a browser offers to
+// keep in its password manager, which would copy the token off the mini.
+let stAnswer = null, stAsk = 0, stMsg = {text: "", bad: false, refresh: false};
+function stState(f, kind) {
+  if (!stAnswer || !stAnswer.ok) return `${trBadge("unknown", "unknown")} ${esc(trStr(stAnswer && stAnswer.error) || "reading…")}`;
+  const x = trObj(stAnswer[kind]);
+  if (!x.set) return `${trBadge("unknown", "not set")}`;
+  const when = x.at ? ` · saved ${esc(trFmt(x.at))}` : " · set by hand, before this card";
+  let extra = "";
+  if (kind === "edgar") extra = x.contact ? ` · ${esc(trStr(x.hint))}` : ` · ${trBadge("warn", "no email in it")}`;
+  if (kind === "claude" && !x.headless) extra = ` · ${trBadge("warn", "LLM_BACKEND isn't headless")} save again to switch the write-ups to it`;
+  return `${trBadge("ok", "set")}${when}${extra}`;
+}
+function stMsgHtml() {
+  if (!stMsg.text) return "";
+  return esc(stMsg.text) + (stMsg.refresh
+    ? `<div><button class="ghost" onclick="stRefresh()">Queue the refresh (13F holders + company profiles)</button></div>` : "");
+}
+function stHtml() {
+  const env = stAnswer && stAnswer.ok && !stAnswer.env_private && stAnswer.env
+    ? `<p class="sub">${trBadge("warn", "readable by others")} trader's .env isn't mode 0600; the next save makes it so.</p>` : "";
+  return `<div class="tr-grid"><div class="tr-card wide" id="stcard"><h4>Settings <span class="tr-st">owner only</span></h4>`
+    + `<p class="sub">Values only you type, saved into trader's .env. This page never shows them back, and they are never put in an agent's prompt or a task. `
+    + `The trading daemon reads none of these, so saving changes nothing live. Each save backs .env up first (data/env-backups/).</p>${env}`
+    + `<div class="st-field"><label for="st-edgar">SEC contact for EDGAR requests</label>`
+    + `<div class="st-state" id="st-edgar-state">${stState("st-edgar", "edgar")}</div>`
+    + `<div class="st-row"><input id="st-edgar" type="email" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="you@example.com" aria-label="SEC contact email" onkeydown="if (event.key === 'Enter') { event.preventDefault(); stSave('edgar'); }">`
+    + `<button class="act" type="button" onclick="stSave('edgar')">Save</button></div>`
+    + `<p class="sub">Sent as EDGAR_USER_AGENT="TraderJoe research &lt;email&gt;". SEC refuses 13F and insider requests without a contact.</p></div>`
+    + `<div class="st-field"><label for="st-claude">Claude login for the company write-ups</label>`
+    + `<div class="st-state" id="st-claude-state">${stState("st-claude", "claude")}</div>`
+    + `<div class="st-row"><input id="st-claude" type="password" autocomplete="off" data-1p-ignore data-lpignore="true" autocapitalize="off" spellcheck="false" placeholder="sk-ant-…" aria-label="Claude login token" onkeydown="if (event.key === 'Enter') { event.preventDefault(); stSave('claude'); }">`
+    + `<button class="act" type="button" onclick="stSave('claude')">Save</button></div>`
+    + `<p class="sub">A token from <span class="mono">claude setup-token</span>. Saved as CLAUDE_CODE_OAUTH_TOKEN, with LLM_BACKEND=headless.</p></div>`
+    + `<div class="st-msg${stMsg.bad ? " bad" : ""}" id="st-msg" role="status">${stMsgHtml()}</div>`
+    + `</div></div>`;
+}
+function stDraw() {
+  if (traderTab !== "settings") return;
+  const b = document.getElementById("trbody");
+  const card = document.getElementById("stcard");
+  if (!card || !b || !b.innerHTML || b.innerHTML.indexOf('id="stcard"') < 0) { if (b) setHTML(b, stHtml()); return; }
+  const set = (id, h) => { const e = document.getElementById(id); if (e && e.innerHTML !== h) e.innerHTML = h; };
+  set("st-edgar-state", stState("st-edgar", "edgar"));
+  set("st-claude-state", stState("st-claude", "claude"));
+  set("st-msg", stMsgHtml());
+  const m = document.getElementById("st-msg");
+  if (m) m.className = "st-msg" + (stMsg.bad ? " bad" : "");
+}
+async function refreshSettings() {
+  const ask = ++stAsk;
+  let a;
+  try { a = await readJSON("/api/trader/settings"); }
+  catch (e) { a = {ok: false, error: "the dashboard did not answer (" + (e && e.message || e) + ")"}; }
+  if (ask !== stAsk) return;
+  stAnswer = a || {ok: false, error: "no answer from the dashboard"};
+  stDraw();
+}
+async function stPost(body) {
+  const r = await fetch("/api/trader/settings", {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(body), cache: "no-store"});
+  try { return await r.json(); } catch (e) { return {ok: false, error: "the dashboard refused it (" + r.status + ")"}; }
+}
+async function stSave(field) {
+  const input = document.getElementById("st-" + field);
+  const value = input ? String(input.value || "").trim() : "";
+  if (!value) { stMsg = {text: "Type a value first.", bad: true, refresh: false}; stDraw(); return; }
+  // Gone from the page before it is even sent: nothing keeps it.
+  if (input) input.value = "";
+  stMsg = {text: "Saving…", bad: false, refresh: false}; stDraw();
+  let a;
+  try { a = await stPost({action: "save", field, value}); }
+  catch (e) { a = {ok: false, error: "the dashboard did not answer"}; }
+  if (a && a.ok) {
+    if (a.status) stAnswer = a.status;
+    stMsg = {text: `Saved. .env was backed up first (${trStr(a.backup) || "data/env-backups/"}).`, bad: false, refresh: true};
+  } else stMsg = {text: "Not saved: " + (trStr(a && a.error) || "no answer"), bad: true, refresh: false};
+  stDraw();
+}
+async function stRefresh() {
+  stMsg = {text: "Queueing the refresh…", bad: false, refresh: false}; stDraw();
+  let a;
+  try { a = await stPost({action: "refresh"}); }
+  catch (e) { a = {ok: false, error: "the dashboard did not answer"}; }
+  stMsg = a && a.ok
+    ? {text: `Queued ${trStr(a.task) || "the refresh"}: 13F holders, then company profiles.${a.held ? " " + trStr(a.held) : ""}`, bad: false, refresh: false}
+    : {text: "Not queued: " + (trStr(a && a.error) || "no answer"), bad: true, refresh: true};
+  stDraw();
+}
 function traderHtml(a, now, tab) {
   // Research reads its own catalog, not the status document.
   if (trTabName(tab) === "research") return rsHtml();
   // So does Companies: trader's company profiles.
   if (trTabName(tab) === "companies") return cpHtml();
+  // And Settings: its own small answer, never the status document.
+  if (trTabName(tab) === "settings") return stHtml();
   if (!a || typeof a !== "object") a = {ok: false, error: "no answer from the dashboard"};
   if (a.ok && a.doc) return trDoc(trNormalize(a.doc), tab);
   const doc = trNormalize(a.last_good), gen = doc ? trWhen(doc.generated_at) : null;
@@ -11984,7 +12134,7 @@ function toggleTrader() {
   const m = document.getElementById("tradermodal");
   const open = !traderIsOpen();
   showSheet(m, open);
-  if (open) { trTab(traderTab); refreshTrader(); if (traderTab === "research") refreshResearch(); if (traderTab === "companies") refreshCompanies(); }
+  if (open) { trTab(traderTab); refreshTrader(); if (traderTab === "research") refreshResearch(); if (traderTab === "companies") refreshCompanies(); if (traderTab === "settings") refreshSettings(); }
 }
 // Which tab is shown: only what is drawn changes, from the answer already held.
 function trTab(t) {
@@ -11993,6 +12143,7 @@ function trTab(t) {
   if (was !== traderTab) swapIn(document.getElementById("trbody"));
   if (traderTab === "research" && was !== "research" && traderIsOpen()) refreshResearch();
   if (traderTab === "companies" && was !== "companies" && traderIsOpen()) refreshCompanies();
+  if (traderTab === "settings" && was !== "settings" && traderIsOpen()) refreshSettings();
   for (const [k] of TRADER_TABS) {
     const b = document.getElementById("trtab-" + k);
     if (b) { b.className = "tr-tab" + (k === traderTab ? " on" : ""); b.setAttribute && b.setAttribute("aria-selected", String(k === traderTab)); }
@@ -12005,6 +12156,7 @@ function trTab(t) {
 function drawTrader() {
   if (traderTab === "research") { rsDraw(); return; }
   if (traderTab === "companies") { cpDraw(); return; }
+  if (traderTab === "settings") { stDraw(); return; }
   if (!traderAnswer) return;
   setHTML(document.getElementById("trbody"), traderHtml(traderAnswer, Date.now() / 1000, traderTab));
   trHideTip();

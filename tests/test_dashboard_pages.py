@@ -1083,7 +1083,12 @@ def test_trader_route_runs_caches_and_times_out():
         _trader_reset(V)
     tree = ast.parse((BASE / "visualizer.py").read_text())
     post = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "do_POST")
-    check("do_POST names no trader route", "trader" not in ast.unparse(post))
+    # One trader route only: the Settings card's, which writes the owner's
+    # values into trader's .env and asks trader to do nothing.
+    src_ = ast.unparse(post)
+    rest = src_.replace("url.path == '/api/trader/settings'", "").replace("self._trader_settings(payload)", "")
+    check("do_POST names no trader route but the Settings card's",
+          src_.count("'/api/trader/settings'") == 1 and "trader" not in rest)
 
 
 TRADER_DRIVER = r"""
@@ -1180,19 +1185,27 @@ def test_trader_view_draws_the_document():
           "const TRADER_POLL_MS = 60000;" in js and "setInterval(pollTrader, TRADER_POLL_MS)" in js
           and "traderIsOpen() ? refreshTrader()" in js and 'addEventListener("focus"' in js
           and "pollBoard(); pollTrader(); pollInbox(); pollPlan(); }" in js)
-    # Nothing on the view posts: its markup's buttons are its close button and
-    # the seven tabs (which only change what is drawn), and it has no form.
+    # Nothing on the view posts but the Settings tab: its markup's buttons are
+    # its close button and the eight tabs (which only change what is drawn),
+    # and it has no form. Settings draws its own fields (stHtml).
     modal = re.search(r'<div id="tradermodal".*?\n</div>\n', V.PAGE, re.S).group(0)
     handlers = re.findall(r'<button[^>]*onclick="([^"]*)"', modal)
     check("the view's markup has no form, no input and only its close button and tabs",
           "<form" not in modal and "<input" not in modal and "<select" not in modal
-          and modal.count("<button") == 8 and handlers == ["toggleTrader()"] + [
-              f"trTab('{t}')" for t in ("summary", "sleeves", "activity", "plumbing", "shadow", "research", "companies")], modal)
+          and modal.count("<button") == 9 and handlers == ["toggleTrader()"] + [
+              f"trTab('{t}')" for t in ("summary", "sleeves", "activity", "plumbing", "shadow", "research",
+                                        "companies", "settings")], modal)
     block = js[js.index("// --- trader ---"):js.index("// --- projects overview")]
-    check("the view's script posts nothing and calls no action",
+    st0, st1 = block.index("// --- the Settings tab"), block.index("function traderHtml(")
+    settings, block = block[st0:st1], block[:st0] + block[st1:]
+    check("the view's script, but for Settings, posts nothing and calls no action",
           "POST" not in block and "taskCall" not in block and "taskAction" not in block
           and "bot_call" not in block and block.count("fetch(") == 0
           and block.count('readJSON("/api/trader")') == 1, "")
+    check("Settings posts only to its own route, and only save and refresh",
+          settings.count("fetch(") == 1 and 'fetch("/api/trader/settings", {method: "POST"' in settings
+          and set(re.findall(r'action: "([a-z]+)"', settings)) == {"save", "refresh"}
+          and "taskCall" not in settings and "taskAction" not in settings, "")
     node = shutil.which("node")
     if not node:
         node_missing("cannot run the page's own javascript")
