@@ -4016,7 +4016,8 @@ PAGE = r"""<!doctype html>
                         color: var(--gold); text-transform: uppercase; letter-spacing: .06em; }
   .inbox .igroup > h4 .n { color: var(--muted); margin-left: var(--sp-1); }
   .icard { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-md);
-           padding: var(--sp-25) var(--sp-3); margin-bottom: var(--sp-2); }
+           padding: var(--sp-25) var(--sp-3); margin-bottom: var(--sp-2);
+           min-width: 0; overflow-wrap: anywhere; }
   .icard.k-failed { border-left: 3px solid var(--bad); }
   .icard.k-approval, .icard.k-plan { border-left: 3px solid var(--gold); }
   .icard.k-question, .icard.k-findings, .icard.k-landing, .icard.k-stranded { border-left: 3px solid var(--info); }
@@ -4027,6 +4028,13 @@ PAGE = r"""<!doctype html>
   .icard .ikind.k-approval, .icard .ikind.k-plan, .icard .ikind.k-proposal { background: var(--accent-soft); color: var(--gold); }
   .icard .ikind.k-question, .icard .ikind.k-findings, .icard .ikind.k-landing, .icard .ikind.k-stranded { background: var(--info-soft); color: var(--info); }
   .icard .iage { margin-left: auto; }
+  /* One line, never wider than the card: a long kind, project or plan id is
+     cut with an ellipsis (its full text is under Details / its page); the
+     age and the × keep their room. */
+  .icard .ihead { min-width: 0; }
+  .icard .ihead > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .icard .ihead > .iage, .icard .ihead > button { flex: none; }
+  .icard .ihead > .ikind { flex: 0 0 auto; max-width: 50%; }
   .icard .tt { font-weight: var(--fw-semi); margin-top: var(--sp-1); overflow-wrap: anywhere; }
   .icard .tt.open { cursor: pointer; }
   .icard .tt.open:hover { color: var(--gold); }
@@ -4078,7 +4086,7 @@ PAGE = r"""<!doctype html>
   .icard .iraw { margin-top: var(--sp-15); font-size: var(--fs-xs); color: var(--muted); }
   .icard .iraw > summary { cursor: pointer; color: var(--muted); font-family: var(--sans); font-size: var(--fs-xs); }
   .icard .iraw .tt { font-size: var(--fs-sm); color: var(--ink); }
-  .icard .iraw .iid { font-family: var(--mono); margin-top: var(--sp-05); }
+  .icard .iraw .iid { font-family: var(--mono); margin-top: var(--sp-05); overflow-wrap: anywhere; }
   .inbox .isnzline { font-size: var(--fs-sm); color: var(--muted); margin: var(--sp-2) 0; }
   .inbox .isnzline .linkish { border: 0; padding: 0; min-height: 0; text-decoration: underline; color: var(--muted); }
   .inbox .isnz { display: flex; gap: var(--sp-2); align-items: center; font-size: var(--fs-sm); padding: var(--sp-1) 0;
@@ -5331,7 +5339,7 @@ PAGE = r"""<!doctype html>
     body:not(.home-threads) .listtop, body:not(.home-threads) #dashm,
       body:not(.home-threads) #kindfilter, body:not(.home-threads) #list { display: none; }
     body:not(.home-threads) #inboxphone { display: block; flex: 1; min-height: 0; overflow-y: auto;
-      overscroll-behavior: contain;
+      overscroll-behavior: contain; overflow-x: hidden; /* a last guard: what is in it wraps or cuts itself */
       padding: var(--sp-25) var(--safe-r) var(--sp-25) var(--safe-l); }
     .icard .acts button { flex: 1 1 auto; }
     body.stats-open #dashm { display: block; }
@@ -15576,7 +15584,7 @@ function planCardHtml(c, where) {
       btn("decline", "ghost", "Not now", true)}</div>` : "";
   return `<div class="icard k-plan opcard" data-id="${esc(c.id)}" data-where="${where}" data-status="${
       esc(c.running ? "running" : c.status || "")}">
-    <div class="ihead"><span class="ikind k-plan">Ops plan</span><span>${esc(c.id)}</span><span class="iage">${
+    <div class="ihead"><span class="ikind k-plan">Ops plan</span><span title="${esc(c.id)}">${esc(c.id)}</span><span class="iage">${
       c.at ? age(c.at) : ""}</span>${planX(c)}</div>
     <div class="tt">The operator's plan (${n} step${n === 1 ? "" : "s"}): ${esc(head)}</div>
     <ol class="pents">${ents}</ol>

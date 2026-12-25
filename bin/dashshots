@@ -69,6 +69,13 @@ one's overscroll-behavior: DIR/shell-<view>-<top|bottom>-<width>.png. The
 simulator can't fling (no touch automation), so iOS's rubber-band itself is
 not made here; what stops it is in the label.
 
+--overflow-probe photographs Needs you with what reaches past the screen's
+edge written over it: bin/overflowprobe.js, injected into the copy, opens
+every card's Details and measures each element and run of text, and each box
+that could scroll sideways: DIR/overflow-inbox-<width>.png. With
+--overflow-long it draws tests/layout.py's long-token inbox (ids, paths, URLs,
+shas, plan commands) instead of the live one: DIR/overflow-long-<width>.png.
+
 --perf measures instead of photographing: bin/perfprobe.js, injected into
 the copy, reads the browser's paint timing and counts frames while the list,
 the task panel, a board and the longest thread are scrolled along a fixed
@@ -584,6 +591,7 @@ SEND_JS = REPO / "bin" / "sendprobe.js"
 SEND_THREAD = "C0BHXCFM9FA:1788047977.035029"
 FILE_JS = REPO / "bin" / "fileprobe.js"
 SHELL_JS = REPO / "bin" / "shellprobe.js"
+OVERFLOW_JS = REPO / "bin" / "overflowprobe.js"
 #: --shell-probe: the views whose scroller is flung past, and each scroller.
 SHELL_VIEWS = [("sessions", "/?view=threads"), ("inbox", "/"), ("tasks", "/?view=tasks"),
                ("trader", "/?view=trader")]
@@ -598,6 +606,13 @@ def inject_probe(viz: Path, bot_port: int, probe_js: Path = PROBE_JS) -> None:
     at = src.index("PAGE = r\"\"\"")
     i = src.index(marker, at)
     js = probe_js.read_text().replace("__BOT__", f"http://127.0.0.1:{bot_port}")
+    if probe_js == OVERFLOW_JS:
+        fix = "null"
+        if os.environ.get("DASHSHOTS_OVERFLOW_LONG"):
+            sys.path.insert(0, str(REPO / "tests"))
+            import layout
+            fix = json.dumps(layout.long_inbox())
+        js = js.replace("__OFFIX__", fix)
     assert '"""' not in js
     viz.write_text(src[:i] + "\n<script>" + js + "</script>" + src[i:])
 
@@ -1555,12 +1570,19 @@ def main():
     ap.add_argument("--shell-probe", action="store_true",
                     help="pin the list, Needs you, Tasks, the Trader and a thread at each end and "
                          "push the page past it (bin/shellprobe.js): DIR/shell-<view>-<end>-<width>.png")
+    ap.add_argument("--overflow-probe", action="store_true",
+                    help="measure what reaches past the screen's edge on Needs you (bin/overflowprobe.js), "
+                         "every Details opened, written over DIR/overflow-inbox-<width>.png")
+    ap.add_argument("--overflow-long", action="store_true",
+                    help="with --overflow-probe: draw tests/layout.py's long-token inbox, not the live one")
     ap.add_argument("--send-probe", action="store_true",
                     help="send one message per bin/sendprobe.js scene and photograph how often it is drawn")
     ap.add_argument("--send-thread", default=SEND_THREAD, help="with --send-probe: the thread to send in")
     ap.add_argument("--trader-live", action="store_true",
                     help="draw the trader view from the real trader checkout, not the fixture")
     a = ap.parse_args()
+    if a.overflow_long:
+        os.environ["DASHSHOTS_OVERFLOW_LONG"] = "1"
     if a.mocks:
         global MOCKS_SRC
         MOCKS_SRC = Path(a.mocks).resolve()
@@ -1591,7 +1613,8 @@ def main():
         proc = start_dashboard(Path(a.source).resolve(), home, tmp, bot_port, port, a.trader_live,
                                PERF_JS if a.perf else THREAD_JS if a.thread_perf else VIDEO_JS if a.video_probe
                                else SEND_JS if a.send_probe else FILE_JS if a.file_probe
-                               else SHELL_JS if a.shell_probe else a.scroll_probe)
+                               else SHELL_JS if a.shell_probe else OVERFLOW_JS if a.overflow_probe
+                               else a.scroll_probe)
         base = f"http://127.0.0.1:{port}"
         procs, targets = [proc], [("", base)]
         try:
@@ -1603,7 +1626,8 @@ def main():
                                              a.trader_live, PERF_JS if a.perf
                                              else THREAD_JS if a.thread_perf
                                              else SEND_JS if a.send_probe
-                                             else SHELL_JS if a.shell_probe else a.scroll_probe))
+                                             else SHELL_JS if a.shell_probe
+                                             else OVERFLOW_JS if a.overflow_probe else a.scroll_probe))
                 targets = [("-before", f"http://127.0.0.1:{bport}"), ("-after", base)]
             if a.thread_perf:
                 print(f"thread probe: {a.thread_perf} at {base} (stand-in bot :{bot_port}) -> {out}")
@@ -1641,6 +1665,16 @@ def main():
                 shots = [(f"shell-{v}-{e}", p + ("&" if "?" in p else "?") + f"shprobe={e}")
                          for v, p in base_views for e in ("top", "bottom")]
                 print(f"shell probe at {base} (stand-in bot :{bot_port}) -> {out}")
+                for w in [int(x) for x in a.widths.split(",") if x]:
+                    if w in DEVICES:
+                        shoot_phone(w, targets, shots, out, max(a.wait, 9.0))
+                    else:
+                        print(f"  desktop {w}px (WKWebView)")
+                        shoot_desktop(targets, shots, out, max(a.wait, 9.0), tmp, w)
+                return
+            if a.overflow_probe:
+                shots = [("overflow-long" if a.overflow_long else "overflow-inbox", "/?ofprobe=1")]
+                print(f"overflow probe at {base} (stand-in bot :{bot_port}) -> {out}")
                 for w in [int(x) for x in a.widths.split(",") if x]:
                     if w in DEVICES:
                         shoot_phone(w, targets, shots, out, max(a.wait, 9.0))
