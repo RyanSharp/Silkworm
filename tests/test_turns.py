@@ -3391,6 +3391,22 @@ def test_costs_say_they_are_list_price():
           and "(API list-price equivalent, not billed)" in viz)
 
 
+def _limit_reset():
+    """A usage-limit message naming a reset two hours from now, and that
+    reset as the board writes it ("HH:MM", local).
+
+    Not a fixed clock time: a stated reset that passed under RESET_LATE_S
+    ago is read as now (retry.reset_at), so a fixed "11:30pm" turned into the
+    unknown 15-minute fallback whenever the suite ran 23:30-23:45."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    la = ZoneInfo("America/Los_Angeles")
+    at = datetime.fromtimestamp(int(time.time() // 60) * 60 + 2 * 3600, la)
+    clock = at.strftime("%I:%M%p").lstrip("0").lower()
+    msg = f"You've hit your 5-hour limit \u00b7 resets {clock} (America/Los_Angeles)"
+    return msg, datetime.fromtimestamp(at.timestamp()).strftime("%H:%M")
+
+
 # --- an owner's message reaches the session once ------------------------------
 # 2026-12-04: "it's an A1 something i think" died on a usage limit three
 # seconds in -- after the CLI had written it into the operator's session. The
@@ -3455,8 +3471,7 @@ class _FakeCLI:
             self._write(sid, {"type": "assistant", "message": {
                 "model": "<synthetic>", "role": "assistant",
                 "content": [{"type": "text", "text": "You've hit your limit"}]}})
-            raise ClaudeError("You've hit your 5-hour limit · resets 11:30pm "
-                              "(America/Los_Angeles)")
+            raise ClaudeError(_limit_reset()[0])
         carried = []
         for e in self.entries(sid):
             if e["type"] == "assistant" and e["message"].get("model") != "<synthetic>":
@@ -3844,8 +3859,7 @@ def test_a_stranded_message_is_nudged_not_resent():
     root, cli, bot, key = _delivery_world()
     real = cli.run_turn
     def dies_first(prompt, **kw):
-        raise ClaudeError("You've hit your 5-hour limit · resets 11:30pm "
-                          "(America/Los_Angeles)")
+        raise ClaudeError(_limit_reset()[0])
     bot.prompt.__globals__["run_turn"] = dies_first
     bot.prompt({"channel": "D1", "ts": "2.0", "thread_ts": "1.0", "user": "U1", "text": A1},
                lambda **k: None, None)
@@ -4064,7 +4078,7 @@ def test_a_conversation_cut_off_mid_turn_by_the_limit_resumes_once():
           str({k: rec[k] for k in ("attempts", "false_starts")}))
     lines = [t for t in bot.slack.lines.values() if t]
     check("the thread says it waits, and until when -- not the raw error",
-          any("usage limit to reset at" in t and "23:30" in t for t in lines)
+          any("usage limit to reset at" in t and _limit_reset()[1] in t for t in lines)
           and not any(t.startswith(":warning:") for t in lines), str(lines))
     shown = webthread.thread_state(bot.tasks.by_thread(key), False)["turns"]
     check("the dashboard's thread shows it, though the queue now holds it",
@@ -4159,7 +4173,7 @@ def test_a_prompt_the_session_never_got_is_sent_on_resume():
     real = cli.run_turn
 
     def dies_first(prompt, **kw):
-        raise ClaudeError("You've hit your 5-hour limit · resets 11:30pm (America/Los_Angeles)")
+        raise ClaudeError(_limit_reset()[0])
     bot.execute.__globals__["run_turn"] = dies_first
     bot.execute(bot.tasks.get(tid))
     bot.execute.__globals__["run_turn"] = real
