@@ -19,7 +19,14 @@ import claude_runner as R
 
 def _slow_claude(d: Path, *, pause: float = 1.5, text: str = "the answer") -> str:
     """A `claude` that reads its prompt, says it started, works for `pause`
-    seconds, then answers -- counting each time it ran in `ran`."""
+    seconds, then answers -- counting each time it ran in `ran`.
+
+    It ignores stdin, so it cannot show that a run survives its stdin closing
+    (the old bot's pipe going away). That was checked live on the mini
+    2026-12-24 against claude 2.1.353 with `--input-format stream-json`: the
+    parent was SIGKILLed once just after init and once during a `sleep 20`
+    Bash call; both runs carried on, ran a further tool call 20s later,
+    wrote `result` (success) and exited."""
     init = json.dumps({"type": "system", "subtype": "init", "session_id": "S-adopt"})
     tool = json.dumps({"type": "assistant", "message": {"content": [
         {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}}]}})
