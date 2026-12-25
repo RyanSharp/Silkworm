@@ -112,10 +112,13 @@ def measure(inbox: dict, width: int, height: int = 800, wait: float = 1.5) -> di
     if exe is None:
         raise RuntimeError(why)
     d = Path(tempfile.mkdtemp())
-    (d / "page.html").write_text(page_html())
-    (d / "measure.js").write_text(MEASURE.replace("__FIX__", json.dumps(inbox)))
-    p = subprocess.run([str(exe), str(d / "page.html"), str(width), str(height), str(wait), str(d / "measure.js")],
-                       capture_output=True, text=True, timeout=120)
+    try:
+        (d / "page.html").write_text(page_html())
+        (d / "measure.js").write_text(MEASURE.replace("__FIX__", json.dumps(inbox)))
+        p = subprocess.run([str(exe), str(d / "page.html"), str(width), str(height), str(wait), str(d / "measure.js")],
+                           capture_output=True, text=True, timeout=120)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
     if p.returncode != 0:
         raise RuntimeError(f"layoutprobe exited {p.returncode}: {p.stderr[-600:]}")
     return json.loads(p.stdout)
@@ -125,7 +128,7 @@ def measure(inbox: dict, width: int, height: int = 800, wait: float = 1.5) -> di
 #: file paths, URLs, shas, plan commands, code spans, JSON.
 LONG = {
     "id": "tsk_" + "0123456789abcdef" * 4,
-    "path": "/Users/ryansharp/workspace/.worktrees/Silkworm--tsk_defd6d237f/tests/fixtures/trader_status_real_with_a_very_long_name.json",
+    "path": "/Users/someone/workspace/.worktrees/Silkworm--tsk_defd6d237f/tests/fixtures/trader_status_real_with_a_very_long_name.json",
     "url": "https://slack.com/archives/D0BH336V73L/p1798037691828809?thread_ts=1798037691.828809&cid=D0BH336V73L&extra=" + "x" * 60,
     "sha": "33a7cd8e2f4b6c1d9a0e7f3b5c2d8a6e4f1b9c7d" * 2,
     "branch": "silkworm/tsk_00962f1529-and-a-branch-name-that-goes-on-and-on-without-any-break-at-all",
