@@ -1452,12 +1452,14 @@ class TaskStore:
                     raise
         return changed
 
-    def requeue_interrupted(self) -> int:
+    def requeue_interrupted(self, skip=()) -> int:
         """Return tasks left mid-run by a restart to the queue.
 
         A queue task in `running` with nobody running it cannot make progress,
         so it is recorded as interrupted and put back. Inline tasks are left
         alone: recovery.py already rescues their reply from the transcript.
+        `skip`: tasks whose run the restarted bot took over (bot.adopt_runs):
+        still running, by the new process now, and not interrupted at all.
 
         Put back to be *resumed*, not redone. Its checkpoint -- the session the
         killed turn was running, recorded when that session began -- and its
@@ -1470,6 +1472,8 @@ class TaskStore:
         for tid, rec in list(self._data.items()):
             if rec.get("state") != RUNNING or rec.get("driver") != "queue":
                 continue
+            if tid in skip:
+                continue        # its run was taken over: still running (bot.adopt_runs)
             sid = (rec.get("checkpoint") or {}).get("session_id") or ""
             # _release=False: it is going straight back in the queue, so
             # anything blocked on it has not actually lost its blocker.

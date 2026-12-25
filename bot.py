@@ -101,6 +101,8 @@ import turncost
 import verify
 import worktrees
 from approvals import ApprovalManager, describe_tool
+import claude_runner
+import deployscope
 from claude_runner import ClaudeError, ClaudeStopped, ClaudeTimeout, Injection, run_turn
 from learnings import TYPES as LEARNING_TYPES, LearningStore, render_block
 from localserver import LocalServer
@@ -332,6 +334,19 @@ RUNNING: dict[str, object] = {}          # thread key -> RunHandle
 #: that only rewrites the record leaves an agent working in a checkout nobody
 #: is protecting any more, which has already cost a task its first pass.
 RUNNING_TASKS: dict[str, object] = {}
+#: Where each claude child's output goes (claude_runner's spool): a file, not
+#: a pipe, so a restart leaves every run's output readable, and its record
+#: here says how to take it over. See adopt_runs.
+RUNS_DIR = BASE_DIR / "runs"
+#: Runs this process took over from the one before it (adopt_runs), from
+#: startup until their handler has finished: the thread keys recovery must
+#: leave alone, the task ids (each to its thread key) the requeue and the
+#: orphan close-out must.
+ADOPTING_KEYS: set = set()
+ADOPTING_TASKS: dict = {}
+#: Adopted queue runs waiting for a worker of their lane: (lane, task, record).
+ADOPT_QUEUE: list = []
+_adopt_lock = threading.Lock()
 #: Closed when a turn dies of something global (quota, overload, network), so
 #: the queue runner stops claiming until it is plausibly over instead of
 #: walking the whole queue into the same wall. See retry.Hold.
@@ -653,11 +668,16 @@ def fmt_age(ts: float) -> str:
 class ProgressMessage:
     """Single placeholder message updated with live tool activity."""
 
-    def __init__(self, client, channel: str, thread_ts: str):
+    def __init__(self, client, channel: str, thread_ts: str, ts: str | None = None):
         self.client = client
         self.channel = channel
         self.ts = None
         self._last_update = 0.0
+        if ts:
+            # A turn taken over after a restart (adopt_runs): its placeholder
+            # is already in the thread, and the reply goes into that one.
+            self.ts = ts
+            return
         try:
             # The turn's own words: the dashboard draws them from the
             # transcript, so they are never also a note (localslack.quiet).
@@ -2722,7 +2742,14 @@ def handle_status(payload: dict) -> dict:
                       "reason": DRAIN.reason()[:160]},
             # Due, unclaimed, past the grace: a promise to check back that is
             # not being kept, and from the thread that looks like silence.
-            "late_wakeups": task_store.late_wakeups(time.time())}
+            "late_wakeups": task_store.late_wakeups(time.time()),
+            # What the deploy may rely on this process for: taking over the
+            # runs of the process it restarts (adopt_runs), and being told of
+            # a dashboard-only deploy (handle_revision). And what this one
+            # took over when it started.
+            "deploy": {"adopts": True, "dashboard_only": True},
+            "adopted": {k: list(v) if isinstance(v, list) else v
+                        for k, v in ADOPTED.items()}}
 
 
 def handle_drain(payload: dict) -> dict:
@@ -2746,8 +2773,57 @@ def handle_drain(payload: dict) -> dict:
                                   landing=set(_landing_now),
                                   live=set(RUNNING_TASKS),
                                   releasing=set(_releasing),
-                                  plans=set(_plan_runs)),
+                                  plans=set(_plan_runs),
+                                  adoptable=adoptable_tasks()),
+            # This process spools its runs: a restart takes them over, so a
+            # deploy need not wait for them (adopt_runs).
+            "adopts": True,
             "revision": REVISION.get("sha") or ""}
+
+
+def handle_revision(payload: dict) -> dict:
+    """Route for /revision -- a dashboard-only deploy saying the pinned
+    checkout this process runs from has moved to `sha` without it.
+
+    `silkworm deploy` restarts only the visualizer when nothing between the
+    commit this process booted from and `sha` is anything it runs
+    (deployscope.py). It is then running `sha` as surely as if it had
+    restarted onto it, and says so in /status -- or every check comparing the
+    running revision with main would call it stale for ever. Not on the
+    deploy's word: the checkout it runs from must be at `sha`, clean, and
+    the difference the dashboard's alone, by its own reading."""
+    sha = str(payload.get("sha") or "").strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        return {"ok": False, "error": "sha must be a full commit id"}
+    if sha == REVISION.get("sha"):
+        return {"ok": True, "sha": sha, "changed": False}
+    if REVISION.get("dirty"):
+        return {"ok": False, "error": "this process booted from uncommitted code"}
+    now = revision.of(CODE_DIR)
+    if now.get("sha") != sha or now.get("dirty"):
+        return {"ok": False, "error": f"the checkout it runs from is at "
+                                      f"{(now.get('sha') or 'nothing')[:8]}"
+                                      f"{' (dirty)' if now.get('dirty') else ''}, not {sha[:8]}"}
+    scope = deployscope.between(CODE_DIR, REVISION.get("booted") or REVISION.get("sha") or "",
+                                sha, tree=CODE_DIR)
+    if scope["scope"] == deployscope.BOT:
+        return {"ok": False, "error": "it changes what the bot runs: "
+                                      + (", ".join(scope["bot"][:8]) or scope.get("why", "?"))}
+    before = REVISION.get("sha") or ""
+    REVISION.setdefault("booted", before)
+    REVISION.update(sha=sha, branch=now.get("branch") or REVISION.get("branch") or "")
+    revision._cache.clear()
+    log.info("revision: now %s (a dashboard-only deploy from %s; this process booted "
+             "from %s)", sha[:8], before[:8], REVISION["booted"][:8])
+    return {"ok": True, "sha": sha, "changed": True, "from": before}
+
+
+def adoptable_tasks() -> set:
+    """Tasks a restart now would not cut off: mid-run, their run spooled to
+    a file the next process takes over. Not one setting up, or finishing --
+    its tests, review and reply run in this process and would be lost."""
+    return {tid for tid, h in list(RUNNING_TASKS.items())
+            if getattr(h, "spool", None) and not h.ended.is_set() and not h.stopped}
 
 
 def handle_tell(payload: dict) -> dict:
@@ -6007,6 +6083,7 @@ server.route("/plan", handle_plan, peer=True)
 server.route("/session-event", handle_session_event)
 server.route("/status", handle_status)
 server.route("/drain", handle_drain)
+server.route("/revision", handle_revision)
 server.route("/tell", handle_tell)
 server.route("/web-message", handle_web_message, peer=True)
 server.route("/voice", handle_voice, peer=True, stream=True)
@@ -6205,13 +6282,19 @@ def handle_prompt(event: dict, say, client) -> None:
     user = event.get("user", "")
     thread_ts = event.get("thread_ts", msg_ts)
     key = f"{channel}:{thread_ts}"
+    # A turn the previous process started and this one took over (adopt_runs):
+    # the message was handled when it arrived -- checked, recorded, made a
+    # task, its placeholder posted. What is left is the run and what follows
+    # it, done here exactly as for any turn.
+    adopt = event.get("_adopt") if isinstance(event.get("_adopt"), dict) else None
+    ameta = (adopt or {}).get("meta") or {}
 
-    if _dedup(channel, msg_ts):
+    if not adopt and _dedup(channel, msg_ts):
         return
-    if not event.get("_web") and _already_handled(key, msg_ts):
+    if not adopt and not event.get("_web") and _already_handled(key, msg_ts):
         log.info("ignoring redelivered message %s on %s", msg_ts, key)
         return
-    if ALLOWED_USERS and not event.get("_web") and user not in ALLOWED_USERS:
+    if not adopt and ALLOWED_USERS and not event.get("_web") and user not in ALLOWED_USERS:
         say(text="Sorry, you're not on this bot's allowlist.", thread_ts=thread_ts)
         return
 
@@ -6220,7 +6303,8 @@ def handle_prompt(event: dict, say, client) -> None:
     # count, unread.py). Slack's ts is when it was sent; a dashboard
     # message's is made up, so it is now. Never at the message's cost.
     try:
-        store.note_owner(key, None if event.get("_web") else msg_ts)
+        if not adopt:
+            store.note_owner(key, None if event.get("_web") else msg_ts)
     except Exception:
         log.exception("could not note the owner writing in %s", key)
 
@@ -6258,7 +6342,7 @@ def handle_prompt(event: dict, say, client) -> None:
 
     entry = store.get(key) or {}
 
-    if entry.get("checked_out"):
+    if entry.get("checked_out") and not adopt:
         if HANDOFF_SLACK_WINS:
             killed = kill_terminal(entry.get("session_id", ""))
             store.update(key, checked_out=False, terminal_live=False)
@@ -6293,7 +6377,7 @@ def handle_prompt(event: dict, say, client) -> None:
     voice_hooks = (event.get("_voice") or {}) if event.get("_web") else {}
     if voice_hooks.get("prefix"):
         prompt = voice_hooks["prefix"] + "\n\n" + prompt
-    if session_id is None and thread_ts != msg_ts:
+    if session_id is None and thread_ts != msg_ts and not adopt:
         ctx = thread_context(client, channel, thread_ts, msg_ts)
         if ctx:
             prompt = ctx + "The user now says: " + prompt
@@ -6310,6 +6394,8 @@ def handle_prompt(event: dict, say, client) -> None:
     # The message alone, as a turn already running in this thread takes it:
     # that turn has the thread's context already.
     own = (text or "(see the attached files)") + webthread.attachment_note(attached)
+    if adopt:
+        prompt = adopt.get("prompt") or prompt     # what the run was given
 
     # Stable per-thread outbox path: this string ends up in --append-system-prompt,
     # and prompt caching is a byte-exact prefix match — a path that changes every
@@ -6334,7 +6420,8 @@ def handle_prompt(event: dict, say, client) -> None:
 
     # Every prompt is a task now. Created before the lock, so a message
     # waiting its turn is visibly queued rather than invisible.
-    task = task_store.create(
+    task = task_store.get(ameta.get("task") or "") if adopt else None
+    task = task or task_store.create(
         text or "(attached files)",
         role=role_name,
         source="ui" if event.get("_web") else "slack",
@@ -6352,13 +6439,15 @@ def handle_prompt(event: dict, say, client) -> None:
     )
     task_id = task["id"]
 
-    progress = ProgressMessage(client, channel, thread_ts)
+    progress = (ProgressMessage(client, channel, thread_ts, ts=ameta.get("progress_ts")) if adopt
+                else ProgressMessage(client, channel, thread_ts))
     reactions = ThreadReactions(client, channel, thread_ts,
                                 None if event.get("_web") else msg_ts)
-    reactions.working()
+    if not adopt:
+        reactions.working()
     worked = [False]                  # reached a tool call; see execute_task
     mine = [None]                     # this turn's RunHandle; see release_turn
-    turn_id = uuid.uuid4().hex        # names this turn's recovery marker
+    turn_id = ameta.get("turn") or uuid.uuid4().hex   # names this turn's recovery marker
     sent: dict = {}                   # what reached the CLI; see note_delivery
     lock = _thread_lock(key)
     # A turn already running in this thread that can take more input takes
@@ -6366,7 +6455,10 @@ def handle_prompt(event: dict, say, client) -> None:
     # never come here: they were handled above).
     # Not a spoken one: its answer is to be heard, and a message taken into a
     # running turn is answered inside that turn's reply, which nobody speaks.
-    if lock.locked() and not text.startswith("!") and not voice_hooks:
+    # Nor a run taken over from the last bot: it is that turn, not a new message.
+    if adopt:
+        pass
+    elif lock.locked() and not text.startswith("!") and not voice_hooks:
         def written() -> None:
             if not event.get("_web"):       # web prompts have a synthetic ts
                 store.update(key, last_msg_ts=msg_ts)
@@ -6376,6 +6468,8 @@ def handle_prompt(event: dict, say, client) -> None:
             progress.finalize(INJECTED_LINE)
             reactions.done()
             return
+    if not adopt:
+        wait_for_adopted(key, lock, progress)
     if lock.locked():
         progress.update(":hourglass_flowing_sand: _Queued behind an earlier message in this thread…_")
 
@@ -6398,7 +6492,8 @@ def handle_prompt(event: dict, say, client) -> None:
                                                 session_id=session_id, prompt=text,
                                                 turn=turn_id)
             begin_turn(key)
-            task_state(task_id, tasks.RUNNING)
+            if not adopt:
+                task_state(task_id, tasks.RUNNING)
             if not event.get("_web"):  # web prompts have a synthetic ts
                 store.update(key, last_msg_ts=msg_ts)
 
@@ -6458,15 +6553,26 @@ def handle_prompt(event: dict, say, client) -> None:
             # else's turn -- a sweep, a wake-up, an unvouched web message --
             # carries this.
             grant = ""
-            if role_name == roles.OPERATOR and user_started(event, user):
+            if adopt:
+                # The run was handed its grant in its environment, and goes
+                # on sending it: the grant goes on being yours until it ends.
+                grant = OPERATOR_GRANTS.restore(ameta.get("grant") or {})
+            elif role_name == roles.OPERATOR and user_started(event, user):
                 who, via = grant_starter(event, user)
                 grant = OPERATOR_GRANTS.open(key, msg_ts, who, text, task_id,
                                              plan=pending_plan(msg_ts, text), via=via)
             if grant:
                 kwargs["env"][operator_role.GRANT_VAR] = grant
+            began = float(ameta.get("began") or 0) or time.time()
+            # What a restarted bot needs to take this turn over (adopt_runs).
+            kwargs.update(spool_dir=RUNS_DIR, adopt=adopt, spool_meta={
+                "kind": "prompt", "key": key, "task": task_id, "turn": turn_id,
+                "progress_ts": progress.ts, "began": began,
+                "event": {k: event[k] for k in ("channel", "ts", "user", "thread_ts",
+                                                "text", "_web") if k in event},
+                "grant": OPERATOR_GRANTS.export(grant) if grant else {}})
             try:
                 try:
-                    began = time.time()
                     sent.update(sid=running_sid, prompt=prompt, since=time.time())
                     result = run_turn(prompt, session_id=session_id, **kwargs)
                 except (ClaudeStopped, ClaudeTimeout):
@@ -6482,6 +6588,8 @@ def handle_prompt(event: dict, say, client) -> None:
                     # silently discards the thread's entire history. If the
                     # transcript is on disk, the session is fine: surface the
                     # error and let the next message resume it.
+                    if adopt:
+                        raise     # a taken-over run is never re-sent afresh
                     if session_id is None or harvester.find_transcript(session_id):
                         raise
                     log.warning("session %s for %s has no transcript on disk; "
@@ -6922,6 +7030,30 @@ def refuse_review(task: dict, branch: str, progress, channel: str,
         log.exception("posting the refused review failed")
 
 
+#: How long a message waits for a taken-over run of its thread to be picked
+#: up by a worker before going ahead regardless.
+ADOPT_WAIT_S = 1800
+
+
+def wait_for_adopted(key: str, lock, progress=None, *, clock=time.monotonic,
+                     sleep=time.sleep, limit: float | None = None) -> bool:
+    """Hold a new message while this thread has a run a restart took over
+    that no worker has picked up yet (a queued task's run waits in
+    ADOPT_QUEUE for a worker of its lane). Its claude child is still going in
+    the thread's session, but nothing holds the thread's lock until a worker
+    runs it -- so without this the message would resume the same session
+    beside it. Returns True when it had to wait."""
+    if key not in ADOPTING_KEYS or lock.locked():
+        return False
+    if progress is not None:
+        progress.update(":hourglass_flowing_sand: _Waiting for this thread's turn, "
+                        "which a restart took over…_")
+    end = clock() + (ADOPT_WAIT_S if limit is None else limit)
+    while key in ADOPTING_KEYS and not lock.locked() and clock() < end:
+        sleep(0.5)
+    return True
+
+
 def release_turn(key: str, tid: str, handle, turn: str) -> None:
     """Take a finished turn off the books: only its own entries, not the thread's.
 
@@ -6936,6 +7068,20 @@ def release_turn(key: str, tid: str, handle, turn: str) -> None:
     if handle is not None and RUNNING_TASKS.get(tid) is handle:
         RUNNING_TASKS.pop(tid, None)
     recovery.clear_pending(store, key, turn=turn)
+    # A taken-over turn is over: from here it is no different from any other.
+    adopt_done(key, tid)
+
+
+def adopt_done(key: str, tid: str) -> None:
+    """Take a run a restart took over off the books (idempotent). release_turn
+    does it as the turn ends; the handler that ran it does it again when it
+    returns, so a return before the turn (a checkout that would not attach, a
+    role it does not know) cannot leave its thread skipped by recovery and
+    the reaper until the next restart."""
+    with _adopt_lock:
+        ADOPTING_TASKS.pop(tid, None)
+        if key not in ADOPTING_TASKS.values():
+            ADOPTING_KEYS.discard(key)
 
 
 def rerun_clears(task: dict) -> dict:
@@ -6954,9 +7100,16 @@ def rerun_clears(task: dict) -> dict:
     return {}
 
 
-def execute_task(task: dict) -> None:
-    """Run one claimed task. Already in `running` — the claim did that."""
+def execute_task(task: dict, adopt: dict | None = None) -> None:
+    """Run one claimed task. Already in `running` — the claim did that.
+
+    `adopt`: the spool record of this task's run, which the previous process
+    started and a restart cut it off from (adopt_runs). Nothing is started:
+    the run is read from its file to its end, and everything after it --
+    verification, review, the reply, the task's closing -- is done here once,
+    exactly as if this process had started it."""
     tid = task["id"]
+    ameta = (adopt or {}).get("meta") or {}
     role_name = task.get("role") or "assistant"
     # A role we cannot recognise is not run. roles.get() now falls back to
     # read-only rather than to the unrestricted assistant template, so this is
@@ -6986,7 +7139,8 @@ def execute_task(task: dict) -> None:
     # ordinary work; only another kill leaves one. Without a transcript there
     # is nothing to resume, and the run starts fresh as before.
     checkpoint = task.get("checkpoint") or {}
-    resume_sid = checkpoint.get("session_id") or ""
+    # Taken over, the run is not resumed: it never stopped.
+    resume_sid = "" if adopt else (checkpoint.get("session_id") or "")
     lost_sid = ""
     if resume_sid and not harvester.find_transcript(resume_sid):
         log.warning("task %s: interrupted session %s has no transcript on disk; "
@@ -6996,7 +7150,7 @@ def execute_task(task: dict) -> None:
     # turn's child may still be alive, and may take it yet. Not looked for in
     # its session until the child is gone (below, under the lock).
     wait_sid = resume_sid or (task.get("injected") or {}).get("session_id") or ""
-    if wait_sid and procs.session_alive(wait_sid):
+    if not adopt and wait_sid and procs.session_alive(wait_sid):
         # The restart did not kill its child: children run in their own
         # session, and outlive the bot. Resuming now would put a second
         # process on the same session in the same checkout while the first is
@@ -7034,7 +7188,8 @@ def execute_task(task: dict) -> None:
         task_store.update(tid, **stale)
         task = {**task, **stale}
 
-    progress = ProgressMessage(app.client, channel, thread_ts)
+    progress = (ProgressMessage(app.client, channel, thread_ts, ts=ameta.get("progress_ts")) if adopt
+                else ProgressMessage(app.client, channel, thread_ts))
 
     # Self-contained work in a repository gets its own checkout. It cannot then
     # leave your working tree dirty or on another branch, and it no longer
@@ -7069,10 +7224,16 @@ def execute_task(task: dict) -> None:
     # unresolved: the sweep keeps what a non-terminal task owns, and the
     # implementor stays blocked until the verdict lands.
     borrowed = review_branch(task)
+    # Taken over: the run is working in the checkout it was given, which is
+    # on the record and still there -- not a fresh look at the branch, which
+    # a review's own droppings would make refuse.
+    was_in = (scope.get("worktree") or "") if adopt else ""
+    was_in = Path(was_in) if was_in and Path(was_in).is_dir() else None
     if borrowed:
         progress.update(":deciduous_tree: _Checking out the work to review…_")
-        worktree = (worktrees.attach(cwd, task["parent"], borrowed, label="review", detach=True)
-                    if worktrees.is_repo(cwd) else None)
+        worktree = was_in or (
+            worktrees.attach(cwd, task["parent"], borrowed, label="review", detach=True)
+            if worktrees.is_repo(cwd) else None)
         if not worktree:
             # No checkout, no review. Carrying on in the main tree is worse
             # than not reviewing at all: the prompt has already promised this
@@ -7096,7 +7257,8 @@ def execute_task(task: dict) -> None:
         # Not only on resume: work sent back for its review's findings, or to
         # catch up with a base that moved, is told to fix *that* branch, and
         # a fresh one off the base would hold none of what it is fixing.
-        worktree = (worktrees.attach(cwd, tid, worktrees.BRANCH_PREFIX + tid, label="")
+        worktree = (was_in
+                    or worktrees.attach(cwd, tid, worktrees.BRANCH_PREFIX + tid, label="")
                     or worktrees.create(cwd, tid, base=task_base(task)))
         if worktree:
             cwd = worktree
@@ -7155,7 +7317,7 @@ def execute_task(task: dict) -> None:
     mine = [None]                     # this turn's RunHandle, once it has one
     # The session to resume once the usage limit lifts, if one cut this off.
     keep_checkpoint = [""]
-    turn_id = uuid.uuid4().hex        # names this turn's recovery marker
+    turn_id = ameta.get("turn") or uuid.uuid4().hex   # names this turn's recovery marker
     sent: dict = {}                   # what reached the CLI; see note_delivery
     lock = _thread_lock(key)
     # As in handle_prompt: the operator writes nothing here, and holding the
@@ -7169,7 +7331,9 @@ def execute_task(task: dict) -> None:
             # hand the reviewer the very conversation it is meant to audit. An
             # interrupted turn's own session is not that: it is this task's,
             # whatever the role, and it is resumed.
-            if resume_sid:
+            if adopt:
+                session_id, prompt = adopt.get("session") or None, adopt.get("prompt") or ""
+            elif resume_sid:
                 session_id, prompt = resume_sid, (
                     delivery.LIMIT_RESUME if checkpoint.get("cause") == retry.QUOTA
                     else tasks.RESUME_PROMPT)
@@ -7242,10 +7406,14 @@ def execute_task(task: dict) -> None:
                                               "cwd": str(cwd)})
 
             try:
-                began = time.time()
+                began = float(ameta.get("began") or 0) or time.time()
                 sent.update(sid=running_sid, prompt=prompt, since=time.time())
                 result = run_turn(
                     prompt, session_id=session_id,
+                    # What a restarted bot needs to take this run over.
+                    spool_dir=RUNS_DIR, adopt=adopt, spool_meta={
+                        "kind": "task", "key": key, "task": tid, "turn": turn_id,
+                        "progress_ts": progress.ts, "began": began},
                     binary=CLAUDE_BIN, cwd=cwd,
                     permission_args=roles.permission_args(role_name, permission_args(),
                                                         bin=SILKWORM_BIN),
@@ -10897,7 +11065,7 @@ def _task_scheduler() -> None:
     have all but the first refused, filling the log with noise about nothing.
     """
     try:
-        moved = task_store.requeue_interrupted()
+        moved = task_store.requeue_interrupted(skip=set(ADOPTING_TASKS))
         if moved:
             log.info("requeued %d task(s) interrupted by a restart", moved)
     except Exception:
@@ -11066,6 +11234,17 @@ def _task_worker(n: int, lane: str = "task") -> None:
     claim_filter = lane_filter(lane)
     while True:
         try:
+            # A run the last process started, taken over: before anything is
+            # claimed, and whatever the hold or a drain says -- it is running
+            # already, and this lane's worker is what it ran on.
+            adopted = take_adopted(lane)
+            if adopted:
+                try:
+                    execute_task(*adopted)
+                finally:
+                    meta = (adopted[1] or {}).get("meta") or {}
+                    adopt_done(meta.get("key") or "", adopted[0].get("id") or "")
+                continue
             # Held while something global (quota, overload) is killing turns.
             # Claiming anyway fails the next task the same way in seconds --
             # a fresh worktree each, parked unrun -- until the queue is empty.
@@ -11100,6 +11279,97 @@ def _task_worker(n: int, lane: str = "task") -> None:
 
 #: How often to re-check for orphaned turns after the startup pass.
 RECOVERY_SWEEP_S = 120
+
+
+def lane_of(task: dict) -> str:
+    """The lane whose worker would have claimed `task` (lane_filter's rule,
+    the other way round)."""
+    if REVIEW_WORKERS > 0 and (task.get("role") or "") in REVIEW_ROLES:
+        return "review"
+    if WAKE_WORKERS > 0 and tasks.quick_lane(task):
+        return "wake"
+    return "task"
+
+
+def take_adopted(lane: str):
+    """The next adopted run for a worker of `lane`, as execute_task's
+    arguments, or None."""
+    with _adopt_lock:
+        for i, (ln, task, rec) in enumerate(ADOPT_QUEUE):
+            if ln == lane:
+                del ADOPT_QUEUE[i]
+                return task, rec
+    return None
+
+
+def adopt_runs(runs_dir: Path | None = None) -> dict:
+    """Take over the runs the previous process left: the restart is not the
+    end of the turns that were running when it came.
+
+    Every claude child writes to a file (claude_runner's spool) and runs in
+    its own process group, so a restart -- a deploy, a crash -- leaves it
+    working and its output readable. Each record left in the spool is a run
+    nobody finished reading. Its task says who it was:
+
+    - a conversation turn (its handler was a Slack or dashboard message): the
+      turn is run again from handle_prompt, on a thread of its own, with the
+      run read from its file instead of started -- so the reply goes into the
+      placeholder it already has, the task closes once, and the thread's
+      lock is held until it has;
+    - a queued task or a wake-up: queued for the first worker of its lane,
+      which runs execute_task the same way, before claiming anything new --
+      verification, review and landing follow as for any run.
+
+    A run whose child has finished meanwhile is taken over all the same: its
+    whole answer is in the file. A record whose task is no longer running
+    (cancelled, or gone) is dropped. Runs synchronously, before recovery and
+    the requeue start: both must already know which turns are taken.
+    Returns {"prompts": [...], "tasks": [...], "dropped": n}.
+    """
+    out = {"prompts": [], "tasks": [], "dropped": 0}
+    # Output no record names is from a run nobody can take over (its bot
+    # died before recording it): recovery has its transcript, so it goes.
+    claude_runner.sweep_strays(runs_dir or RUNS_DIR)
+    for rec in claude_runner.list_runs(runs_dir or RUNS_DIR):
+        meta = rec.get("meta") or {}
+        tid = meta.get("task") or ""
+        task = task_store.get(tid) if tid else None
+        if not task or task.get("state") != tasks.RUNNING or not meta.get("key"):
+            log.info("dropping the record of run %s (task %s is %s)", rec.get("id"),
+                     tid or "?", (task or {}).get("state") or "gone")
+            claude_runner.remove_run(rec)
+            out["dropped"] += 1
+            continue
+        alive = claude_runner.run_alive(rec)
+        with _adopt_lock:
+            ADOPTING_TASKS[tid] = meta["key"]
+            ADOPTING_KEYS.add(meta["key"])
+        if meta.get("kind") == "prompt":
+            event = {**(meta.get("event") or {}), "_adopt": rec}
+            event.setdefault("channel", meta["key"].split(":", 1)[0])
+            event.setdefault("ts", task.get("source_ref") or meta["key"].split(":", 1)[1])
+
+            def run(ev=event, key=meta["key"], tid=tid):
+                try:
+                    handle_prompt(ev, *_noted(ev))
+                except Exception:
+                    log.exception("taking over the turn on %s failed", ev.get("channel"))
+                finally:
+                    adopt_done(key, tid)
+            threading.Thread(target=run, daemon=True, name=f"adopt-{tid}").start()
+            out["prompts"].append(tid)
+        else:
+            with _adopt_lock:
+                ADOPT_QUEUE.append((lane_of(task), task, rec))
+            out["tasks"].append(tid)
+        log.info("took over %s %s on %s (pid %s, %s)", meta.get("kind") or "task", tid,
+                 meta["key"], rec.get("pid"), "running" if alive else "finished meanwhile")
+    ADOPTED.update(out)
+    return out
+
+
+#: What adopt_runs took over at startup, for /status and the deploy's report.
+ADOPTED: dict = {}
 
 
 def run_recovery(wait_s: int | None = None, skip=None) -> dict:
@@ -11137,6 +11407,8 @@ def run_recovery(wait_s: int | None = None, skip=None) -> dict:
                        else "interrupted, produced no reply")
 
     kwargs = {} if wait_s is None else {"wait_s": wait_s}
+    # A turn taken over (adopt_runs) is its handler's to finish, not recovery's.
+    skip = set(skip or ()) | set(ADOPTING_KEYS)
     return recovery.recover(store, finalize=finalize, reactions_for=reactions_for,
                             say=say, on_outcome=on_outcome, skip=skip, **kwargs)
 
@@ -11204,8 +11476,8 @@ def close_out_orphans() -> None:
     live = {k: (e.get("pending") or {}).get("msg_ts")
             for k, e in store.all().items() if e.get("pending")}
     for tid, rec in task_store.all().items():
-        if rec.get("driver") != "inline":
-            continue
+        if rec.get("driver") != "inline" or tid in ADOPTING_TASKS:
+            continue                    # taken over: its handler is running again
         thread = rec.get("thread")
         if thread in live and rec.get("source_ref") == live[thread]:
             continue                    # this is the turn recovery will finish
@@ -11356,7 +11628,7 @@ def reap_runaways(max_age_s: float) -> int:
     killed = 0
     for key, entry in store.all().items():
         pending = entry.get("pending")
-        if not pending or key in RUNNING:
+        if not pending or key in RUNNING or key in ADOPTING_KEYS:
             continue
         started = pending.get("started", "")
         try:
@@ -11522,6 +11794,16 @@ if __name__ == "__main__":
     reconcile_checkouts()
     install_git_guards()
     register_mini()
+    # Before anything that settles what the last process left: the runs it
+    # was reading are taken over, and recovery, the requeue and the orphan
+    # close-out leave those alone.
+    try:
+        _took = adopt_runs()
+        if _took["prompts"] or _took["tasks"]:
+            log.info("took over %d turn(s) and %d task run(s) from before the restart",
+                     len(_took["prompts"]), len(_took["tasks"]))
+    except Exception:
+        log.exception("taking over the previous process's runs failed")
     # Every long-lived loop is started through daemons.start, so /status can
     # tell when one has stopped. forever=False marks a startup pass that is
     # meant to finish; a feature switched off in .env returns at once on

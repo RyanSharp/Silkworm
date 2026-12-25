@@ -271,13 +271,14 @@ class LaunchdManager:
         subprocess.run(["launchctl", "kickstart", f"{self._domain()}/{label}"],
                        capture_output=True)
 
-    def _free_ports(self) -> None:
+    def _free_ports(self, labels=None) -> None:
         """Kill whatever holds our ports — a stale ad-hoc bot/visualizer would
         otherwise make the launchd copies crash-loop on bind. Best-effort."""
         lsof = shutil.which("lsof") or "/usr/sbin/lsof"
         if not os.path.exists(lsof):
             return
-        for port in (bot_port(), viz_port()):
+        ports = {"com.silkworm.bot": bot_port(), "com.silkworm.viz": viz_port()}
+        for port in [ports[lb] for lb in (labels or ports) if lb in ports]:
             try:
                 out = subprocess.run([lsof, "-t", f"-iTCP:{port}", "-sTCP:LISTEN"],
                                      capture_output=True, text=True)
@@ -321,8 +322,12 @@ class LaunchdManager:
             (self.AGENTS / f"{label}.plist").unlink(missing_ok=True)
             print(f"  {G}✔{N} {label} removed")
 
-    def restart(self) -> bool:
-        for label in self.SERVICES:
+    def restart(self, labels=None) -> bool:
+        """Restart the services -- `labels`, or both. Only the dashboard's
+        (restart_viz) leaves the bot, and every turn it is running, alone."""
+        partial = labels is not None
+        labels = [lb for lb in self.SERVICES if not partial or lb in labels]
+        for label in labels:
             if not (self.AGENTS / f"{label}.plist").exists():
                 print(f"  {R}✘{N} {label} not installed — run: silkworm install")
                 return False
@@ -330,15 +335,25 @@ class LaunchdManager:
         # Rewritten each time, so they always run what is pinned now (an
         # install from before the pinned checkout ran this one).
         self._write_plists()
-        self._free_ports()
-        held = self._wait_ports_free()
-        for label in self.SERVICES:
+        if partial:
+            self._free_ports(labels)
+            held = self._wait_ports_free(labels=labels)
+        else:
+            self._free_ports()
+            held = self._wait_ports_free()
+        for label in labels:
             self._start(self.AGENTS / f"{label}.plist")
         if self._held(held):
             return False
         if not (self.AGENTS / f"{self.WATCHDOG}.plist").exists():
             self._install_watchdog()      # an install from before the watchdog
-        return self._report_up("restarted")
+        return (self._report_up("restarted", labels=labels) if partial
+                else self._report_up("restarted"))
+
+    def restart_viz(self) -> bool:
+        """Restart the dashboard only: a deploy that changes nothing the bot
+        runs (deployscope.py)."""
+        return self.restart(labels=["com.silkworm.viz"])
 
     # launchctl returning says launchd accepted the job, not that anything is
     # serving: success used to print from that alone, so a service crash-looping
@@ -351,14 +366,15 @@ class LaunchdManager:
                                      bot_port()),
                 "com.silkworm.viz": (viz_serving, viz_port())}
 
-    def _wait_ports_free(self, timeout: float = 15.0) -> list:
+    def _wait_ports_free(self, timeout: float = 15.0, labels=None) -> list:
         """Until the old processes let go, a probe would hear them and call
         the new ones up. Returns the ports still held at the deadline: there
         the holder would answer for the new process while it crash-loops on
         bind, so the caller must report failure rather than probe."""
         deadline = time.monotonic() + timeout
         hosts = {viz_port(): viz_hosts()}
-        ports = [port for _, port in self._probes().values()]
+        ports = [port for lb, (_, port) in self._probes().items()
+                 if labels is None or lb in labels]
         while (held := [p for p in ports
                         if any(port_listening(p, h) for h in hosts.get(p, ["127.0.0.1"]))]) \
                 and time.monotonic() < deadline:
@@ -371,8 +387,8 @@ class LaunchdManager:
                   f"lsof -iTCP:{port} -sTCP:LISTEN, stop it, then: silkworm restart")
         return bool(ports)
 
-    def _report_up(self, verb: str) -> bool:
-        probes = self._probes()
+    def _report_up(self, verb: str, labels=None) -> bool:
+        probes = {lb: p for lb, p in self._probes().items() if labels is None or lb in labels}
         pending = dict(probes)
         deadline = time.monotonic() + self.UP_TIMEOUT
         while pending and time.monotonic() < deadline:
@@ -1240,6 +1256,7 @@ import live                                          # noqa: E402
 import outages                                       # noqa: E402
 import workspaces                                    # noqa: E402
 import operator_role                                 # noqa: E402
+import deployscope                                   # noqa: E402
 import ops                                           # noqa: E402
 import tailnet                                       # noqa: E402
 
@@ -2800,6 +2817,11 @@ DEPLOY_PROGRESS_S = 60
 DEPLOY_DRAIN_MARGIN_S = 600
 #: How long the restarted bot gets to reconnect to Slack and report itself.
 DEPLOY_CONFIRM_S = 90
+#: Quiet enough, for a bot that takes its runs over across the restart
+#: (bot.adopt_runs): only work it cannot take over -- a task setting up or
+#: finishing, a landing, a release -- has to be absent, and only for this
+#: long, so one ending and the next starting are not mistaken for quiet.
+DEPLOY_SETTLE_S = 5
 
 
 def parse_duration(text: str) -> int:
@@ -2884,8 +2906,11 @@ def deploy_preflight(repo: Path, skip_tests: bool, *, git=git_out, suite=run_sui
 def wait_for_quiet(call, *, max_wait: float, quiet_s: float = DEPLOY_QUIET_S,
                    progress_s: float = DEPLOY_PROGRESS_S, drain_s: float = 0,
                    clock=time.monotonic, sleep=time.sleep, poll_s: float = 5,
-                   ignore=()) -> tuple[bool, list]:
+                   ignore=(), adoptable: bool = False) -> tuple[bool, list]:
     """Wait until nothing has been running for `quiet_s`. (ok, still running).
+
+    `adoptable`: the bot takes over the runs a restart leaves (its rows say
+    which), so only what it cannot take over counts as running.
 
     "Nothing" is judged by the bot, and an unanswered question is never
     quiet: a bot that stops answering mid-wait is not evidence it is idle.
@@ -2902,7 +2927,8 @@ def wait_for_quiet(call, *, max_wait: float, quiet_s: float = DEPLOY_QUIET_S,
         r = call("/drain", {"action": "status"})
         if r.get("ok"):
             rows = [row for row in (r.get("running") or [])
-                    if not (row.get("id") in ignore and not row.get("live", True))]
+                    if not (row.get("id") in ignore and not row.get("live", True))
+                    and not (adoptable and row.get("adoptable"))]
             if not r.get("draining") and drain_s:
                 call("/drain", {"action": "start", "why": "deploy",
                                 "seconds": max(60, drain_s - (now - start))})
@@ -2920,7 +2946,8 @@ def wait_for_quiet(call, *, max_wait: float, quiet_s: float = DEPLOY_QUIET_S,
             if not r.get("ok"):
                 print(f"  {Y}·{N} {waited}s: the bot is not answering — waiting")
             elif rows:
-                print(f"  {Y}·{N} {waited}s: waiting on {len(rows)} running:")
+                print(f"  {Y}·{N} {waited}s: waiting on {len(rows)} running"
+                      + (" that a restart would cut off" if adoptable else "") + ":")
                 for row in rows[:8]:
                     print(f"      {busy_line(row)}")
             else:
@@ -3015,8 +3042,12 @@ def do_deploy(argv, *, repo: Path = REPO, call=None, manager=None, git=git_out,
         report_pending(held, head, log_path or AFTER_TURN_LOG)
         return 1
     try:
+        info: dict = {}
         code, _why = deploy_onto(call, head, now=now, max_wait=max_wait, manager=manager,
-                                 clock=clock, sleep=sleep, confirm_s=confirm_s, pin=pin)
+                                 clock=clock, sleep=sleep, confirm_s=confirm_s, pin=pin,
+                                 repo=repo, info=info)
+        if code == 0:
+            print(f"  {G}✔{N} {deployed_how(info)}")
     finally:
         release_deploy_lock(lock_path, me)
     return code
@@ -3027,7 +3058,8 @@ def operator_deploy_refusal(call, after_turn: bool, skip_tests: bool) -> str:
 
     Its deploys are the routine kind only: after its own turn, with the full
     suite, when main is ahead of what is running, and with nothing else
-    running for the restart to interrupt. Anything else is yours to decide.
+    running for the restart to interrupt -- which, for a bot that takes its
+    runs over across a restart, is never anything. Anything else is yours.
     """
     if not after_turn:
         return "only `deploy --after-turn`"
@@ -3040,6 +3072,11 @@ def operator_deploy_refusal(call, after_turn: bool, skip_tests: bool) -> str:
     if rev.get("state") != "stale" or not (rev.get("behind") or 0) > 0:
         return (f"main is not ahead of the running revision "
                 f"({rev.get('state') or 'unknown'}); there is nothing to deploy")
+    if (st.get("deploy") or {}).get("adopts"):
+        # Nothing running is interrupted: the restarted bot takes each run
+        # over (bot.adopt_runs), and the deploy itself waits for whatever it
+        # could not -- a task finishing, a landing -- for seconds, not hours.
+        return ""
     # Conversation turns too: a running one is exactly what must finish first.
     running = (call("/tasks", {"action": "list", "state": "running", "turns": True}) or {})
     if "tasks" not in running:
@@ -3054,8 +3091,20 @@ def operator_deploy_refusal(call, after_turn: bool, skip_tests: bool) -> str:
 def deploy_onto(call, head: str, *, now: bool, max_wait: float, manager=None,
                 clock=time.monotonic, sleep=time.sleep,
                 confirm_s: float = DEPLOY_CONFIRM_S, ignore=(),
-                before_restart=None, pin=None) -> tuple[int, str]:
-    """Drain, wait for quiet, promote `head`, confirm it, or roll back.
+                before_restart=None, pin=None, repo: Path = REPO, scope=None,
+                viz_rev=None, info=None) -> tuple[int, str]:
+    """Promote `head` the cheapest safe way, confirm it, or roll back.
+
+    Which way is `deploy_scope`'s: when nothing between what the bot runs and
+    `head` is anything the bot runs (deployscope.py), only the dashboard is
+    restarted, the bot not even drained (deploy_dashboard). Otherwise the bot
+    restarts -- and a bot that takes over its runs across a restart
+    (bot.adopt_runs, `adopts` on /drain) is restarted under them: only what
+    it cannot take over is waited for, for DEPLOY_SETTLE_S. Either way `info`
+    (given) is told which: {"path": "dashboard"|"adopt"|"drain"|"now",
+    "under": [ids restarted under], "adopted": n}.
+
+    Drain, wait for quiet, promote `head`, confirm it, or roll back.
 
     (exit status, why it failed or ""). The one implementation of a deploy:
     `deploy` runs it in the terminal, `deploy --after-turn` in the process it
@@ -3072,9 +3121,21 @@ def deploy_onto(call, head: str, *, now: bool, max_wait: float, manager=None,
     and confirmed in turn; both outcomes are reported and the outage recorded.
     Without a pin (tests driving only the restart) the checkout is untouched.
     """
-    drained = False
+    info = {} if info is None else info
+    drained = adopts = False
     drain_s = max_wait + DEPLOY_DRAIN_MARGIN_S
-    status = call("/status", {})
+    status = call("/status", {}) or {}
+    plan = (scope or (lambda st, h: deploy_scope(st, h, repo=repo)))(status, head)
+    if plan.get("path") == "dashboard":
+        info.update(path="dashboard", under=[], adopted=0)
+        print(f"  {G}✔{N} dashboard only: {plan.get('why')} — the bot keeps running, "
+              f"nothing is drained")
+        return deploy_dashboard(call, head, status=status, manager=manager, pin=pin,
+                                clock=clock, sleep=sleep, confirm_s=confirm_s,
+                                viz_rev=viz_rev, before_restart=before_restart)
+    if plan.get("why"):
+        print(f"  {Y}·{N} the bot restarts: {plan['why']}")
+    info.update(path="now" if now else "drain", under=[], adopted=0)
     if not status.get("online"):
         # Nothing answering means nothing running to protect.
         print(f"  {Y}·{N} the bot is not answering — nothing to drain, starting it")
@@ -3082,8 +3143,13 @@ def deploy_onto(call, head: str, *, now: bool, max_wait: float, manager=None,
         r = call("/drain", {"action": "start", "seconds": drain_s, "why": "deploy"})
         if r.get("ok") and r.get("draining"):
             drained = True
+            adopts = bool(r.get("adopts"))
             print(f"  {G}✔{N} draining: the runner claims nothing new "
                   f"(lapses on its own in {int(drain_s // 60)}m)")
+            if adopts and not now:
+                info["path"] = "adopt"
+                print(f"  {G}✔{N} the bot takes its running turns over across a restart: "
+                      f"waiting only for what it cannot take over")
         elif now:
             print(f"  {Y}·{N} could not drain (this bot predates it) — restarting anyway (--now)")
         else:
@@ -3093,10 +3159,13 @@ def deploy_onto(call, head: str, *, now: bool, max_wait: float, manager=None,
 
     try:
         if drained and not now:
-            print(f"  {Y}·{N} waiting for {DEPLOY_QUIET_S}s with nothing running "
-                  f"(gives up after {int(max_wait // 60)}m)…")
+            quiet_s = DEPLOY_SETTLE_S if adopts else DEPLOY_QUIET_S
+            print(f"  {Y}·{N} waiting for {quiet_s}s with nothing running"
+                  + (" that a restart would cut off" if adopts else "")
+                  + f" (gives up after {int(max_wait // 60)}m)…")
             ok, rows = wait_for_quiet(call, max_wait=max_wait, drain_s=drain_s,
-                                      clock=clock, sleep=sleep, ignore=ignore)
+                                      clock=clock, sleep=sleep, ignore=ignore,
+                                      adoptable=adopts, quiet_s=quiet_s)
             if not ok:
                 call("/drain", {"action": "stop"})
                 print(f"  {R}✘{N} still busy after {int(max_wait // 60)}m — not restarting; "
@@ -3105,7 +3174,17 @@ def deploy_onto(call, head: str, *, now: bool, max_wait: float, manager=None,
                     print(f"      {busy_line(row)}")
                 return 1, (f"still busy after {int(max_wait // 60)}m, so it did not restart "
                            f"(drain lifted): " + "; ".join(busy_line(r) for r in rows[:4]))
-            print(f"  {G}✔{N} nothing running")
+            print(f"  {G}✔{N} nothing running" + (" that a restart would cut off"
+                                                  if adopts else ""))
+            if adopts:
+                under = [row for row in (call("/drain", {"action": "status"}).get("running")
+                                         or []) if row.get("adoptable")]
+                info["under"] = [row.get("id") for row in under]
+                if under:
+                    print(f"  {Y}·{N} restarting under {len(under)} running, which the "
+                          f"new bot takes over:")
+                    for row in under[:12]:
+                        print(f"      {busy_line(row)}")
         elif drained:
             rows = call("/drain", {"action": "status"}).get("running") or []
             if rows:
@@ -3166,6 +3245,28 @@ def deploy_onto(call, head: str, *, now: bool, max_wait: float, manager=None,
             return 1, f"could not pin {head[:8]} ({detail}), so it did not restart; drain lifted"
         print(f"  {G}✔{N} pinned {head[:8]} in {detail}")
 
+    if drained and not now and adopts:
+        # The boot test above takes tens of seconds, and a run that ended in
+        # them is now in the bot's own hands -- verifying, reviewing, posting
+        # its reply, landing -- which no new bot takes over. Look again, just
+        # before the restart, so nothing is cut off in that gap.
+        ok, rows = wait_for_quiet(call, max_wait=max_wait, drain_s=drain_s,
+                                  clock=clock, sleep=sleep, ignore=ignore,
+                                  adoptable=True, quiet_s=DEPLOY_SETTLE_S)
+        if not ok:
+            call("/drain", {"action": "stop"})
+            if pin is not None and target:
+                pin.checkout(target, f"deploy of {head[:8]} gave up")
+            print(f"  {R}✘{N} still busy after {int(max_wait // 60)}m — not restarting; "
+                  f"drain lifted. Still running:")
+            for row in rows[:12]:
+                print(f"      {busy_line(row)}")
+            return 1, (f"still busy after {int(max_wait // 60)}m, so it did not restart "
+                       f"(drain lifted): " + "; ".join(busy_line(r) for r in rows[:4]))
+        info["under"] = [row.get("id") for row in (call("/drain", {"action": "status"})
+                                                     .get("running") or [])
+                         if row.get("adoptable")]
+
     mgr = manager or service_manager()
     started_at = time.time()
     raised = ""
@@ -3191,11 +3292,182 @@ def deploy_onto(call, head: str, *, now: bool, max_wait: float, manager=None,
             if pin is not None:
                 pin.mark_good(head)
                 print(f"  {G}✔{N} {head[:8]} is now the last known good revision")
+            took = (call("/status", {}) or {}).get("adopted") or {}
+            info["adopted"] = len(took.get("prompts") or []) + len(took.get("tasks") or [])
+            if info["adopted"]:
+                print(f"  {G}✔{N} the new bot took over {info['adopted']} running turn(s)")
             return 0, ""
         if pin is None:
             return 1, "; ".join(why) or "the restarted bot could not be confirmed"
     return roll_back(call, mgr, pin, head, target, "; ".join(why) or "not confirmed",
                      started_at=started_at, confirm_s=confirm_s, clock=clock, sleep=sleep)
+
+
+def deployed_how(info: dict) -> str:
+    """Which way a deploy that worked went, in words for its thread."""
+    path = (info or {}).get("path") or "drain"
+    if path == "dashboard":
+        return ("only the dashboard was restarted — nothing the bot runs changed, so the "
+                "bot kept running and was not drained")
+    took = int((info or {}).get("adopted") or 0)
+    under = len((info or {}).get("under") or [])
+    if path == "adopt":
+        return ("the bot restarted without waiting for running turns"
+                + (f": the new bot took over {took} that were running" if took
+                   else (f" ({under} were running; the new bot took them over)" if under
+                         else " (none were running)")))
+    if path == "now":
+        return "the bot restarted at once (--now), interrupting what was running"
+    return "the bot restarted once nothing was running (it could not take turns over)"
+
+
+def deploy_scope(status: dict, head: str, *, repo: Path = REPO,
+                 between=deployscope.between) -> dict:
+    """How `head` must be deployed: {"path": "dashboard"|"bot", "why"}.
+
+    The dashboard alone when the running bot can be told of it (/revision,
+    `dashboard_only` in its /status) and nothing between the commit it runs
+    and `head` is anything it runs. Anything not known -- a bot not
+    answering, or running uncommitted code, or a difference git cannot
+    read -- restarts the bot, as every deploy did before."""
+    st = status or {}
+    if not st.get("online"):
+        return {"path": "bot", "why": "the bot is not answering"}
+    if not (st.get("deploy") or {}).get("dashboard_only"):
+        return {"path": "bot", "why": ""}       # a bot from before this: as ever
+    rev = st.get("revision") or {}
+    started = rev.get("started") or ""
+    if rev.get("dirty") or not started:
+        return {"path": "bot", "why": "what the bot runs is not a known commit"}
+    if started == head:
+        return {"path": "dashboard", "why": f"the bot already runs {head[:8]}"}
+    sc = between(repo, started, head)
+    if sc.get("scope") == deployscope.BOT:
+        named = ", ".join((sc.get("bot") or [])[:6]) or sc.get("why") or "?"
+        return {"path": "bot", "why": f"it changes what the bot runs ({named})"}
+    files = sc.get("files") or []
+    return {"path": "dashboard",
+            "why": f"{len(files)} file(s) changed since {started[:8]}, none the bot runs"}
+
+
+def viz_revision() -> dict:
+    """What the visualizer says it booted from (/api/build), or {}."""
+    try:
+        return json.loads(viz_get("/api/build", timeout=3) or b"{}")
+    except Exception:
+        return {}
+
+
+def confirm_viz(viz_rev, head: str, *, confirm_s: float = DEPLOY_CONFIRM_S,
+                clock=time.monotonic, sleep=time.sleep, why=None) -> bool:
+    """That the restarted visualizer answers and runs `head`."""
+    why = [] if why is None else why
+    deadline = clock() + confirm_s
+    got: dict = {}
+    while True:
+        got = viz_rev() or {}
+        if got.get("revision") == head or clock() >= deadline:
+            break
+        sleep(2)
+    if got.get("revision") == head:
+        check(f"dashboard answering, running {head[:8]}", True)
+        return True
+    reason = (f"the dashboard runs {got['revision'][:8]}, not {head[:8]}" if got.get("revision")
+              else f"the dashboard did not answer within {int(confirm_s)}s")
+    why.append(reason)
+    check("dashboard running the new revision", False, reason)
+    return False
+
+
+def deploy_dashboard(call, head: str, *, status: dict, manager=None, pin=None,
+                     clock=time.monotonic, sleep=time.sleep,
+                     confirm_s: float = DEPLOY_CONFIRM_S, viz_rev=None,
+                     before_restart=None) -> tuple[int, str]:
+    """Promote `head` by restarting the dashboard only. (status, why).
+
+    The same guards as a full deploy -- the commit boots on its own (bot and
+    dashboard both, smoke.py) before anything is touched, the pin moves only
+    after, and a dashboard that does not come back on `head` is rolled back
+    -- but the bot is never drained or restarted: nothing it runs changed. It
+    is told (/revision), checks that for itself, and from then on reports
+    `head` as what it runs. If it will not, the pin goes back to what it
+    booted from: the bot's code on disk is never other than what it runs.
+    """
+    viz_rev = viz_rev or viz_revision
+    target = ((status or {}).get("revision") or {}).get("started") or ""
+    if pin is not None:
+        ok, detail = pin.boot(head)
+        if not ok:
+            print(f"  {R}✘{N} {head[:8]} does not boot on its own — nothing restarted")
+            print("\n".join(f"      {line}" for line in detail.splitlines()[-12:]))
+            return 1, f"{head[:8]} does not boot ({detail.splitlines()[0][:200]}); not restarted"
+        print(f"  {G}✔{N} {head[:8]} boots from a clean checkout of the commit")
+    if before_restart:
+        stop = before_restart()
+        if stop:
+            print(f"  {R}✘{N} {stop}")
+            return 1, stop
+    if pin is not None:
+        ok, detail = pin.checkout(head, "deploy (dashboard only)")
+        if not ok:
+            print(f"  {R}✘{N} could not pin {head[:8]}: {detail} — nothing restarted")
+            return 1, f"could not pin {head[:8]} ({detail}), so nothing restarted"
+        print(f"  {G}✔{N} pinned {head[:8]} in {detail}")
+    mgr = manager or service_manager()
+    started_at = time.time()
+    why: list = []
+    try:
+        up = mgr.restart_viz()
+        if not up:
+            why.append("the dashboard did not come back")
+    except Exception as e:                       # noqa: BLE001
+        up = False
+        why.append(f"restarting the dashboard raised {type(e).__name__}: {e}")
+    up = up and confirm_viz(viz_rev, head, confirm_s=confirm_s, clock=clock,
+                            sleep=sleep, why=why)
+    if up:
+        told = call("/revision", {"sha": head}) or {}
+        if told.get("ok"):
+            check(f"the bot, untouched, now reports {head[:8]}", True)
+            if pin is not None:
+                pin.mark_good(head)
+                print(f"  {G}✔{N} {head[:8]} is now the last known good revision")
+            return 0, ""
+        up = False
+        why.append("the bot would not take it as its revision ("
+                   f"{told.get('error') or 'no answer'})")
+        check("the bot takes the new revision as its own", False, why[-1])
+    if pin is None:
+        return 1, "; ".join(why) or "the dashboard could not be confirmed"
+    failed = "; ".join(why) or "not confirmed"
+    print(f"  {R}✘{N} {head[:8]} did not come up on the dashboard: {failed}")
+    entry = {"start": started_at, "end": None, "cause": failed, "seen_by": "deploy",
+             "revision": head, "rolled_back": None, "service": "dashboard"}
+    if not target:
+        pin.record_outage(entry)
+        return 1, f"{head[:8]} did not come up on the dashboard ({failed}); nothing to roll back to"
+    print(f"  {Y}·{N} rolling back to {target[:8]}, what the bot runs…")
+    ok, detail = pin.checkout(target, f"rollback from {head[:8]} (dashboard only)")
+    back: list = []
+    try:
+        back_up = ok and mgr.restart_viz() and confirm_viz(
+            viz_rev, target, confirm_s=confirm_s, clock=clock, sleep=sleep, why=back)
+    except Exception as e:                       # noqa: BLE001
+        back_up, back = False, [f"restart raised {type(e).__name__}: {e}"]
+    # The bot may have taken `head` before something else failed: put it back.
+    call("/revision", {"sha": target})
+    entry["rolled_back"] = {"from": head, "to": target, "ok": bool(back_up), "at": time.time()}
+    if back_up:
+        entry["end"] = time.time()
+        pin.record_outage(entry)
+        print(f"  {G}✔{N} rolled back: the dashboard runs {target[:8]} again")
+        return 1, (f"{head[:8]} did not come up on the dashboard ({failed}); rolled back "
+                   f"to {target[:8]}, which is answering again")
+    pin.record_outage(entry)
+    reason = detail if not ok else ("; ".join(back) or "it did not come up either")
+    print(f"  {R}✘{N} the rollback to {target[:8]} failed too: {reason}")
+    return 1, (f"{head[:8]} did not come up on the dashboard ({failed}); the rollback to "
+               f"{target[:8]} failed too ({reason}) — the dashboard is down, the bot is not")
 
 
 def roll_back(call, mgr, pin, head: str, target: str, failed: str, *, started_at: float,
@@ -3639,6 +3911,7 @@ def after_turn_run(head: str, thread: str, task: str, max_wait: float, *, call,
     went, let go of the lock. Exit status."""
     me = os.getpid()
     code, why = 1, "it was stopped before finishing (a drain it held was lifted)"
+    info: dict = {}
     try:
         print(f"{WORM} deploy after turn {time.strftime('%Y-%m-%d %H:%M:%S')} pid {me} "
               f"of {head[:8]} for {thread or 'no thread'}")
@@ -3658,13 +3931,14 @@ def after_turn_run(head: str, thread: str, task: str, max_wait: float, *, call,
             code, why = deploy_onto(call, head, now=False, max_wait=max_wait,
                                     manager=manager, clock=clock, sleep=sleep,
                                     confirm_s=confirm_s, ignore=ids, pin=pin,
-                                    before_restart=lambda: still_checked(repo, head, git))
+                                    before_restart=lambda: still_checked(repo, head, git),
+                                    repo=repo, info=info)
     except Exception as e:
         code, why = 1, f"{type(e).__name__}: {e}"
     finally:
         if code == 0:
-            text = (f":rocket: Deployed: the bot is running `{head[:8]}`, the HEAD "
-                    f"this deploy was launched for. Log: `{log_path}`")
+            text = (f":rocket: Deployed `{head[:8]}`, the HEAD this deploy was launched "
+                    f"for: {deployed_how(info)}. Log: `{log_path}`")
         else:
             text = f":x: Deploy of `{head[:8]}` did not complete: {why}. Log: `{log_path}`"
         try:

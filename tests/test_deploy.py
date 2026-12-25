@@ -1002,8 +1002,11 @@ def test_drain_lapses_and_holds_the_runner():
     def idle(_s):
         raise Idle()
     dr = D.Drain()
+    adopted_q = []
     worker = _bot_func("_task_worker", task_store=st,
-                       execute_task=lambda task: ran.append(task["id"]),
+                       execute_task=lambda task, adopt=None: ran.append(
+                           (task["id"], adopt) if adopt else task["id"]),
+                       take_adopted=lambda lane: adopted_q.pop(0) if adopted_q else None,
                        hold_unsupervised=lambda task: False, lane_filter=lambda lane: {},
                        RUNNER_HOLD=R.Hold(), DRAIN=dr, TASK_POLL_S=5,
                        log=logging.getLogger("test"),
@@ -1017,6 +1020,14 @@ def test_drain_lapses_and_holds_the_runner():
     one_pass()
     check("the runner claims nothing while draining",
           not ran and st.get(tid)["state"] == T.QUEUED, f"{ran} {st.get(tid)['state']}")
+    # A run the last process left, taken over: it is already running, so a
+    # drain does not hold it -- and it goes before anything is claimed.
+    adopted_q.append(({"id": "tsk_adopted"}, {"id": "run1"}))
+    one_pass()
+    check("a taken-over run is run while draining, before any claim",
+          ran == [("tsk_adopted", {"id": "run1"})] and st.get(tid)["state"] == T.QUEUED,
+          str(ran))
+    ran.clear()
     # A deploy that died part-way: its drain's time is up, nobody stopped it.
     dr.start(60, now=time.time() - 120)
     one_pass()

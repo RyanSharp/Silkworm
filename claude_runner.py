@@ -129,6 +129,12 @@ class RunHandle:
     background: int = field(default=0)
     #: Why the input was closed, for refusal().
     _closed_why: str = field(default="")
+    #: The run's record in the spool (write_run), when its output goes to a
+    #: file a restarted bot can read: what makes the run adoptable. None for
+    #: a run read from a pipe, which dies with the process reading it.
+    spool: dict | None = field(default=None)
+    #: Taken over from a previous process (run_turn's `adopt`).
+    adopted: bool = field(default=False)
 
     def inject(self, text: str) -> "Injection | None":
         """Write `text` into the running turn as a new user message. None when
@@ -267,6 +273,224 @@ def _unwritten(handle: "RunHandle", err: OSError) -> None:
         log.warning("could not write the prompt to pid %s: %s", handle.proc.pid, err)
 
 
+# --- the spool: runs a restarted bot can take over ------------------------------
+#
+# A run spooled to disk is three files in the spool directory, named by the
+# run's id: `<id>.json`, its record (written once the child exists, removed
+# once its output has been read to the end), and `<id>.out` / `<id>.err`, the
+# child's stdout and stderr. A record still there at startup is a run the
+# previous process never finished reading: the child may still be working, or
+# may have finished while nobody was there -- either way its whole output is
+# in the file, and reading it from the start gives exactly what the previous
+# process would have had (adopt).
+
+#: How often a tail looks for more output once it has caught up.
+TAIL_POLL_S = 0.1
+#: How often an adopted child is checked to still be the run's own process
+#: (its pid could otherwise be handed to something else once it has exited).
+ADOPT_CHECK_S = 10.0
+
+
+def write_run(spool_dir, rec: dict) -> dict:
+    """Write a run's record, readable by this user only: it can carry what
+    the run needs to be taken over, the turn's grant included."""
+    rec = dict(rec)
+    path = Path(spool_dir) / f"{rec['id']}.json"
+    rec["path"] = str(path)
+    tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(rec, f)
+    os.replace(tmp, path)
+    return rec
+
+
+def remove_run(rec: dict) -> None:
+    """Forget a run: its record first, so nothing finds a record whose output
+    has gone, then its output."""
+    for key in ("path", "out", "err"):
+        try:
+            if rec.get(key):
+                os.unlink(rec[key])
+        except FileNotFoundError:
+            pass
+        except OSError:
+            log.warning("could not remove %s", rec.get(key))
+
+
+def sweep_strays(spool_dir, keep=()) -> int:
+    """Remove output files no record names (a bot that died between starting
+    a child and recording it, or a record that was dropped by hand). Only
+    when nothing in this process can be writing them -- at startup, before
+    any turn -- with `keep` any outputs to spare besides those a record names.
+    Returns how many files went."""
+    keep = {str(k) for k in keep}
+    gone = 0
+    try:
+        # A record that cannot be read is left for a person, with its output.
+        named = {p.stem for p in Path(spool_dir).glob("*.json")}
+        paths = list(Path(spool_dir).glob("*.out")) + list(Path(spool_dir).glob("*.err"))
+    except OSError:
+        return 0
+    for path in paths:
+        if str(path) in keep or path.stem in named:
+            continue
+        try:
+            path.unlink()
+            gone += 1
+        except OSError:
+            pass
+    return gone
+
+
+def list_runs(spool_dir) -> list[dict]:
+    """Every run record in the spool, oldest first. An unreadable one is
+    skipped (and left for a person), never a reason to adopt nothing."""
+    out = []
+    try:
+        paths = sorted(Path(spool_dir).glob("*.json"))
+    except OSError:
+        return []
+    for path in paths:
+        try:
+            rec = json.loads(path.read_text())
+        except (OSError, ValueError):
+            log.warning("unreadable run record %s", path)
+            continue
+        if isinstance(rec, dict) and rec.get("id") and rec.get("out"):
+            rec["path"] = str(path)
+            out.append(rec)
+    return sorted(out, key=lambda r: r.get("started") or 0)
+
+
+def _command(pid: int) -> str | None:
+    """The command line of `pid`; "" when it has none (gone), None when ps
+    could not be asked."""
+    try:
+        r = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)],
+                           capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.strip()
+
+
+def run_alive(rec: dict) -> bool:
+    """Whether the run's child is still going: its pid is alive and is still
+    the run's own process -- its session id on its command line -- not a
+    later process the OS gave the number to."""
+    pid = int(rec.get("pid") or 0)
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    except OSError:
+        return False
+    cmd = _command(pid)
+    if cmd is None:
+        return True             # cannot tell: a live pid is taken at its word
+    return bool(cmd) and (not rec.get("session") or rec["session"] in cmd)
+
+
+class AdoptedProc:
+    """Popen's surface, for a child some earlier process started: it can be
+    watched and signalled, never waited on (it is not ours), and its exit
+    status is not known."""
+
+    def __init__(self, rec: dict, clock=time.monotonic):
+        self.rec = rec
+        self.pid = int(rec.get("pid") or 0)
+        self.returncode = None
+        self.stdin = self.stdout = self.stderr = None
+        self._gone = not run_alive(rec)
+        self._clock = clock
+        self._checked = clock()
+
+    def poll(self):
+        if self._gone:
+            return -1
+        try:
+            os.kill(self.pid, 0)
+        except ProcessLookupError:
+            self._gone = True
+        except PermissionError:
+            pass
+        except OSError:
+            self._gone = True
+        if not self._gone and self._clock() - self._checked >= ADOPT_CHECK_S:
+            self._checked = self._clock()
+            self._gone = not run_alive(self.rec)
+        return -1 if self._gone else None
+
+    def wait(self, timeout=None):
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while self.poll() is None:
+            if deadline is not None and time.monotonic() >= deadline:
+                raise subprocess.TimeoutExpired("claude", timeout)
+            time.sleep(TAIL_POLL_S)
+        return -1
+
+
+def _tail(path, alive, sleep: float = TAIL_POLL_S):
+    """The lines of a file still being written, as they are written, until
+    the writer has exited and everything it wrote has been read. A line is
+    handed on only once its newline is there; what the writer left without
+    one at the end is handed on as it stands."""
+    buf = ""
+    with open(path, "r", errors="replace") as f:
+        while True:
+            chunk = f.readline()
+            if chunk:
+                buf += chunk
+                if buf.endswith("\n"):
+                    yield buf
+                    buf = ""
+                continue
+            if not alive():
+                buf += f.read()     # all the writer wrote before it went
+                for line in buf.splitlines(True):
+                    yield line
+                return
+            time.sleep(sleep)
+
+
+def _read_text(path) -> str:
+    try:
+        return Path(path).read_text(errors="replace")
+    except OSError:
+        return ""
+
+
+def _read_run(prompt: str, *, adopt: dict, timeout: int, idle_timeout: int, on_init,
+              on_activity, on_start, on_text, clock, poll) -> TurnResult:
+    """Take over a run a previous process started (run_turn's `adopt`).
+
+    Its output is read from the start of its file, so everything the old
+    reader saw is seen again -- the session's init, every tool call, every
+    result -- and the result is the run's whole answer, exactly once. It
+    takes no message sent in (its input was the old process's pipe, gone
+    with it, so the CLI finishes the turn it is on and ends), and a stop
+    signals its process group as for any run.
+    """
+    proc = AdoptedProc(adopt, clock=clock)
+    handle = RunHandle(proc, interactive=False)
+    handle.spool = adopt
+    handle.adopted = True
+    if not Path(adopt.get("out") or "").exists():
+        remove_run(adopt)
+        handle.ended.set()
+        raise ClaudeError("the run's output file is gone, so it could not be taken over")
+    if on_start:
+        on_start(handle)
+    return _drive(handle, prompt, interactive=False, timeout=timeout,
+                  idle_timeout=idle_timeout, on_init=on_init, on_activity=on_activity,
+                  on_text=on_text, clock=clock, poll=poll, write_prompt=False,
+                  out_path=adopt["out"], err_path=adopt.get("err"))
+
+
 def _write_message(stream, text: str) -> None:
     """One user message, as --input-format stream-json reads it."""
     stream.write(json.dumps({"type": "user",
@@ -354,7 +578,14 @@ def run_turn(
     clock=time.monotonic,  # what "now" is to the deadlines; tests drive it
     poll: float | None = None,  # seconds between watchdog checks; None = derive
     interactive: bool = False,  # keep stdin open: RunHandle.inject works
+    spool_dir=None,     # write the child's output here, adoptable (see below)
+    spool_meta: dict | None = None,  # what the caller needs to take the run over
+    adopt: dict | None = None,  # a spool record: read that run, start nothing
 ) -> TurnResult:
+    if adopt is not None:
+        return _read_run(prompt, adopt=adopt, timeout=timeout, idle_timeout=idle_timeout,
+                         on_init=on_init, on_activity=on_activity, on_start=on_start,
+                         on_text=on_text, clock=clock, poll=poll)
     cmd = [binary, "-p", "--output-format", "stream-json", "--verbose"]
     if interactive:
         # Messages arrive on stdin as JSON lines for as long as it is open,
@@ -381,19 +612,39 @@ def run_turn(
         # would put a second claude on the same session and checkout.
         # The caller may have chosen the name already, to record it before
         # the run starts (recovery.mark_pending).
-        cmd += ["--session-id", new_session_id or str(uuid.uuid4())]
+        new_session_id = new_session_id or str(uuid.uuid4())
+        cmd += ["--session-id", new_session_id]
     if append_system_prompt:
         cmd += ["--append-system-prompt", append_system_prompt]
     cmd += list(extra_args)
 
+    # Spooled: stdout and stderr are files, not pipes. A pipe belongs to the
+    # process reading it, so a restart of the bot left its children writing
+    # into a pipe nobody would ever read again. A file outlives the reader:
+    # the restarted bot finds the run's record (write_run) and reads the same
+    # file on from the start (adopt), and the child never notices.
+    out_path = err_path = None
+    if spool_dir is not None:
+        run_id = uuid.uuid4().hex
+        Path(spool_dir).mkdir(parents=True, exist_ok=True)
+        out_path = Path(spool_dir) / f"{run_id}.out"
+        err_path = Path(spool_dir) / f"{run_id}.err"
     try:
-        proc = subprocess.Popen(
-            cmd,
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, cwd=cwd, env=env,
-            start_new_session=True,  # own process group so stop/timeout kills children too
-        )
+        if out_path is not None:
+            with open(out_path, "wb") as fo, open(err_path, "wb") as fe:
+                proc = subprocess.Popen(
+                    cmd, stdin=subprocess.PIPE, stdout=fo, stderr=fe,
+                    text=True, cwd=cwd, env=env, start_new_session=True)
+        else:
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, cwd=cwd, env=env,
+                start_new_session=True,  # own process group so stop/timeout kills children too
+            )
     except FileNotFoundError:
+        if out_path is not None:            # nothing will ever read these
+            remove_run({"out": str(out_path), "err": str(err_path)})
         # Popen raises the same error whether the binary or the cwd is missing.
         # Blaming the binary unconditionally sends you looking for a PATH
         # problem when the real cause is a working directory that no longer
@@ -403,6 +654,17 @@ def run_turn(
         raise ClaudeError(f"`{binary}` not found — is Claude Code installed and on PATH?")
 
     handle = RunHandle(proc, interactive=interactive)
+    if out_path is not None:
+        try:
+            handle.spool = write_run(spool_dir, {
+                "id": run_id, "pid": proc.pid, "session": session_id or new_session_id,
+                "out": str(out_path), "err": str(err_path), "started": time.time(),
+                "prompt": prompt, "meta": dict(spool_meta or {})})
+        except OSError as e:
+            # No record (a full disk): the run is no worse off than an
+            # unspooled one -- read here, recovered from its transcript if
+            # this bot dies -- so it goes on without being adoptable.
+            log.warning("could not record run %s (%s); it cannot be taken over", run_id, e)
     if interactive:
         # The turn's own prompt goes first: held from before anyone has the
         # handle until it is written, a message injected meanwhile waits for
@@ -416,6 +678,20 @@ def run_turn(
         if interactive:
             handle._io.release()
         raise
+
+    return _drive(handle, prompt, interactive=interactive, timeout=timeout,
+                  idle_timeout=idle_timeout, on_init=on_init, on_activity=on_activity,
+                  on_text=on_text, clock=clock, poll=poll, write_prompt=True,
+                  out_path=out_path, err_path=err_path)
+
+
+def _drive(handle: "RunHandle", prompt: str, *, interactive: bool, timeout: int,
+           idle_timeout: int, on_init, on_activity, on_text, clock, poll,
+           write_prompt: bool, out_path=None, err_path=None) -> TurnResult:
+    """Read a run to its end: the one implementation, for a run this process
+    started (from its pipe, or its spool file) and for one it adopted (from
+    the spool file a previous process left, with nothing to write)."""
+    proc = handle.proc
 
     # A wall-clock cap cannot tell work from a wedge: it kills a legitimate
     # two-hour refactor exactly as readily as a hung process. What distinguishes
@@ -499,7 +775,9 @@ def run_turn(
         if between[0] and not handle.background:
             finish_input("the running turn has answered and is finishing")
     try:
-        if interactive:
+        if not write_prompt:
+            pass                # adopted: the prompt went in long ago
+        elif interactive:
             # The turn's own prompt. stdin stays open: a message written
             # while the run works goes into this turn (claude folds it in at
             # its next step) or, arriving as the answer is being written, a
@@ -517,7 +795,9 @@ def run_turn(
             except OSError as e:
                 _unwritten(handle, e)
 
-        for line in proc.stdout:
+        lines = (proc.stdout if out_path is None
+                 else _tail(out_path, lambda: proc.poll() is None))
+        for line in lines:
             # Any output at all counts as being alive -- including lines we do
             # not parse. The question is whether the process is doing anything,
             # not whether it said something we understand.
@@ -667,7 +947,7 @@ def run_turn(
                 # (2026-12-14: one sat queued ten minutes behind an agent).
                 # The further turn's own result closes it.
 
-        stderr = proc.stderr.read()
+        stderr = proc.stderr.read() if err_path is None else _read_text(err_path)
         proc.wait()
     finally:
         finished.set()
@@ -691,6 +971,11 @@ def run_turn(
             proc.stderr.close()
         except Exception:
             pass
+        # Read to its end (or abandoned, its child stopped above): nobody
+        # will adopt it now. Only once the child is gone -- a record removed
+        # under a live child would leave a restart nothing to take over.
+        if handle.spool and proc.poll() is not None:
+            remove_run(handle.spool)
 
     # Every way out from here: `ok` first, then `ended`, so whoever waits on
     # `ended` reads the outcome (bot.inject_into_turn).

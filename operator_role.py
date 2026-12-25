@@ -454,6 +454,25 @@ class Grants:
         with self._lock:
             self._live.pop(token or "", None)
 
+    def export(self, token: str) -> dict:
+        """The grant `token` names, as a turn's spool record keeps it: the one
+        thing a restart must not forget about a turn it takes over (bot's
+        adopt_runs), or the run's next request on your word is refused."""
+        with self._lock:
+            g = self._live.get(token or "")
+            return {"token": token, **g} if g else {}
+
+    def restore(self, saved: dict) -> str:
+        """Live again, for the run taken over, the grant `export` saved -- the
+        same token, which the run already holds. "" when there is none."""
+        saved = dict(saved or {})
+        token = str(saved.pop("token", "") or "")
+        if not token or not saved.get("key") or not saved.get("task"):
+            return ""
+        with self._lock:
+            self._live[token] = saved
+        return token
+
     def get(self, token: str, key: str, task_id: str) -> dict | None:
         """The live grant `token` names, if it is the turn of `task_id` in
         thread `key` -- both as the request says and as the grant recorded."""

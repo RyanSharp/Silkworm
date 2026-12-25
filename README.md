@@ -60,7 +60,7 @@ Claude Code session**.
 | `!sessions` | List all active thread sessions |
 | `!operator` / `!operator where` | Make this thread the operator's home / say which thread is (see [The operator](#the-operator)) |
 | `!approve <what> <item>` / `!approve` | Let the operator do one held-back thing once / list what is approved |
-| `!deploy` | `silkworm deploy --after-turn`: the full suite, then a restart onto main once nothing is running; the outcome is posted in the thread |
+| `!deploy` | `silkworm deploy --after-turn`: the full suite, then the dashboard alone if only it changed, else a bot restart that takes over running turns; the outcome, and which way it went, is posted in the thread |
 
 ## Prerequisites
 
@@ -104,7 +104,7 @@ Day-to-day management (macOS today; Linux/systemd planned):
 ```sh
 silkworm status      # services, bot, visualizer, hooks, revision — one health check
 silkworm deploy      # promote HEAD without killing work: drain, wait, restart, confirm — or roll back
-silkworm restart     # bounce both services now, killing whatever turn is running
+silkworm restart     # bounce both services now: running turns are taken over, work between them is cut off
 silkworm logs        # tail the bot log
 silkworm uninstall   # remove the services (repo and sessions untouched)
 ```
@@ -117,6 +117,38 @@ checks the bot is back, connected to Slack, and running HEAD. It gives up
 without restarting after `--max-wait` (default 2h); `--now` skips the wait. A
 queued task a restart does interrupt is resumed in its own session and
 checkout when it next runs, rather than started over.
+
+### Deploys that do not wait for turns
+
+Most deploys no longer wait at all; the report says which way it went
+(*dashboard only*, *restarted the bot under N running turns, which it took
+over*, *restarted the bot once nothing was running*).
+
+- **Dashboard-only changes restart only the dashboard.** When every file
+  between the bot's running commit and HEAD is dashboard code — `visualizer.py`,
+  `assets/`, and any module only the dashboard imports (worked out from the
+  imports, `deployscope.py`) — or is tests, docs or `bin/`, deploy restarts
+  `com.silkworm.viz` alone, straight away, with the same suite, boot test,
+  pin, confirmation (`/api/build` names the commit the dashboard runs) and
+  rollback. The bot is never drained or touched; it is told the new commit
+  (`/revision`, which it checks itself) so `silkworm status` stays honest.
+  Anything else — or a diff that cannot be worked out — takes the bot path.
+  So a deploy no longer restarts the bot just to reread `.env` when the bot
+  already runs HEAD: use `silkworm restart` for that (running turns are taken
+  over; a task verifying or landing at that moment is cut off and resumed).
+- **A bot restart takes over the turns that are running.** Claude children
+  write their output to `runs/<id>.out` (gitignored, with a small record
+  beside it), not to a pipe, so they outlive the bot that started them. A new
+  bot finds those records at startup and carries each run on: a conversation
+  turn, a wake-up or a queued task finishes in the same placeholder message,
+  delivers its reply once, closes its task once, and keeps the thread's lock
+  and the project's test lock as the original would have. The drain then only
+  waits (a few seconds) for work it cannot take over — a turn still setting
+  up or finishing, a landing, a release, an ops plan. A run whose record or
+  output is lost falls back to the old recovery below. A message sent to a
+  taken-over turn queues behind it rather than being sent into it.
+- **`!deploy` / `deploy --after-turn`** therefore usually goes out within a
+  minute instead of waiting for a long turn to end.
 
 ### Promotion: what runs is a pinned commit, and a bad one rolls itself back
 
@@ -358,6 +390,11 @@ tell a current description from one the summariser missed.
 A turn runs inside the bot, but Claude runs in its own process group — so
 restarting the bot (a deploy, a crash) leaves the child working with nobody
 reading its output: the reply is lost and the placeholder message stays frozen.
+
+Normally the new bot simply takes the run over (see *Deploys that do not wait
+for turns*): the child's output is in `runs/`, so it reads on from there and
+the turn ends as if nothing happened. What follows is the fallback for a run
+it cannot take over.
 
 Silkworm records a marker on the session before each turn. On the next start it
 walks those markers, waits for any still-running child, and **recovers the reply

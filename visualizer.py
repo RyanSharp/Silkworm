@@ -45,6 +45,7 @@ import models
 import operator_role
 import procs
 import redaction
+import revision
 import slacklinks
 import threadnotes
 import dismissals
@@ -59,6 +60,10 @@ import unread
 #: passes SILKWORM_HOME -- see live.py.
 CODE_DIR = Path(__file__).resolve().parent
 BASE_DIR = Path(os.environ.get("SILKWORM_HOME") or CODE_DIR).expanduser().resolve()
+#: The commit this process booted from, for `silkworm deploy`: a deploy that
+#: restarts only the dashboard confirms it by this (/api/build), as it
+#: confirms the bot by its /status.
+VIZ_REVISION = revision.of(CODE_DIR)
 
 
 #: Read once: it is a kilobyte and never changes while the server runs.
@@ -2850,8 +2855,10 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/build":
             # What the page asks when it comes back to the screen: is the code
             # I am running still the code being served?
-            self._send(200, json.dumps({"build": BUILD}).encode(), "application/json",
-                       {"Cache-Control": "no-store"})
+            self._send(200, json.dumps({"build": BUILD,
+                                        "revision": VIZ_REVISION.get("sha") or "",
+                                        "dirty": bool(VIZ_REVISION.get("dirty"))}).encode(),
+                       "application/json", {"Cache-Control": "no-store"})
         elif url.path == "/api/sessions":
             data = load_sessions()
             self._json(data, sessions_tag(data))

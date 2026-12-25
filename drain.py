@@ -75,7 +75,7 @@ class Drain:
             return self._why if self._until > time.time() else ""
 
 
-def busy(records, landing=(), live=(), releasing=(), plans=()) -> list[dict]:
+def busy(records, landing=(), live=(), releasing=(), plans=(), adoptable=()) -> list[dict]:
     """What a restart right now would kill, as rows for a person to read.
 
     Every task in `running` counts, whatever drives it: a Slack conversation is
@@ -89,6 +89,12 @@ def busy(records, landing=(), live=(), releasing=(), plans=()) -> list[dict]:
     or a tag pushed and the targets after it never run. `releasing` is the set
     of project slugs this process is releasing. `plans`: the operator's plans
     whose entries this process is running for a press on the dashboard.
+
+    `adoptable` is the set of task ids whose run a restart would not kill:
+    in the middle of its run, which writes to a file a restarted bot takes
+    over (bot.adopt_runs). A deploy restarts under those without waiting.
+    Everything else -- a task setting up or finishing (its tests, its review,
+    its reply), a landing, a release, a plan -- still has to end first.
 
     `live` is the set of task ids this process holds a child for. A `running`
     record that is not among them is still reported -- the board says it is
@@ -106,7 +112,8 @@ def busy(records, landing=(), live=(), releasing=(), plans=()) -> list[dict]:
                      # for it, which it waits for, from other work.
                      "thread": r.get("thread") or "",
                      "since": r.get("updated") or 0,
-                     "live": r.get("id") in live})
+                     "live": r.get("id") in live,
+                     "adoptable": r.get("id") in adoptable})
     seen = {row["id"] for row in rows}
     by_id = {r.get("id"): r for r in records}
     for tid in sorted(landing):
@@ -114,11 +121,14 @@ def busy(records, landing=(), live=(), releasing=(), plans=()) -> list[dict]:
             continue
         rows.append({"id": tid, "kind": "landing",
                      "title": ((by_id.get(tid) or {}).get("title") or "")[:80],
-                     "driver": "", "since": 0, "live": True})
+                     "driver": "", "since": 0, "live": True,
+                     "adoptable": False})
     for slug in sorted(releasing):
         rows.append({"id": slug, "kind": "release", "title": f"release of {slug}"[:80],
-                     "driver": "", "since": 0, "live": True})
+                     "driver": "", "since": 0, "live": True,
+                     "adoptable": False})
     for pid in sorted(plans):
         rows.append({"id": pid, "kind": "plan", "title": f"the operator's plan {pid}"[:80],
-                     "driver": "", "since": 0, "live": True})
+                     "driver": "", "since": 0, "live": True,
+                     "adoptable": False})
     return rows

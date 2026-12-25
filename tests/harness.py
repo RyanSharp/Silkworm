@@ -182,6 +182,18 @@ STAND_INS = {
     # The cancel route stops a queued turn waiting out a landing if it has a
     # handle there; a test that started no turn has none.
     "RUNNING_TASKS": lambda: {},
+    # Runs a restarted bot took over from the last one: a test that restarted
+    # nothing is taking over nothing, so no thread, task or run is spoken for.
+    "ADOPTED": lambda: {},
+    "ADOPTING_KEYS": lambda: set(),
+    "ADOPTING_TASKS": lambda: {},
+    "_adopt_lock": lambda: __import__("threading").Lock(),
+    "take_adopted": lambda: (lambda lane: None),
+    "adopt_done": lambda: (lambda key, tid: None),
+    "wait_for_adopted": lambda: (lambda *a, **k: False),
+    # Where turns spool their output so a restarted bot can take them over;
+    # a test that is not about that gets a scratch directory.
+    "RUNS_DIR": lambda: Path(tempfile.mkdtemp()),
 }
 
 
@@ -547,6 +559,10 @@ def _bot_func(name, **namespace):
     # A mock archive answers "these are archived" (a mock is truthy) and the
     # lists then drop everything; nothing archived is the install's state.
     real["archived_projects"] = STAND_INS["archived_projects"]()
+    # Likewise a mock "run taken over from the last bot" is one, so the worker
+    # would run it in place of the queue; nothing was taken over.
+    for n in ("take_adopted", "adopt_done", "wait_for_adopted", "ADOPTED", "ADOPTING_KEYS", "ADOPTING_TASKS", "_adopt_lock"):
+        real[n] = STAND_INS[n]()
     lift(name, ns=mod.__dict__,
          stub=lambda free: real[free] if free in real else MagicMock(name=free))
     return mod.__dict__[name]

@@ -1792,8 +1792,12 @@ def test_viz_page_is_revalidated_by_build():
               code == 200 and "no-cache" in h.get("Cache-Control", "")
               and h.get("X-Silkworm-Build") == V.BUILD, f"{code} {h}")
         code, h, body = get("/api/build")
-        check("/api/build answers the build, never cached",
-              code == 200 and json.loads(body) == {"build": V.BUILD}
+        # ...and the commit this dashboard runs, which a dashboard-only deploy
+        # confirms the restarted one is on (deploy_dashboard).
+        check("/api/build answers the build and revision, never cached",
+              code == 200 and json.loads(body) == {"build": V.BUILD,
+                                                   "revision": V.VIZ_REVISION.get("sha") or "",
+                                                   "dirty": bool(V.VIZ_REVISION.get("dirty"))}
               and h.get("Cache-Control") == "no-store", f"{code} {h} {body[:100]}")
         code, h, _ = get("/api/sessions")
         etag = h.get("ETag")

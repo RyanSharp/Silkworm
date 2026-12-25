@@ -2151,9 +2151,12 @@ def test_unsupervised_work_needs_a_ready_project():
     # The gate sits where the queue starts work, so no door can route around it.
     tree = ast.parse((BASE / "bot.py").read_text())
     worker = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_task_worker")
-    lines = {c.func.id: c.lineno for c in ast.walk(worker)
-             if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
-    check("the runner checks readiness before it runs anything",
+    calls = [c for c in ast.walk(worker) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)]
+    lines = {n: max(c.lineno for c in calls if c.func.id == n)
+             for n in {c.func.id for c in calls}}
+    # The last execute_task runs what the worker claimed. (An earlier one runs
+    # a run a restart took over, which is already running: nothing to hold.)
+    check("the runner checks readiness before it runs anything it claims",
           "hold_unsupervised" in lines and lines["hold_unsupervised"] < lines.get("execute_task", 0))
 
     # Ideation: refused when switched on, skipped when already on, and not
@@ -3732,7 +3735,7 @@ def test_a_failing_checkout_holds_landings_under_one_item():
           and "could not be held" in out["detail"], str(out)[:200])
     src = (BASE / "bot.py").read_text()
     body = src[src.index("def execute_task("):]
-    body = body[:body.index("progress = ProgressMessage(")]
+    body = body[:body.index("progress = (ProgressMessage(")]
     check("a task run again drops its checkout hold, as it drops its base hold",
           "held_checkout=None" in body)
 
@@ -3899,7 +3902,7 @@ def test_held_work_is_never_stranded():
           and not calls3["sent_back"], str(ts3.get(w["id"]).get("held_base")))
     check("and the start-of-run clears a stale mark",
           'task_store.update(tid, held_base=None)' in
-          src[src.index("def execute_task("):src.index("progress = ProgressMessage(app.client, channel, thread_ts)")])
+          src[src.index("def execute_task("):src.index("progress = (ProgressMessage(app.client, channel, thread_ts")])
 
 
 def test_base_renamed_or_untested_releases_the_project():
