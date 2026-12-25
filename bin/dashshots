@@ -650,9 +650,11 @@ def inject_label(viz: Path, label: str, tap_ms: int = 8000) -> None:
 #: opened, a sample exchange is written into its log and the button shown as
 #: in a call -- drawn by the page's own drawTalk. No microphone, no audio, no
 #: request: the simulator can't be tapped, so a real call can't be started.
-#: The words are invented, for the layout only.
+#: The words are invented, for the layout only. #talkshot-muted shows it
+#: muted (the red bar); #talkshot-hold in hold to talk, the button held.
 TALK_SHOT_JS = """(function () {
-  if (location.hash !== "#talkshot") return;
+  const shot = {"#talkshot": "", "#talkshot-muted": "muted", "#talkshot-hold": "hold"}[location.hash];
+  if (shot === undefined) return;
   let tries = 0;
   const t = setInterval(() => {
     if (++tries > 80) return clearInterval(t);
@@ -671,7 +673,14 @@ TALK_SHOT_JS = """(function () {
     // A turn under way, so Stop shows (half-duplex: how you interrupt it).
     talk.turnId = "shot";
     talk.times = "you heard it after 3.1s · heard 0.3s · first words 2.9s · all 6.4s";
-    talk.state = typeof talkSpeakingText === "function" ? talkSpeakingText() : "Speaking — talk over it to interrupt";
+    if (shot === "muted") talk.micOff = true;
+    if (shot === "hold" && typeof talkStore === "function") {
+      talkStore("talkMode", "hold");
+      talk.held = {chunks: [], at: 0, follows: false, tail: -1, timer: 0};
+      talk.turnId = "";
+    }
+    talk.state = shot === "hold" ? "Hearing you — let go to send"
+      : typeof talkSpeakingText === "function" ? talkSpeakingText() : "Speaking — talk over it to interrupt";
     drawTalk();
     document.getElementById("tkorb").classList.add("speaking");
     // With &talkdebug=1: the overlay filled with a sample turn (invented
@@ -1050,6 +1059,10 @@ def views(ex: dict, project: str) -> list[tuple[str, str]]:
         ("talk-call", f"/?thread={quote(ex.get('operator') or ex['thread'])}&talk=1#talkshot"),
         # ...with its debug overlay open (the phone checklist's view).
         ("talk-debug", f"/?thread={quote(ex.get('operator') or ex['thread'])}&talk=1&talkdebug=1#talkshot"),
+        # ...muted (the red bar), held in hold to talk, and its settings open.
+        ("talk-muted", f"/?thread={quote(ex.get('operator') or ex['thread'])}&talk=1#talkshot-muted"),
+        ("talk-hold", f"/?thread={quote(ex.get('operator') or ex['thread'])}&talk=1#talkshot-hold"),
+        ("talk-settings", f"/?thread={quote(ex.get('operator') or ex['thread'])}&talk=1&talkset=1"),
         ("thread-new", f"/?thread={quote(NEW_THREAD)}"),
         ("search", "/?q=" + quote("tailscale")),
         # A task id's first characters: the id match first, then mentions.

@@ -316,7 +316,8 @@ def test_talk_turn_records():
           "mini: first reply audio" in o["lastDrawn"] and "2500 ms" in o["lastDrawn"]
           and "&lt;b&gt;running" in o["lastDrawn"] and "<b>running" not in o["lastDrawn"], o["lastDrawn"][-600:])
     check("counted", o["counts1"] == {"utterances": 1, "heardNothing": 0, "bargeIns": 0, "startsWhileSpeaking": 0,
-                                      "stops": 0, "echoes": 0, "heardWhileSpeaking": 0, "wentOn": 0}, o["counts1"])
+                                      "stops": 0, "echoes": 0, "heardWhileSpeaking": 0, "wentOn": 0,
+                                      "mutes": 0, "autoMutes": 0, "holds": 0, "holdsTooShort": 0}, o["counts1"])
     d = o["duringReply"]
     check("speech while the reply still plays is dropped, not sent, and counted (half-duplex)",
           d["sent"] == 0 and d["counts"]["heardWhileSpeaking"] >= 1 and d["counts"]["utterances"] == 1, d)
@@ -334,7 +335,7 @@ def test_talk_report_sent():
         return
     r = o["report"]
     check("its parts", r["keys"] == sorted(["v", "at", "build", "thread", "thresholds", "route", "env", "rtt",
-                                             "bargeIn", "bleed", "counts", "turns"]), r["keys"])
+                                             "bargeIn", "listening", "bleed", "counts", "turns"]), r["keys"])
     check("every turn, its thread, route and thresholds",
           r["turns"] == 3 and r["thread"] == "D1:1.0" and r["route"] == "playback" and r["thresholdsOn"] == 0.03, r)
     check("sent as JSON", o["reportSent"] == {"json": "application/json", "turns": 3}, o["reportSent"])

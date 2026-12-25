@@ -1,6 +1,6 @@
 # Talk mode on the iPhone: test checklist
 
-About 15 minutes. Do it on the home-screen app, reached over Tailscale, with
+About 20 minutes. Do it on the home-screen app, reached over Tailscale, with
 the debug overlay open. Each step says what to look at in the overlay. When
 you are done, tap **Send report to the mini** and say "done" in the thread.
 `silkworm voice report` then gives the medians.
@@ -149,6 +149,57 @@ The route box sets how the call asks iOS to play sound, from the next
 - [ ] Do the same five on Wi-Fi at home and on mobile data, if you can.
 - [ ] Note **round trip to the mini**.
 
+## 8. Mute, and hold to talk
+
+For talking to people near you without it being sent or stopping a reply.
+In a call, the big bar at the bottom is **Mute** (just talk) or **Hold to
+talk**; **⚙** at the top right chooses which, and the choice is kept on
+this phone. Each press should give a small tick of haptic feedback (iOS 18
+or later; earlier iPhones have none).
+
+**Mute (just talk).**
+
+- [ ] Tap **Mute**. The bar turns red and reads **Muted**; the line above
+      says "Muted — tap Unmute to talk". With debug open, the meter line says
+      "muted by you: not listening".
+- [ ] Talk normally for a few seconds, to someone in the room. Nothing shows
+      as said, and **utterances sent** doesn't go up.
+- [ ] Unmute, ask a question with a long answer, and tap **Mute** while it
+      is thinking. The answer should still play, and play at once. Talk over
+      it: it should play on, and nothing is sent.
+- [ ] When it has finished it should still read **Muted** until you tap the
+      bar again. Then ask something: it should be heard.
+- [ ] Start talking, and tap **Mute** halfway through a sentence. Nothing of
+      that sentence should be sent.
+
+**Mute after each message.** In **⚙**, tick **Mute after each message is
+sent**.
+
+- [ ] Ask a question. When you pause it is sent, the conversation says
+      "(sent — muted; tap Unmute when you're ready)", and the bar turns red.
+      The reply still plays. Tap the bar when you're ready to talk again.
+- [ ] Untick it when you're done (or keep it; note which you prefer).
+
+**Hold to talk.** In **⚙**, choose **Hold to talk**.
+
+- [ ] Talk without touching anything: nothing is heard or sent.
+- [ ] Hold the big bar, ask a question, let go. The bar lights up while held
+      ("Listening… Let go to send"); letting go sends what you said, and the
+      reply plays. Note whether the last word is ever cut off (it keeps
+      150 ms after you let go).
+- [ ] While a reply plays, talk to someone without holding: it plays on.
+      Then hold the bar: the reply stops at once, and what you say replaces
+      it.
+- [ ] Tap the bar quickly: "(too short — hold the button while you talk)",
+      nothing sent.
+- [ ] Hold the bar and slide your thumb off it before letting go. It should
+      still send (or, if iOS cancels the touch, send what was held). Note
+      which.
+- [ ] Close Talk and open it again: still **Hold to talk**.
+
+**Held to talk (too short)** and **muted by you / after a message** in the
+overlay count these, and the report says which mode you used.
+
 ## Then
 
 Tap **Send report to the mini**. Tell me in the thread:
@@ -157,7 +208,8 @@ Tap **Send report to the mini**. Tell me in the thread:
 - any thresholds you changed, and their values;
 - which route you'd keep, and whether that was speaker or earpiece;
 - whether it ever started on its own, and in which step;
-- whether you kept talking over it by voice on, and if so the margin you set.
+- whether you kept talking over it by voice on, and if so the margin you set;
+- whether you'd rather Mute or Hold to talk, and whether a last word was ever cut off.
 
 If it started on its own when no one was talking, and raising **Start
 loudness** didn't fix it without missing your voice, the next step is to

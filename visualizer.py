@@ -3838,6 +3838,43 @@ PAGE = r"""<!doctype html>
                       border-radius: var(--r-pill); border: 0; background: var(--bad); color: var(--on-accent);
                       font-size: var(--fs-lg); font-weight: var(--fw-semi); }
   #talkview .tkstop[hidden] { display: none; }
+  /* Mute, and Hold to talk: the bottom of the column, where the thumb is,
+     while in a call. Muted is red and says so; held, the bar lights up. In
+     a call the round button (End) gets smaller, out of the thumb's way. */
+  #talkview .tkbig { display: block; width: 100%; margin-top: var(--sp-2); border-radius: var(--r-lg);
+                     border: 1px solid var(--line); background: var(--fill-1); color: var(--ink);
+                     min-height: calc(var(--tap, 36px) * 1.75); font-size: var(--fs-xl); font-weight: var(--fw-semi);
+                     user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+                     touch-action: manipulation; }
+  #talkview .tkbig[hidden] { display: none; }
+  #talkview .tkmute.on { background: var(--bad); border-color: var(--bad); color: var(--on-bad); }
+  #talkview .tkhold { min-height: calc(var(--tap, 36px) * 3); touch-action: none; }
+  #talkview .tkhold.on { background: var(--accent); border-color: var(--accent-deep); color: var(--on-accent);
+                         box-shadow: 0 0 0 var(--sp-15) var(--accent-soft); }
+  #talkview .tkbig small { display: block; font-size: var(--fs-sm); font-weight: normal; opacity: .85; }
+  #talkview .tkorb.small { width: calc(var(--sp-8) * 2.25); height: calc(var(--sp-8) * 2.25); font-size: var(--fs-md); }
+  #talkview .tkbig, #talkview .tkset { flex: none; }
+  /* Talk's settings (⚙): how it listens, and muting after each message. */
+  #talkview .tkhead .tksetbtn.on { color: var(--accent); }
+  #talkview .tkset { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--panel);
+                     padding: var(--sp-2) var(--sp-3); margin-bottom: var(--sp-2); font-size: var(--fs-sm); }
+  #talkview .tkset[hidden] { display: none; }
+  #talkview .tkset h4 { margin: 0 0 var(--sp-1); font-size: var(--fs-sm); color: var(--muted); font-weight: var(--fw-semi); }
+  #talkview .tkseg { display: flex; gap: var(--sp-2); }
+  #talkview .tkseg button { flex: 1; min-height: var(--tap, 36px); border-radius: var(--r-pill);
+                            border: 1px solid var(--line); background: var(--fill-1); color: var(--ink);
+                            font-size: var(--fs-sm); }
+  #talkview .tkseg button[aria-checked="true"] { background: var(--accent); border-color: var(--accent-deep);
+                                                 color: var(--on-accent); }
+  #talkview .tkset label { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2);
+                           margin-top: var(--sp-2); min-height: var(--tap, 36px); }
+  #talkview .tkset label input { width: auto; min-width: var(--sp-5); min-height: var(--sp-5); }
+  #talkview .tkset label:has(input:disabled) { opacity: .5; }
+  #talkview .tkset p { margin: var(--sp-1) 0 0; color: var(--quiet); font-size: var(--fs-xs); }
+  /* iOS's switch, clicked for its tick of haptic feedback (talkHaptic): out
+     of sight, and out of the way of taps. */
+  #talkview .tkhaptic { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0;
+                        pointer-events: none; }
   /* The controls keep their size; the log, and the debug overlay, give way. */
   #talkview .tkstate, #talkview .tkstop, #talkview .tkorb, #talkview .tktimes, #talkview .tknote { flex: none; }
   #tkdebug label.tkchk { grid-template-columns: 1fr auto; align-items: center; }
@@ -5703,12 +5740,29 @@ PAGE = r"""<!doctype html>
       <div class="tktitle"><b>Talk</b><span id="tkthread"></span></div>
       <button id="tkdbg" class="tkdbg" onclick="talkDebugToggle()" title="timings, mic level and thresholds"
               aria-label="debug overlay" aria-pressed="false">debug</button>
+      <button id="tksetbtn" class="tksetbtn" onclick="talkSettingsToggle()" title="how Talk listens"
+              aria-label="Talk settings" aria-expanded="false">⚙</button>
+    </div>
+    <div id="tkset" class="tkset" hidden>
+      <h4>How it listens (kept on this phone)</h4>
+      <div class="tkseg" role="radiogroup" aria-label="How it listens">
+        <button id="tkmode-voice" role="radio" aria-checked="true" onclick="talkSetMode('voice')">Just talk</button>
+        <button id="tkmode-hold" role="radio" aria-checked="false" onclick="talkSetMode('hold')">Hold to talk</button>
+      </div>
+      <p id="tkmodehint"></p>
+      <label id="tkautorow"><span>Mute after each message is sent</span>
+        <input type="checkbox" id="tkautomute" onchange="talkSetAutoMute(this.checked)"></label>
     </div>
     <div id="tkdebug" hidden></div>
     <div id="tklog" aria-live="polite" onclick="talkTapScreen(event)"></div>
     <div id="tkstate" class="tkstate"></div>
     <button id="tkstop" class="tkstop" onclick="talkInterrupt()" hidden aria-label="stop the reply">Stop</button>
     <button id="tkorb" class="tkorb" onclick="talkToggle()">Start</button>
+    <button id="tkmute" class="tkbig tkmute" onclick="talkMuteToggle()" hidden aria-pressed="false">Mute</button>
+    <button id="tkhold" class="tkbig tkhold" hidden aria-pressed="false" aria-label="Hold to talk"
+            onpointerdown="talkHoldDown(event)" onpointerup="talkHoldUp(event)" onpointercancel="talkHoldUp(event)" onlostpointercapture="talkHoldUp(event)"
+            onkeydown="talkHoldKey(event, true)" onkeyup="talkHoldKey(event, false)" oncontextmenu="return false">Hold to talk</button>
+    <label id="tkhaptic" class="tkhaptic" aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label>
     <div id="tktimes" class="tktimes"></div>
     <div class="tknote">Speech is turned to text on the mini. What you say and its full reply land in the thread.</div>
   </div>
@@ -7567,6 +7621,19 @@ function talkBargeBlocked(settings) {
   if (s.autoGainControl === false) return "gain control isn't on";
   return "";
 }
+// How the call listens, chosen in Talk's settings (⚙) and kept on this phone:
+// "voice" -- just talk, and a pause sends it (the detector below) -- or
+// "hold" -- the mic is heard only while the big button is held, and letting
+// go sends it. Anything else in storage reads as "voice".
+const TALK_MODES = ["voice", "hold"];
+function talkMode() { const m = talkStore("talkMode"); return TALK_MODES.includes(m) ? m : "voice"; }
+function talkHoldMode() { return talkMode() === "hold"; }
+// Mute after each message is sent (voice mode): you unmute when ready.
+function talkAutoMuteWanted() { return talkStore("talkAutoMute") === "1"; }
+// Hold to talk: a held utterance shorter than this is a stray tap, not sent;
+// one held this long is sent and the rest goes on as its own (TALK_VAD.maxMs).
+// After you let go, this much more is kept: the end of your last word.
+const TALK_HOLD = {minMs: 250, tailMs: 150};
 // The voice-activity detector: push() each frame of the mic (a Float32Array),
 // and whether Silkworm is speaking; it answers "start" when you begin talking,
 // "end" when you have stopped, else null. take() hands over the utterance's
@@ -7738,10 +7805,16 @@ const talk = {open: false, key: "", inCall: false, ctx: null, stream: null, node
               // The debug overlay (talkDebug): each turn as the phone saw it,
               // counts of what the detector did, and the phone's audio setup.
               debug: false, tuneOpen: false, recs: [], counts: talkNewCounts(),
-              env: {}, micAsks: 0, meterAt: 0, rtt: []};
+              env: {}, micAsks: 0, meterAt: 0, rtt: [],
+              // micOff: you muted the mic (talkSetMuted): its frames are
+              // dropped unread -- no detector, nothing sent -- until you
+              // unmute; replies still play. held: hold to talk, the button
+              // down (talkHoldDown): what the mic hears is kept, and sent
+              // when you let go; nothing is heard otherwise in that mode.
+              micOff: false, held: null, setOpen: false, autoMuteAt: null};
 function talkNewCounts() {
   return {utterances: 0, heardNothing: 0, bargeIns: 0, startsWhileSpeaking: 0,
-          stops: 0, echoes: 0, heardWhileSpeaking: 0, wentOn: 0};
+          stops: 0, echoes: 0, heardWhileSpeaking: 0, wentOn: 0, mutes: 0, autoMutes: 0, holds: 0, holdsTooShort: 0};
 }
 function talkIsOpen() { return talk.open; }
 function talkSay(cls, text) {
@@ -7761,13 +7834,17 @@ function drawTalk() {
   const log = document.getElementById("tklog");
   setHTML(log, talk.lines.length ? talk.lines.map(l =>
       `<div class="tk ${l.cls}">${esc(l.text)}</div>`).join("")
-    : `<div class="tkempty">Tap Start, then just talk. Pause and it answers out loud; tap Stop (or anywhere here) to interrupt.</div>`);
+    : `<div class="tkempty">${talkHoldMode()
+        ? "Tap Start, then hold the big button while you talk; let go and it answers out loud. Tap Stop (or anywhere here) to interrupt."
+        : "Tap Start, then just talk. Pause and it answers out loud; tap Stop (or anywhere here) to interrupt. Mute when you're talking to someone else."}</div>`);
   if (log.scrollHeight !== undefined) log.scrollTop = log.scrollHeight;
   const st = document.getElementById("tkstate");
   // "Listening" is set when the last clip is scheduled; until it has played
   // (half-duplex: not listening yet), it says it is speaking.
-  st.textContent = talk.inCall && talkSpeaking() && (!talk.state || talk.state === "Listening")
-    ? talkSpeakingText() : talk.state || (talk.inCall ? "Listening" : "Tap Start to begin a call");
+  // A speaking line is only true while it speaks: once it stops, the idle one.
+  const idle = !talk.state || talk.state === "Listening" || talk.state === talkIdleText() || /^Speaking —/.test(talk.state);
+  st.textContent = talk.inCall && talkSpeaking() && idle
+    ? talkSpeakingText() : talk.inCall && idle ? talkIdleText() : talk.state || (talk.inCall ? talkIdleText() : "Tap Start to begin a call");
   st.classList.toggle("bad", talk.bad);
   const orb = document.getElementById("tkorb");
   const opening = !talk.inCall && !!talk.ctx;
@@ -7776,12 +7853,55 @@ function drawTalk() {
   orb.classList.toggle("incall", talk.inCall);
   orb.classList.toggle("listening", !!(talk.vad && talk.vad.talking));
   orb.classList.toggle("speaking", talkSpeaking());
+  orb.classList.toggle("small", talk.inCall);
   talkDrawStop();
+  talkDrawBig();
+  talkDrawSettings();
   document.getElementById("tktimes").textContent = talk.times;
+}
+// What the call is doing when nothing is: listening, muted, or waiting to be held.
+function talkIdleText() {
+  if (talkHoldMode()) return "Hold the button to talk";
+  return talk.micOff ? "Muted — tap Unmute to talk" : "Listening";
+}
+// The big bar at the bottom, in a call: Mute (just talk) or Hold to talk.
+function talkDrawBig() {
+  const mute = document.getElementById("tkmute"), hold = document.getElementById("tkhold");
+  if (!mute || !hold) return;
+  const hm = talkHoldMode();
+  mute.hidden = !talk.inCall || hm;
+  hold.hidden = !talk.inCall || !hm;
+  mute.classList.toggle("on", !!talk.micOff);
+  mute.setAttribute("aria-pressed", String(!!talk.micOff));
+  setHTML(mute, talk.micOff ? "🔇 Muted<small>Tap to unmute</small>" : "🎙 Mute<small>Nothing is heard while muted</small>");
+  hold.classList.toggle("on", !!talk.held);
+  hold.setAttribute("aria-pressed", String(!!talk.held));
+  setHTML(hold, talk.held ? "🎙 Listening…<small>Let go to send</small>" : "Hold to talk<small>Only heard while held</small>");
+}
+function talkDrawSettings() {
+  const box = document.getElementById("tkset"), btn = document.getElementById("tksetbtn");
+  if (!box) return;
+  box.hidden = !talk.setOpen;
+  if (btn) { btn.classList.toggle("on", talk.setOpen); btn.setAttribute("aria-expanded", String(talk.setOpen)); }
+  const m = talkMode();
+  for (const k of TALK_MODES) {
+    const b = document.getElementById("tkmode-" + k);
+    if (b) b.setAttribute("aria-checked", String(k === m));
+  }
+  const auto = document.getElementById("tkautomute");
+  if (auto) { auto.checked = talkAutoMuteWanted(); auto.disabled = m === "hold"; }
+  const hint = document.getElementById("tkmodehint");
+  if (hint) hint.textContent = m === "hold"
+    ? "The mic is heard only while you hold the big button; letting go sends it. Muting after each message doesn't apply."
+    : "It listens all the time and sends when you pause. Mute (the big button) stops it hearing anything until you tap again.";
 }
 // The Stop button: up while there is a turn to stop -- a reply playing or
 // on its way, or the bot still working on what you said.
-function talkSpeakingText() { return talk.barge ? "Speaking — talk over it or tap Stop" : "Speaking — tap Stop to interrupt"; }
+function talkSpeakingText() {
+  if (talkHoldMode()) return "Speaking — tap Stop, or hold to talk";
+  if (talk.micOff) return "Speaking — you're muted";
+  return talk.barge ? "Speaking — talk over it or tap Stop" : "Speaking — tap Stop to interrupt";
+}
 function talkBusy() { return !!(talk.inCall && (talkSpeaking() || talk.controller || talk.turnId)); }
 function talkDrawStop() {
   const b = document.getElementById("tkstop");
@@ -7822,13 +7942,15 @@ function talkPlaying() { return !!(talk.ctx && talk.ctx.currentTime >= talk.play
 // sound over you), so the mic hears only you: it is never muted then.
 function talkHolding() {
   if (!talk.ctx || !talk.vad) return false;
-  return talk.vad.talking || talk.ctx.currentTime < talk.floorUntil;
+  return talkTalking() || talk.ctx.currentTime < talk.floorUntil;
 }
+// You are talking now: the detector hears you, or the hold button is down.
+function talkTalking() { return !!((talk.vad && talk.vad.talking) || talk.held); }
 // Resolves once you aren't talking: a clip never starts over you (the turn
 // of an utterance cut at maxMs goes on coming as you go on). talkFrame lets
 // them go; a cancel or hang-up does too (their gen check drops them).
 function talkFloorFree() {
-  if (!(talk.vad && talk.vad.talking)) return Promise.resolve();
+  if (!talkTalking()) return Promise.resolve();
   return new Promise(r => talk.floorWait.push(r));
 }
 function talkFloorRelease() { const w = talk.floorWait; talk.floorWait = []; w.forEach(r => r()); }
@@ -8030,13 +8152,18 @@ async function talkSend(wav, info, follows) {
       talkSend(nextWav, nextInfo, true);
     } else if (gen === talk.gen && talk.inCall) {
       // Back to listening once the last clip has played.
-      talk.chain.then(() => { if (gen === talk.gen && talk.inCall && !talk.controller) talkState("Listening"); });
+      talk.chain.then(() => { if (gen === talk.gen && talk.inCall && !talk.controller) talkState(talkIdleText()); });
     }
   }
 }
 // One frame of the microphone, from the worklet.
 function talkFrame(samples) {
   if (!talk.inCall || !talk.vad) return;
+  // Hold to talk: only what the mic hears while the button is down counts.
+  if (talkHoldMode()) { talkHoldFrame(samples); return; }
+  // Muted: the frame is dropped unread -- no detector, nothing kept or sent.
+  if (talk.micOff) { talkFrameDrawn(); return; }
+  if (talk.autoMuteAt !== null && !talk.vad.talking) { talkAutoMuteDue(); if (talk.micOff) { talkFrameDrawn(); return; } }
   // You are talking: nothing sounds over you. (Only a clip of a turn kept
   // across an utterance cut at maxMs can be due now; its words are still
   // shown, its sound stops.)
@@ -8061,6 +8188,8 @@ function talkFrame(samples) {
   if (playing) talkNoteBleed(talk.vad.level);
   if (heard === "start") {
     talk.afterCap = capped;
+    // Going on: no mute after the half before; its own end decides.
+    talk.autoMuteAt = null;
     // When the sound began (the loud run that started it), for talkSpoken.
     const o = talk.vad.opts, run = (playing && talk.barge ? Math.max(o.startFrames, o.bargeFrames) : o.startFrames);
     talk.uttAt = talk.ctx.currentTime - run * TALK_FRAME_MS / 1000;
@@ -8126,9 +8255,171 @@ function talkHeardEnd() {
   }
   talk.lastUtt = {chunks, rate, uttAt, capped: talk.vad.capped};
   talkSend(wav16k(chunks, rate), {utterMs: ms(chunks), startedSpeaking, endMs: talk.vad.opts.endMs, uttAt}, talk.afterCap);
+  // Mute after each message (an utterance cut at maxMs isn't one: you are
+  // still talking). Its reply still plays; you unmute when ready.
+  // It waits for the floor you hold after a pause (holdMs): going on after a
+  // breath is still heard, as ever (talkFrame), and puts it off again.
+  talk.autoMuteAt = talkAutoMuteWanted() && !talk.vad.capped ? talk.floorUntil : null;
+}
+// The mute after a message, due once the floor after it has passed with you quiet.
+function talkAutoMuteDue() {
+  if (talk.autoMuteAt === null || !talk.ctx || talk.ctx.currentTime < talk.autoMuteAt) return;
+  talk.autoMuteAt = null;
+  if (!talkAutoMuteWanted() || talk.micOff || talkHoldMode()) return;
+  talk.counts.autoMutes++;
+  talkSetMuted(true);
+  talkSay("tkn", "(sent — muted; tap Unmute when you're ready)");
+}
+// Mute, or unmute: muted, the mic's frames are dropped unread (talkFrame)
+// until you unmute, across replies; anything half heard is dropped too (you
+// muted to talk to someone else). Replies still play. The floor you held
+// after a pause is given up: you won't go on, so the reply needn't wait.
+function talkSetMuted(on) {
+  on = !!on;
+  if (talk.micOff === on) return;
+  talk.micOff = on;
+  if (talk.vad) talk.vad.reset();
+  if (on) { talk.floorUntil = -Infinity; talk.carry = null; talkFloorRelease(); }
+  talk.autoMuteAt = null;
+  if (talk.state === "Hearing you…") talk.state = talk.controller ? "Thinking…" : talkIdleText();
+  else if (/^Speaking —/.test(talk.state || "")) talk.state = talkSpeakingText();
+  else if (!talk.controller && !talk.turnId && (!talk.state || talk.state === "Listening"
+      || talk.state === "Muted — tap Unmute to talk")) talk.state = talkIdleText();
+  drawTalk();
+}
+function talkMuteToggle() {
+  // (Hold to talk hears nothing unless held: there is nothing to mute.)
+  if (!talk.inCall || talkHoldMode()) return;
+  if (!talk.micOff) talk.counts.mutes++;
+  talkSetMuted(!talk.micOff);
+  talkHaptic();
+}
+// Hold to talk: the button down. A reply playing, or a turn under way, is
+// stopped -- you holding it is you wanting to talk -- and what the mic hears
+// from here is kept (talkHoldFrame) until you let go.
+function talkHoldDown(e) {
+  if (e && e.preventDefault) e.preventDefault();
+  if (!talk.inCall || !talk.ctx || !talkHoldMode()) return;
+  // Pressed again while the last one's tail was still being heard: that one
+  // goes now, and this is a new one. (Still held: a second finger.)
+  if (talk.held) { if (talk.held.tail < 0) return; talkHoldFinish(); }
+  if (e && e.pointerId !== undefined && e.currentTarget && e.currentTarget.setPointerCapture) {
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) { /* not this pointer */ }
+  }
+  if (talkBusy()) {
+    talk.counts.stops++;
+    talkFinish(talk.mark, "talked over");
+    talkStopPlayback();
+    talkCancel();
+  }
+  // You talk now: no deaf tail after a reply, and nothing plays over you.
+  talk.heardUntil = -Infinity;
+  talk.held = {chunks: [], at: talk.ctx.currentTime, follows: false, tail: -1, timer: 0, heldFrames: 0,
+               pointer: e && e.pointerId !== undefined ? e.pointerId : null};
+  talk.counts.holds++;
+  talkState("Hearing you — let go to send");
+  talkHaptic();
+}
+// ...and up: TALK_HOLD.tailMs more of the mic is kept (the end of your last
+// word), then it is sent. A timer finishes it if no more frames come.
+function talkHoldUp(e) {
+  if (e && e.preventDefault) e.preventDefault();
+  const h = talk.held;
+  if (!h || h.tail >= 0) return;
+  // Another finger lifting isn't letting go of this one.
+  if (e && e.pointerId !== undefined && h.pointer !== null && e.pointerId !== h.pointer) return;
+  // How long it was held, the tail not counted (TALK_HOLD.minMs).
+  h.heldFrames = h.chunks.length;
+  h.tail = Math.ceil(TALK_HOLD.tailMs / TALK_FRAME_MS);
+  h.timer = setTimeout(() => { if (talk.held === h) talkHoldFinish(); }, TALK_HOLD.tailMs + 250);
+  talkHaptic();
+  if (h.tail === 0) talkHoldFinish();
+}
+// Space or Enter on the focused button holds it, as a finger does.
+function talkHoldKey(e, down) {
+  if (!e || (e.key !== " " && e.key !== "Enter")) return;
+  e.preventDefault();
+  if (down && !e.repeat) talkHoldDown(); else if (!down) talkHoldUp();
+}
+function talkHoldFrame(samples) {
+  const h = talk.held;
+  if (h) {
+    // Nothing sounds over you while you hold it.
+    if (talk.playing.length) talkStopPlayback();
+    h.chunks.push(samples);
+    if (h.tail > 0 && --h.tail === 0) talkHoldFinish();
+    else if (h.tail < 0 && talk.ctx) {
+      // Held past the bot's limit: this much is sent, and the rest goes on
+      // after it as its own (talkSend's follows), cancelling nothing.
+      const rate = talk.ctx.sampleRate, n = h.chunks.reduce((a, c) => a + c.length, 0);
+      const maxMs = talk.vad ? talk.vad.opts.maxMs : TALK_VAD.maxMs;
+      if (n / rate * 1000 >= maxMs) {
+        const chunks = h.chunks;
+        h.chunks = [];
+        talkSend(wav16k(chunks, rate), {utterMs: Math.round(n / rate * 1000), startedSpeaking: false, endMs: 0,
+                                        uttAt: h.at, held: true}, h.follows);
+        h.follows = true; h.at = talk.ctx.currentTime;
+      }
+    }
+  }
+  talkFrameDrawn();
+}
+// Let go (and its tail heard): what was held goes to the bot -- unless it was
+// too short to be speech, a stray tap.
+function talkHoldFinish() {
+  const h = talk.held;
+  if (!h) return;
+  talk.held = null;
+  if (h.timer) clearTimeout(h.timer);
+  talkFloorRelease();
+  if (!talk.inCall || !talk.ctx) return;
+  const rate = talk.ctx.sampleRate, n = h.chunks.reduce((a, c) => a + c.length, 0);
+  const heldMs = Math.round(n / rate * 1000);
+  // A press, its tail not counted, shorter than minMs is a stray tap.
+  const pressMs = (h.tail >= 0 ? h.heldFrames : h.chunks.length) * (n ? n / h.chunks.length / rate * 1000 : 0);
+  if (!h.follows && pressMs < TALK_HOLD.minMs) {
+    talk.counts.holdsTooShort++;
+    talkSay("tkn", "(too short — hold the button while you talk)");
+    talkState(talkIdleText());
+    return;
+  }
+  if (!n) { talkState(talkIdleText()); return; }
+  talk.lastUtt = null;
+  talkState(talkSpeaking() ? talkSpeakingText() : "Thinking…");
+  talkSend(wav16k(h.chunks, rate), {utterMs: heldMs, startedSpeaking: false, endMs: 0, uttAt: h.at, held: true}, h.follows);
+}
+// A tick of haptic feedback where the phone has one: vibrate() (Android), or
+// on iOS (18 and later) the tick of a switch control, clicked out of sight.
+function talkHaptic() {
+  try { if (navigator.vibrate) { navigator.vibrate(10); return; } } catch (e) { /* not everywhere */ }
+  const sw = document.getElementById("tkhaptic");
+  try { if (sw && sw.click) sw.click(); } catch (e) { /* not everywhere */ }
+}
+function talkSettingsToggle(on) {
+  talk.setOpen = on === undefined ? !talk.setOpen : !!on;
+  drawTalk();
+}
+// The listening mode, kept on this phone; it takes effect at once, even mid-call.
+function talkSetMode(m) {
+  if (!TALK_MODES.includes(m) || m === talkMode() || talk.held) { drawTalk(); return; }
+  talkStore("talkMode", m);
+  if (talk.vad) talk.vad.reset();
+  // Muting is a just-talk thing: hold to talk hears nothing unless held anyway.
+  talk.micOff = false;
+  talk.floorUntil = -Infinity; talk.carry = null;
+  talkFloorRelease();
+  talk.autoMuteAt = null;
+  if (/^Speaking —/.test(talk.state || "")) talk.state = talkSpeakingText();
+  else if (!talk.controller && !talk.turnId) talk.state = talk.inCall ? talkIdleText() : "";
+  talkHaptic();
+  drawTalk();
+}
+function talkSetAutoMute(on) {
+  talkStore("talkAutoMute", on ? "1" : "0");
+  drawTalk();
 }
 function talkFrameDrawn() {
-  if (talk.floorWait.length && !(talk.vad && talk.vad.talking)) talkFloorRelease();
+  if (talk.floorWait.length && !talkTalking()) talkFloorRelease();
   // The overlay's meter, ten times a second at most.
   if (talk.debug && performance.now() - talk.meterAt > 100) { talk.meterAt = performance.now(); drawTalkMeter(); }
   const orb = document.getElementById("tkorb");
@@ -8150,14 +8441,15 @@ function talkBleedStats() {
 // Stop, or a tap on the conversation: the reply stops, the turn is
 // cancelled, and it listens again (after the short tail).
 function talkInterrupt() {
-  if (!talkBusy()) return false;
+  // (Holding to talk already stopped it; a second finger changes nothing.)
+  if (!talkBusy() || talk.held) return false;
   talk.counts.stops++;
   talkFinish(talk.mark, "stopped");
   talkStopPlayback();
   talkCancel();
   if (talk.vad) talk.vad.reset();
-  talkSay("tkn", "(stopped — go ahead)");
-  talkState("Listening");
+  talkSay("tkn", talkHoldMode() ? "(stopped — hold to talk)" : talk.micOff ? "(stopped — you're muted)" : "(stopped — go ahead)");
+  talkState(talkIdleText());
   return true;
 }
 // A tap on the conversation stops a reply that is playing; otherwise (and
@@ -8212,6 +8504,8 @@ async function talkStart() {
     // speech that shares its words be dropped as an echo (talkSpoken).
     talk.heardUntil = -Infinity; talk.floorUntil = -Infinity; talk.bleed = [];
     talk.spokenLog = []; talk.playStart = 0;
+    // A new call starts listening: unmuted, nothing held.
+    talk.micOff = false; talk.held = null; talk.autoMuteAt = null;
     await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([TALK_WORKLET], {type: "text/javascript"})));
     if (talk.ctx !== ctx) { stream.getTracks().forEach(t => t.stop()); return; }   // ended meanwhile
     const frame = Math.round(ctx.sampleRate * TALK_FRAME_MS / 1000);
@@ -8221,7 +8515,7 @@ async function talkStart() {
     talk.vad = makeVad(frame / ctx.sampleRate * 1000, talkVadOpts());
     node.port.onmessage = ({data}) => talkFrame(data);
     talk.inCall = true;
-    talkState("Listening");
+    talkState(talkIdleText());
     if (talk.bargeWhy) talkSay("tkn", `(talking over it is off: ${talk.bargeWhy} on this phone — tap Stop to interrupt)`);
   } catch (e) {
     if (talk.ctx !== ctx) return;                    // ended while it opened: said already
@@ -8233,6 +8527,8 @@ async function talkStart() {
 }
 function talkEnd(why) {
   talk.inCall = false;
+  if (talk.held && talk.held.timer) clearTimeout(talk.held.timer);
+  talk.held = null; talk.micOff = false; talk.autoMuteAt = null;
   talk.floorUntil = -Infinity; talk.carry = null; talk.lastUtt = null;
   talk.barge = false;
   talkStopPlayback();
@@ -8375,7 +8671,8 @@ function drawTalkMeter() {
     if (m) m.style.left = talkMeterPct(v) + "%";
   }
   const val = document.getElementById("tkmeterval");
-  if (val) val.textContent = `level ${level.toFixed(4)} · ` +
+  if (val) val.textContent = talk.inCall && talkHoldMode() ? (talk.held ? "hold to talk: hearing you (held)" : "hold to talk: not listening (not held)")
+    : talk.inCall && talk.micOff ? "muted by you: not listening" : `level ${level.toFixed(4)} · ` +
     (muted ? (speaking ? "not listening: it's speaking" : "not listening: just after it spoke")
       : `start above ${Number.isFinite(need) ? need.toFixed(4) : "— (measuring its own sound)"}` + (speaking ? " (it's speaking)" : "")) +
     (talk.vad && talk.vad.talking ? " · hearing you" : "");
@@ -8404,6 +8701,9 @@ function drawTalkDebug() {
     ["stopped by tap", String(c.stops)],
     ["heard while it spoke (dropped)", String(c.heardWhileSpeaking)],
     ["went on after a pause (ack skipped)", String(c.wentOn || 0)],
+    ["listening mode", talkMode() === "hold" ? "hold to talk" : "just talk" + (talkAutoMuteWanted() ? " (mute after each)" : "")],
+    ["muted by you / after a message", `${c.mutes || 0} / ${c.autoMutes || 0}`],
+    ["held to talk (too short)", `${c.holds || 0} (${c.holdsTooShort || 0})`],
     ["its own voice, dropped by the mini", String(c.echoes)],
     ["mic level while it spoke (median / p90 / max)", (b => b ? `${b.median} / ${b.p90} / ${b.max}` : "—")(talkBleedStats())],
   ];
@@ -8434,6 +8734,7 @@ function talkReport() {
   return {v: 1, at: new Date().toISOString(), build: typeof PAGE_BUILD === "string" ? PAGE_BUILD : "",
     thread: talk.key, thresholds: talkVadOpts(), route: talkRoute(), env: talk.env, rtt: talk.rtt,
     bargeIn: {wanted: talkBargeWanted(), on: talk.barge, blocked: talk.bargeWhy},
+    listening: {mode: talkMode(), autoMute: talkAutoMuteWanted()},
     bleed: talkBleedStats(), counts: Object.assign({}, talk.counts), turns: talk.recs.slice()};
 }
 async function talkReportSend() {
@@ -15615,6 +15916,8 @@ async function openLink(q) {
     // &talkdebug=1: with its debug overlay open (the phone checklist's link).
     if (q.get("talkdebug")) talkStore("talkDebug", "1");
     openTalk(thread);
+    // &talkset=1: with its settings (how it listens) open.
+    if (q.get("talkset")) talkSettingsToggle(true);
   }));
   // &file=<path>: one of the thread's own files (only those), in its sheet.
   if (thread && q.get("file")) whenFilesRead(thread, () => instantly(() => {
