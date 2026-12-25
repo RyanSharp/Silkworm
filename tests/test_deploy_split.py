@@ -208,6 +208,77 @@ def test_a_dashboard_only_deploy_leaves_the_bot_alone_and_rolls_back():
           code == 1 and not pin.checked and not mgr.calls and "does not boot" in why, why)
 
 
+def test_a_rollback_after_two_dashboard_deploys_goes_to_the_second():
+    """After dashboard-only deploys the bot reports the last commit it took,
+    not the one it booted from; a failed deploy after two of them rolls the
+    dashboard back to the second -- not the boot commit, not the first, and
+    not the pin's own last-good record."""
+    cli = _load_cli()
+    print("\ndeploy: two dashboard-only deploys, then a failed third, roll back to the second")
+    booted, first, second, third = "b" * 40, "1" * 40, "2" * 40, "3" * 40
+    state = {"rev": booted}
+    calls = []
+
+    def call(path, payload):
+        calls.append((path, dict(payload)))
+        if path == "/status":
+            return {"online": True, "slack": {"connected": True},
+                    "deploy": {"dashboard_only": True, "adopts": True},
+                    "revision": {"started": state["rev"]}}
+        if path == "/revision":
+            state["rev"] = payload["sha"]
+            return {"ok": True}
+        return {"ok": True}
+    pin, mgr = _Pin(), _Mgr()
+    t = [0.0]
+
+    def deploy(head, serves):
+        calls.clear()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code, why = cli.deploy_onto(
+                call, head, now=False, max_wait=3600, manager=mgr, pin=pin,
+                scope=lambda st, h: {"path": "dashboard", "why": "visualizer.py only"},
+                viz_rev=lambda: {"revision": serves}, info={}, confirm_s=10,
+                clock=lambda: t[0], sleep=lambda s: t.__setitem__(0, t[0] + s))
+        return code, why, out.getvalue()
+
+    code, why, out = deploy(first, first)
+    check("the first dashboard-only deploy succeeds", code == 0 and state["rev"] == first,
+          f"{why}\n{out}")
+    code, why, out = deploy(second, second)
+    check("so does the second, and the bot now reports it", code == 0 and state["rev"] == second,
+          f"{why}\n{out}")
+    pin.checked.clear()
+    calls.clear()
+    mgr.calls.clear()
+
+    def viz_rev():
+        return {"revision": "x" * 40 if pin.checked[-1] == third else pin.checked[-1]}
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code, why = cli.deploy_onto(
+            call, third, now=False, max_wait=3600, manager=mgr, pin=pin,
+            scope=lambda st, h: {"path": "dashboard", "why": "visualizer.py only"},
+            viz_rev=viz_rev, info={}, confirm_s=10,
+            clock=lambda: t[0], sleep=lambda s: t.__setitem__(0, t[0] + s))
+    check("a third that does not come up fails", code == 1
+          and "did not come up on the dashboard" in why, f"{why}\n{out.getvalue()}")
+    check("and the pin goes back to the second, the bot's reported revision",
+          pin.checked == [third, second], pin.checked)
+    check("not to the boot commit, the first, or the pin's last-good record",
+          not {booted, first, pin.last_good()} & set(pin.checked[1:]), pin.checked)
+    told = [c[1]["sha"] for c in calls if c[0] == "/revision"]
+    check("during the third deploy the bot is told the second again, last, and still "
+          "reports it", told and told[-1] == second and state["rev"] == second, calls)
+    check("the rollback is recorded from the third to the second", pin.outages
+          and pin.outages[-1]["rolled_back"]["from"] == third
+          and pin.outages[-1]["rolled_back"]["to"] == second
+          and pin.outages[-1]["rolled_back"]["ok"], pin.outages[-1:])
+    check("only the dashboard was ever restarted", set(mgr.calls) == {"viz"}, mgr.calls)
+    check("the second stays the last known good", pin.marked == [first, second], pin.marked)
+
+
 class _AdoptingBot:
     """The bot's API as a deploy sees it: two running -- one mid-run (a
     restart would not cut it off), one finishing until `finishing_until`."""
