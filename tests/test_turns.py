@@ -3430,6 +3430,7 @@ class _FakeCLI:
         self.reply = "the reply"           # what a turn that goes through says
         self.background = []               # background work it leaves running
         self.during = None                 # called mid-turn: what the model does
+        self.limit = None                  # the (message, "HH:MM") of the last limit hit
 
     def path(self, sid):
         return self.root / f"{sid}.jsonl"
@@ -3471,7 +3472,8 @@ class _FakeCLI:
             self._write(sid, {"type": "assistant", "message": {
                 "model": "<synthetic>", "role": "assistant",
                 "content": [{"type": "text", "text": "You've hit your limit"}]}})
-            raise ClaudeError(_limit_reset()[0])
+            self.limit = _limit_reset()
+            raise ClaudeError(self.limit[0])
         carried = []
         for e in self.entries(sid):
             if e["type"] == "assistant" and e["message"].get("model") != "<synthetic>":
@@ -4078,7 +4080,7 @@ def test_a_conversation_cut_off_mid_turn_by_the_limit_resumes_once():
           str({k: rec[k] for k in ("attempts", "false_starts")}))
     lines = [t for t in bot.slack.lines.values() if t]
     check("the thread says it waits, and until when -- not the raw error",
-          any("usage limit to reset at" in t and _limit_reset()[1] in t for t in lines)
+          cli.limit and any("usage limit to reset at" in t and cli.limit[1] in t for t in lines)
           and not any(t.startswith(":warning:") for t in lines), str(lines))
     shown = webthread.thread_state(bot.tasks.by_thread(key), False)["turns"]
     check("the dashboard's thread shows it, though the queue now holds it",
