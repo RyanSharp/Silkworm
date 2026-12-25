@@ -28,6 +28,9 @@ snapshot = "data/paper_equity.csv"
 # crash_logs = ["data/paper_report.log", "data/paper_trade.log"]
 
 # Supabase backends: project ref, and where the repo keeps supabase/.
+# Optional reserved_migrations = ["0053"]: numbers skipped on purpose, so a gap
+# both main and production skip is a note, not a warning, even when the schema
+# cannot be read.
 [supabase.cadence]
 ref = "glwhwbsyjpqmdajkntrp"
 dir = "supabase"

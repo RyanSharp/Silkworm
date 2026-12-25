@@ -15,7 +15,10 @@ outside it, each a lesson already paid for:
                            against what is on the base branch (Supabase);
                            plus public-schema functions, tables and columns
                            no base-branch migration creates, and gaps in the
-                           base branch's migration numbering.
+                           base branch's migration numbering (a gap
+                           production skips too is only a note once the
+                           schema check finds nothing unrecorded, or when
+                           health.toml lists it in reserved_migrations).
   apps     app-store    -- the App Store version and any open review.
            testflight   -- the latest build's processing state.
   mini     credentials  -- claude's credential, Apple certificates/profiles,
@@ -1012,13 +1015,14 @@ def make_backend_drift(sys: System = SYSTEM, config: dict | None = None):
         ref, sub = cfg.get("ref") or "", (cfg.get("dir") or "supabase").strip("/")
         known: list[str] = []
         try:
-            return _safe(_drift(sys, rec, ref, sub, known), known)
+            return _safe(_drift(sys, rec, ref, sub, known,
+                                reserved_numbers(cfg.get("reserved_migrations"))), known)
         except Unavailable as e:
             return _safe(unknown(str(e)), known)
     return probe
 
 
-def _drift(sys: System, rec, ref, sub, known) -> dict:
+def _drift(sys: System, rec, ref, sub, known, reserved: set[int] = frozenset()) -> dict:
     budget = Budget(sys)
     if not ref:
         return unknown("no Supabase project ref for this project in health.toml")
@@ -1132,9 +1136,14 @@ def _drift(sys: System, rec, ref, sub, known) -> dict:
         else:
             evidence.append(f"function {fn}: v{dep.get('version')} deployed {_iso(at)}, "
                             f"current with {short}")
+    # notes: (headline key, line) for what production has that the base branch
+    # does not account for -- each one warns. info: lines that explain
+    # themselves (a number both sides skip on purpose) and do not.
+    info: list[str] = []
     for slug in sorted(set(by_slug) - set(functions)):
-        notes.append(f"function {slug}: deployed (v{by_slug[slug].get('version')}) but not "
-                     f"on {short}")
+        notes.append((f"function {slug}",
+                      f"function {slug}: deployed (v{by_slug[slug].get('version')}) but not "
+                      f"on {short}"))
 
     if migrations and not applied_v:
         return unknown(f"production has no migration history to compare (the project has "
@@ -1146,20 +1155,34 @@ def _drift(sys: System, rec, ref, sub, known) -> dict:
         drift.append((since, f"migration {migrations[version]}: on {short} since "
                              f"{_iso(since)}, not applied in production", f"mig:{version}"))
     for version in sorted(applied_v - set(migrations)):
-        notes.append(f"migration {version}: applied in production, not on {short}")
+        notes.append((f"migration {version}",
+                      f"migration {version}: applied in production, not on {short}"))
+    unrecorded, schema_clean = _unrecorded(sys, repo, branch, short, label, token, ref, sub,
+                                           mig_files, evidence, budget)
+    notes.extend((line.split(":")[0], line) for line in unrecorded)
     for first, last in numbering_gaps(migrations):
         span = first if first == last else f"{first}–{last}"
-        hist = ("production's history skips them too" if not any(
-            v.isdigit() and first <= v.zfill(len(first)) <= last for v in applied_v)
-            else "production's history has some of them")
-        notes.append(f"migration {span}: {short} skips "
-                     f"{'this number' if first == last else 'these numbers'}; {hist} -- "
-                     "a migration applied by hand may be unrecorded")
-    notes.extend(_unrecorded(sys, repo, branch, short, label, token, ref, sub,
-                             mig_files, evidence, budget))
+        both_skip = not any(v.isdigit() and first <= v.zfill(len(first)) <= last
+                            for v in applied_v)
+        declared = all(n in reserved for n in range(int(first), int(last) + 1))
+        these = "this number" if first == last else "these numbers"
+        if both_skip and (schema_clean or declared):
+            why = ("health.toml reserves " + ("it" if first == last else "them")) \
+                if declared else (f"production's public schema is all created by {short}'s "
+                                  "migrations, so nothing was applied by hand")
+            info.append(f"migration {span}: {short} skips {these}, and production's history "
+                        f"skips {'it' if first == last else 'them'} too; {why}")
+            continue
+        hist = (f"production's history skips {'it' if first == last else 'them'} too"
+                if both_skip else "production's history has some of them")
+        notes.append((f"{short} skips migration {span}",
+                      f"migration {span}: {short} skips {these}; {hist} -- "
+                      "a migration applied by hand may be unrecorded"))
 
     link = f"https://supabase.com/dashboard/project/{ref}"
-    lines = [d[1] for d in sorted(drift)] + notes + evidence
+    lines = [d[1] for d in sorted(drift)] + [n[1] for n in notes] + info + evidence
+    unaccounted = (f"{len(notes)} thing(s) in production {short} does not account for "
+                   f"({notes[0][0]}{' …' if len(notes) > 1 else ''})") if notes else ""
     if drift:
         oldest = min(d[0] for d in drift)
         age = now - oldest
@@ -1167,13 +1190,10 @@ def _drift(sys: System, rec, ref, sub, known) -> dict:
                 f"{_days(age)} ({', '.join(d[2].split(':')[1] for d in sorted(drift)[:3])}"
                 f"{' …' if len(drift) > 3 else ''})")
         status = FAIL if age >= DRIFT_FAIL_D * 86400 else WARN
-        return result(status, what + (f"; {len(notes)} deployed thing(s) not on {short}"
-                                      if notes else ""),
+        return result(status, what + (f"; {unaccounted}" if notes else ""),
                       lines, link, fingerprint=",".join(sorted(d[2] for d in drift)))
     if notes:
-        return result(WARN, f"production runs {len(notes)} thing(s) not on {short} "
-                            f"({notes[0].split(':')[0]}{' …' if len(notes) > 1 else ''})",
-                      lines, link)
+        return result(WARN, unaccounted, lines, link)
     return result(OK, f"{len(functions)} function(s) and {len(migrations)} migration(s) "
                       f"match {short}", lines, link)
 
@@ -1341,11 +1361,25 @@ def numbering_gaps(versions) -> list[tuple[str, str]]:
             for a, b in zip(nums, nums[1:]) if b - a > 1]
 
 
+def reserved_numbers(value) -> set[int]:
+    """The migration numbers a project's health.toml `reserved_migrations`
+    declares skipped on purpose: numbers, or "0053"-style strings. Anything
+    else is ignored -- a typo must not hide a real gap."""
+    out = set()
+    for v in value if isinstance(value, list) else []:
+        if isinstance(v, int) and not isinstance(v, bool):
+            out.add(v)
+        elif isinstance(v, str) and v.strip().isdigit():
+            out.add(int(v.strip()))
+    return out
+
+
 def _unrecorded(sys, repo, branch, short, label, token, ref, sub, mig_files, evidence,
-                budget) -> list[str]:
-    """Notes for production schema no migration on the base branch creates.
-    A failure to read the schema is evidence, not unknown: the rest of the
-    drift check stands without it."""
+                budget) -> tuple[list[str], bool]:
+    """Notes for production schema no migration on the base branch creates,
+    and whether the schema was read and found entirely created by them. A
+    failure to read the schema is evidence, not unknown: the rest of the drift
+    check stands without it (but nothing counts as confirmed clean)."""
     try:
         got = supabase_get(sys, label, token, f"/v1/projects/{ref}/types/typescript"
                                               "?included_schemas=public", budget)
@@ -1357,14 +1391,14 @@ def _unrecorded(sys, repo, branch, short, label, token, ref, sub, mig_files, evi
         sql = _sql_code(_git(sys, repo, "show", *names, budget=budget)) if names else ""
     except Unavailable as e:
         evidence.append(f"production schema not compared with {short}'s migrations: {e}")
-        return []
+        return [], False
     missing = unrecorded_objects(objects, sql)
     counted = (f"{len(objects['tables'])} table(s), {len(objects['views'])} view(s), "
                f"{len(objects['functions'])} function(s)")
     if not missing:
         evidence.append(f"production's public schema ({counted}) is all created by "
                         f"{short}'s migrations")
-        return []
+        return [], True
     # One note per table's columns: six subscription_* columns are one gap.
     cols: dict[str, list[str]] = {}
     for what in missing:
@@ -1376,7 +1410,7 @@ def _unrecorded(sys, repo, branch, short, label, token, ref, sub, mig_files, evi
     out += [f"column{'s' if len(c) > 1 else ''} {t}.{', '.join(c)}: in production, no "
             f"migration on {short} creates {'them' if len(c) > 1 else 'it'}"
             for t, c in cols.items()]
-    return out
+    return out, False
 
 
 def _release_tags(sys: System, repo, branch, budget) -> list:

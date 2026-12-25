@@ -1827,7 +1827,8 @@ def test_probe_backend_drift_finds_production_schema_no_migration_creates():
     r, s = run(repo, (200, premium))
     ev = r["evidence"]
     check("every migration applied, yet production has objects main never creates: warn",
-          r["status"] == H.WARN and "not on main" in r["summary"], r["summary"])
+          r["status"] == H.WARN and "main does not account for" in r["summary"]
+          and "production runs" not in r["summary"], r["summary"])
     for fn in ("apply_subscription", "my_entitlement", "premium_members"):
         check(f"names function {fn}", any(e.startswith(f"function {fn}: in production, no "
                                                        "migration on main creates it")
@@ -1876,11 +1877,68 @@ def test_probe_backend_drift_finds_production_schema_no_migration_creates():
     # A gap production's history fills (recorded but not on main) says so.
     repo = _drift_repo([(now - 20 * day, files)])
     r, _ = run(repo, (200, premium), applied + [{"version": "0025"}])
+    check("a gap only main skips (production recorded 0025): warn",
+          r["status"] == H.WARN, (r["summary"], r["evidence"]))
     check("a gap production's history partly fills says so",
           any(e.startswith("migration 0024–0026: main skips these numbers; production's "
                            "history has some of them") for e in r["evidence"])
           and any(e.startswith("migration 0025: applied in production") for e in r["evidence"]),
           r["evidence"])
+
+    # Both skip the number and the schema check finds nothing unrecorded: a
+    # deliberately skipped number, ok with a note (the Mondays 0053 case).
+    clean = dict(landed)
+    clean.pop(f"{mig}0026_subscription_order.sql")
+    clean[f"{mig}0025_subscription_apply.sql"] += ("create function premium_members(p uuid[]) "
+                                                   "returns void as $$ $$ language sql;\n")
+    repo = _drift_repo([(now - 20 * day, clean)])
+    skip26 = [m for m in full if m["version"] != "0026"]
+    r, _ = run(repo, (200, premium), skip26)
+    check("both skip 0026, schema all created by main's migrations: ok",
+          r["status"] == H.OK and "match main" in r["summary"], (r["summary"], r["evidence"]))
+    check("and the gap is listed as a note, not a warning",
+          any(e.startswith("migration 0026: main skips this number, and production's history "
+                           "skips it too; production's public schema is all created")
+              for e in r["evidence"]), r["evidence"])
+    # Same gap, but production has an object no migration creates: warn, and
+    # the headline names the object, not 'production runs migration 0026'.
+    r, _ = run(repo, (200, _types(tables={"profiles": ["id"]},
+                                  functions=["add_entry", "secret_fn"])), skip26)
+    check("both skip 0026 but production has unrecorded objects: warn on both",
+          r["status"] == H.WARN and "(function secret_fn …)" in r["summary"]
+          and any(e.startswith("migration 0026: main skips this number; production's "
+                               "history skips it too") for e in r["evidence"]),
+          (r["summary"], r["evidence"]))
+    # Only production skips: main's 0026 is not applied -- drift, not a note.
+    r, _ = run(_drift_repo([(now - 20 * day, landed)]), (200, premium), skip26)
+    check("only production skips 0026: warn, 0026 not applied in production",
+          r["status"] in (H.WARN, H.FAIL) and any("0026_subscription_order.sql" in e and "not applied"
+                                        in e for e in r["evidence"]),
+          (r["summary"], r["evidence"]))
+    # Only main skips: production recorded a number main has no file for.
+    r, _ = run(repo, (200, premium), full)
+    check("only main skips 0026: warn, production's 0026 is not on main",
+          r["status"] == H.WARN and "migration 0026" in r["summary"]
+          and any(e.startswith("migration 0026: main skips this number; production's history "
+                               "has some of them") for e in r["evidence"]),
+          (r["summary"], r["evidence"]))
+    # A number health.toml reserves: ok even when the schema cannot be read.
+    cfg_r = {"supabase": {"mondays": dict(cfg["supabase"]["mondays"],
+                                          reserved_migrations=["0026", 99, "x", True])}}
+    rec = {"slug": "mondays", "scope": {"cwd": str(repo)}}
+    s = _probe_sys(home=_supabase_home() / "home", now=now, http={
+        "/functions": (200, json.dumps([_deployed("alpha", 3, now - 19 * day)])),
+        "/database/migrations": (200, json.dumps(skip26))})
+    r = _run_probe(P.make_backend_drift(s, cfg_r), rec)
+    check("a reserved number both sides skip: ok with a note, schema unread or not",
+          r["status"] == H.OK and any(e.startswith("migration 0026: main skips this number, "
+                                                   "and production's history skips it too; "
+                                                   "health.toml reserves it")
+                                      for e in r["evidence"]), (r["summary"], r["evidence"]))
+    check("reserved numbers: ints and digit strings only",
+          P.reserved_numbers(["0026", 99, "x", True, " 7 "]) == {26, 99, 7}
+          and P.reserved_numbers("0026") == set())
+    repo = _drift_repo([(now - 20 * day, files)])
 
     # The schema cannot be read: the rest of the check stands, saying why.
     for label, ans in (("refused", (403, '{"message":"no"}')), ("missing", None),
