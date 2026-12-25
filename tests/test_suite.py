@@ -122,11 +122,14 @@ sys.exit(run.main([]))
 '''
 
 
-def _scratch_run(mode, sig=None):
+def _scratch_run(mode, sig=None, sigint_ignored=False):
     import signal as _signal
     drv = Path(tempfile.mkdtemp()) / "driver.py"
     drv.write_text(_SCRATCH_DRIVER)
-    p = subprocess.Popen([sys.executable, str(drv), str(TESTS), mode],
+    # sigint_ignored: start the run the way a shell's `cmd &` does, with
+    # SIGINT already SIG_IGN -- Python then installs no Ctrl-C handler of its own.
+    pre = (lambda: _signal.signal(_signal.SIGINT, _signal.SIG_IGN)) if sigint_ignored else None
+    p = subprocess.Popen([sys.executable, str(drv), str(TESTS), mode], preexec_fn=pre,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     lines = []
     if sig is not None:
@@ -155,13 +158,16 @@ def _scratch_run(mode, sig=None):
 
 def test_the_run_removes_its_scratch_however_it_ends():
     import signal as _signal
-    print("\nthe run's temp root is gone afterwards: pass, failure, exception, exit, SIGTERM, Ctrl-C")
+    print("\nthe run's temp root is gone afterwards: pass, failure, exception, exit, SIGTERM, Ctrl-C,"
+          " and Ctrl-C to a run started in the background (SIGINT inherited as ignored)")
     outer = Path(tempfile.gettempdir()).resolve()
-    cases = [("pass", None, 0), ("fail", None, 1), ("raise", None, 1), ("exit", None, 1),
-             ("wait", _signal.SIGTERM, None), ("wait", _signal.SIGINT, None)]
-    for mode, sig, want_rc in cases:
+    cases = [("pass", None, 0, False), ("fail", None, 1, False), ("raise", None, 1, False),
+             ("exit", None, 1, False), ("wait", _signal.SIGTERM, None, False),
+             ("wait", _signal.SIGINT, None, False), ("wait", _signal.SIGINT, None, True)]
+    for mode, sig, want_rc, bg in cases:
         what = mode if sig is None else _signal.Signals(sig).name
-        rc, seen, out = _scratch_run(mode, sig)
+        what += " (SIGINT inherited ignored)" if bg else ""
+        rc, seen, out = _scratch_run(mode, sig, sigint_ignored=bg)
         root = seen.get("ROOT", "")
         check(f"{what}: the test ran inside a fresh root", bool(root) and Path(root) != outer
               and Path(root).name.startswith("silkworm-tests-"), out[-600:])
@@ -178,6 +184,8 @@ def test_the_run_removes_its_scratch_however_it_ends():
             check(f"{what}: exits {want_rc}", rc == want_rc, f"rc={rc}\n{out[-600:]}")
         else:
             check(f"{what}: a signalled run does not exit green", rc != 0, f"rc={rc}")
+            # it ended on the signal, not on a SIGKILL after the driver's 60s sleep
+            check(f"{what}: the run stopped on the signal itself", rc != -9, f"rc={rc}\n{out[-600:]}")
 
 
 def test_a_killed_runs_root_is_removed_by_the_next():

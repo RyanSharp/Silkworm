@@ -93,6 +93,15 @@ def scratch_root():
             saved_sig[s] = signal.signal(s, interrupted)
         except (ValueError, OSError):          # not the main thread
             pass
+    # Ctrl-C too, explicitly. A process started with SIGINT ignored -- any
+    # shell's `cmd &` background job does that, and so did the parallel and
+    # full-suite runs -- inherits SIG_IGN, and Python then never installs its
+    # KeyboardInterrupt handler: a Ctrl-C was silently dropped, the run carried
+    # on until something SIGKILLed it, and the root stayed behind.
+    try:
+        saved_sig[signal.SIGINT] = signal.signal(signal.SIGINT, signal.default_int_handler)
+    except (ValueError, OSError):
+        pass
     os.environ["TMPDIR"] = str(root)
     tempfile.tempdir = str(root)
     try:
