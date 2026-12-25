@@ -2072,7 +2072,11 @@ def test_stats_read_incrementally():
     print("\n/api/stats reads each transcript once, then only what is appended")
     d, proj, sessions = _viz_fixture()
     saved = (V.SESSIONS_FILE, V.PROJECTS_DIR, V.INDEX_RECHECK_S, V._complete_lines)
-    today = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 60))
+    # A minute ago, but never before local midnight: load_stats buckets by
+    # local date, so "now - 60s" in the first minute of a day was yesterday.
+    now = time.time()
+    midnight = time.mktime(time.localtime(now)[:3] + (0, 0, 0, 0, 0, -1))
+    today = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(max(now - 60, midnight)))
     u = lambda c, i, o: {"cache_read_input_tokens": c, "input_tokens": i,
                          "cache_creation_input_tokens": 0, "output_tokens": o}
     try:
