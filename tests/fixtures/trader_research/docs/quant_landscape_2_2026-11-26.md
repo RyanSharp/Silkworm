@@ -16,9 +16,9 @@ and `docs/`.
   makes `silkworm/tsk_4649467490` redundant.
 
 ```bash
-/Users/ryansharp/workspace/trader/.venv/bin/python3 -m venv /tmp/qvenv
+/path/to/trader/.venv/bin/python3 -m venv /tmp/qvenv
 /tmp/qvenv/bin/pip install numpy pandas pyarrow scipy scikit-learn python-dotenv aiosqlite httpx yfinance
-D=/Users/ryansharp/workspace/trader/data
+D=/path/to/trader/data
 PYTHONPATH=. /tmp/qvenv/bin/python scripts/quant_landscape_panel.py --data $D       # ~45 s
 PYTHONPATH=. /tmp/qvenv/bin/python scripts/quant_landscape2_features.py --data $D   # ~15 s
 PYTHONPATH=. /tmp/qvenv/bin/python scripts/quant_landscape2_study.py --data $D      # ~90 s

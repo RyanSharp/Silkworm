@@ -11,7 +11,7 @@ config, data store or launchd edits). The prototypes read the store and write on
 - Every monthly series and statistic: `docs/quant_landscape_2026-11-17.json`
 
 ```bash
-/Users/ryansharp/workspace/trader/.venv/bin/python3 -m venv /tmp/qvenv
+/path/to/trader/.venv/bin/python3 -m venv /tmp/qvenv
 /tmp/qvenv/bin/pip install numpy pandas pyarrow scipy scikit-learn python-dotenv aiosqlite httpx yfinance
 PYTHONPATH=. /tmp/qvenv/bin/python scripts/quant_landscape_panel.py --data /path/to/trader/data
 PYTHONPATH=. /tmp/qvenv/bin/python scripts/quant_landscape_study.py --data /path/to/trader/data
