@@ -101,7 +101,7 @@ import threading
 import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
 
@@ -775,6 +775,7 @@ def start_dashboard(source: Path, home: Path, tmp: Path, bot_port: int, port: in
     if mocks_src.is_dir():
         shutil.copytree(mocks_src, tmp / "mocks")
     own_turn(tmp / "sessions.json")
+    seed_publishing(source, tmp, home)
     seed_events(tmp)
     seed_seen(home, tmp)
     (tmp / ".env").write_text(f"APPROVAL_PORT={bot_port}\n")
@@ -1060,6 +1061,52 @@ def pick_examples(base: str, project: str) -> dict:
     return out
 
 
+#: The Calendar's data: Fathom 1.0.2's real review (pubevents' replay fixture).
+PUBLISHING_FIXTURE = Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "fathom_1_0_2_history.json"
+#: The fixture's release week, as the Calendar's ?week= from today.
+PUBLISHING_WEEK = None
+
+SEED_PUBLISHING = r"""
+import copy, json, sys
+from datetime import datetime
+sys.path.insert(0, ".")
+import pubevents
+hist = json.load(open(sys.argv[1]))
+class F:
+    def __init__(self, r): self.r = r
+    def versions(self, app): return copy.deepcopy(self.r["versions"])
+    def whats_new(self, vid): return hist["whats_new"].get(vid, "")
+src = [{"source": "app_store", "project": hist["project"], "app_id": hist["app_id"]}]
+cfg = pubevents.load_config()
+for r in hist["readings"]:
+    st = pubevents.Store()
+    pubevents.poll(st, src, cfg, datetime.fromisoformat(r["at"].replace("Z", "+00:00")).timestamp(), F(r))
+    st.save()
+"""
+
+
+def seed_publishing(source: Path, tmp: Path, home: Path) -> None:
+    """publishing.toml and the campaign templates, and state replayed from
+    the fixture -- a copy's own, never the install's publishing/*.json."""
+    global PUBLISHING_WEEK
+    if (source / "publishing.toml").exists():
+        shutil.copy2(source / "publishing.toml", tmp / "publishing.toml")
+    if (source / "publishing" / "campaigns").is_dir():
+        shutil.copytree(source / "publishing" / "campaigns", tmp / "publishing" / "campaigns")
+    if not (tmp / "pubevents.py").exists() or not PUBLISHING_FIXTURE.exists():
+        return
+    py = home / ".venv" / "bin" / "python"
+    r = subprocess.run([str(py if py.exists() else sys.executable), "-c", SEED_PUBLISHING,
+                        str(PUBLISHING_FIXTURE)], cwd=tmp, capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        print(f"dashshots: seeding the Calendar failed: {r.stderr.strip()[-300:]}", file=sys.stderr)
+        return
+    live = json.loads(PUBLISHING_FIXTURE.read_text())["readings"][-1]["at"][:10]
+    d = datetime.fromisoformat(live).date()
+    today = datetime.now().date()
+    PUBLISHING_WEEK = ((d - timedelta(days=d.weekday())) - (today - timedelta(days=today.weekday()))).days // 7
+
+
 def views(ex: dict, project: str) -> list[tuple[str, str]]:
     p = quote(project)
     return [
@@ -1188,6 +1235,11 @@ def views(ex: dict, project: str) -> list[tuple[str, str]]:
         ("light-trader-settings", "/?view=trader&tab=settings&theme=light"),
         # The Playground (mocks.py): the list, a mock running, its comments,
         # and a 1280 mock on a phone / a 375 one on a laptop.
+        # The Calendar (pubevents.py): the week Fathom 1.0.2 went live, from
+        # its replayed review, and this week's (empty) slots.
+        ("calendar", f"/?view=calendar&week={PUBLISHING_WEEK if PUBLISHING_WEEK is not None else 0}"),
+        ("calendar-now", "/?view=calendar"),
+        ("light-calendar", f"/?view=calendar&week={PUBLISHING_WEEK if PUBLISHING_WEEK is not None else 0}&theme=light"),
         ("playground", "/?view=playground"),
         *([("mock", f"/?view=playground&mock={quote(ex['mock'])}"),
            ("mock-comments", f"/?view=playground&mock={quote(ex['mock'])}&comments=1"),

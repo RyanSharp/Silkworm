@@ -56,6 +56,7 @@ import health
 import health_probes  # noqa: F401 - registers the project-specific probes
 import monitor
 import netstate
+import pubevents
 import home
 import ideation
 import discard
@@ -10187,6 +10188,30 @@ def _health_scheduler() -> None:
         time.sleep(300)
 
 
+#: Publishing events (pubevents.py, docs/publishing-v2.md §2.4): the App
+#: Store, TestFlight, !release tags and announce: lines read into release
+#: campaigns. Local records only -- nothing is posted or pushed. "off" stops it.
+PUBLISHING_EVENTS = os.environ.get("PUBLISHING_EVENTS", "on").strip()
+
+
+def _publishing_events() -> None:
+    """Poll the event sources: every 15 minutes while a version is in review
+    or approved, otherwise hourly. The sources keep what they last saw on
+    disk, so a restart re-reads and emits nothing it already did."""
+    if not pubevents.enabled(PUBLISHING_EVENTS):
+        log.info("publishing events: off (PUBLISHING_EVENTS=%s)", PUBLISHING_EVENTS)
+        return
+    time.sleep(180)            # after startup recovery and the first health beat
+    while True:
+        wait = pubevents.SLOW_S
+        try:
+            got = pubevents.run_once(project_store.all(include_archived=False))
+            wait = pubevents.FAST_S if got["busy"] else pubevents.SLOW_S
+        except Exception:
+            log.exception("publishing events: the poll failed")
+        time.sleep(wait)
+
+
 def operator_tell(text: str) -> None:
     """A line in the operator's thread (where incidents are reported), else
     nowhere: the item's own announcement and push have already gone out."""
@@ -11840,6 +11865,8 @@ if __name__ == "__main__":
                   forever=OPERATOR_SWEEP_AT.lower() not in digest.OFF)
     daemons.start(_harvester, "harvester", forever=HARVEST_INTERVAL_H > 0)
     daemons.start(_health_scheduler, "health", forever=health_enabled())
+    daemons.start(_publishing_events, "pubevents",
+                  forever=pubevents.enabled(PUBLISHING_EVENTS))
     daemons.start(_health_monitor, "monitor",
                   forever=HEALTH is not None and not monitor.parse_off(HEALTH_MONITOR))
     log.info("workspace=%s approval_mode=%s allowlist=%s channel_dirs=%d",

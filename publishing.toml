@@ -1,0 +1,46 @@
+# Publishing: accounts, their weekly slots, and which apps feed campaigns.
+# docs/publishing-v2.md §2.1. State lives beside the templates, in
+# publishing/*.json (git-ignored); templates in publishing/campaigns/.
+#
+# A slot is a promise of *something* if a draft is approved for it, never a
+# commitment to post. Nothing here posts: until v1's poster and approvals
+# exist, the Calendar view shows where beats would land and nothing more.
+# Trader is never an app here, nor an event source (pubevents.NEVER).
+
+timezone  = "America/Los_Angeles"
+min_gap_h = 4
+# Quiet days: "MM-DD" every year, or a full "YYYY-MM-DD".
+skip = ["12-24", "12-25", "12-26"]
+
+# Apps whose App Store / TestFlight / releases / announce: events are read.
+# Also limits the sources to these (apps not listed are not polled).
+[apps.fathom]
+release_campaign = "release"
+# A public TestFlight link turns build_valid into a draft. Off: empty.
+testflight_link  = ""
+
+[apps.mondays]
+release_campaign = "release"
+testflight_link  = ""
+
+# Accounts. `connected` stays false until v1's owner setup connects them.
+[accounts.fathom-shorts]
+name      = "Fathom · YouTube Shorts"
+platform  = "youtube"
+apps      = ["fathom"]
+slots     = ["Tue 17:00", "Thu 17:00", "Sat 17:00"]
+connected = false
+
+[accounts.fathom-bluesky]
+name      = "Fathom · Bluesky"
+platform  = "bluesky"
+apps      = ["fathom"]
+slots     = ["Mon 12:00", "Wed 12:00", "Fri 12:00"]
+connected = false
+
+[accounts.studio-bluesky]
+name      = "stryin · Bluesky"
+platform  = "bluesky"
+apps      = ["fathom", "mondays"]
+slots     = ["Tue 10:00", "Thu 10:00"]
+connected = false

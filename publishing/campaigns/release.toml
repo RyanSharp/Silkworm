@@ -1,0 +1,35 @@
+# The release campaign (docs/publishing-v2.md §2.2): beats anchored to the
+# version going live, not to dates. If App Review takes nine days instead of
+# two, every beat after the event moves with it.
+#
+# A beat before the event (negative offset) is drafted when the version is
+# submitted and held until Apple approves it, so nothing teases a version
+# Apple then rejects. A rejected or withdrawn version cancels every beat not
+# yet published. A version that goes live before an approval was seen cancels
+# a still-held teaser: the announcement covers it.
+name  = "release"
+about = "a new version of an app: teaser, announcement, what's new, a tip"
+
+[[beat]]
+name = "teaser"
+at   = "event-3d"
+type = "clip"
+note = "teaser: the new thing in motion"
+
+[[beat]]
+name = "announcement"
+at   = "event"
+type = "announcement"
+note = "it's live, with store link"
+
+[[beat]]
+name = "whats-new"
+at   = "event+2d"
+type = "carousel"
+note = "what's new, one slide per change"
+
+[[beat]]
+name = "tip"
+at   = "event+7d"
+type = "clip"
+note = "a tip using the new feature"

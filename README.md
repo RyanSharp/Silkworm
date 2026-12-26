@@ -1155,6 +1155,38 @@ its CLI (`BambuStudio --export-3mf`, `--slice 1` with the stock X1C
 profiles) loads the Bailey chair's and the foot-pad coupon's `.3mf` and
 slices them.
 
+## Publishing: release events and the Calendar
+
+Phase 2 of the publishing design (docs/publishing-v2.md §2.1, §2.2, §2.4 —
+the design doc lives on the research branch `silkworm/tsk_0d14eb7fc2`).
+`pubevents.py` turns what Silkworm already reads into event records and
+release campaigns. **Nothing is posted, pushed or put on Needs you**: the
+beats are draft stubs for the content, approval and posting steps that later
+phases build.
+
+- **Sources**, polled by the bot's `pubevents` thread every 15 minutes while
+  a version is in review or approved, otherwise hourly (`PUBLISHING_EVENTS=off`
+  stops it): App Store versions (`submitted`, `approved`, `version_live`,
+  `rejected` — Apple's rejection or a version pulled from review), the newest
+  TestFlight builds (`build_valid`), `!release` tags (`release_shipped`,
+  recorded only) and `announce: <talking point>` lines in commits on the base
+  branch (held for the next release's what's-new carousel; merged is not
+  shipped). Trader is never a source.
+- **Campaigns**: `publishing/campaigns/release.toml`. Beats are anchored to
+  the version going live. A beat before it (the teaser) is drafted at
+  submission and held until Apple approves; a rejection or withdrawal cancels
+  every unpublished beat; a resubmission opens round 2.
+- **Accounts and slots**: `publishing.toml` (weekly slots per account, skip
+  days, minimum gap). The dashboard's **Calendar** (sidebar, or More on a
+  phone; `?view=calendar&week=<n>`) shows each account's week with the beats
+  in the first free slot at or after their time, plus held and cancelled
+  beats, campaigns and the latest events. It reads only.
+- **State**: `publishing/events.json` (what each source last saw, and the
+  events) and `publishing/stories.json` (campaigns, beats, talking points),
+  both git-ignored. The first reading of a source is a baseline and emits
+  nothing; after that an event fires only on a change, so a restart never
+  re-emits, and the router skips any event it already applied.
+
 ## Watching something over time
 
 Ask for "keep an eye on the deploy and tell me when it's done" and Silkworm

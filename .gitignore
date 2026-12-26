@@ -40,3 +40,5 @@ dismissed.json
 runs/
 # The ML console's named presets (trader_ml.py).
 ml_presets.json
+# Publishing state (pubevents.py); the campaign templates beside it are tracked.
+publishing/*.json

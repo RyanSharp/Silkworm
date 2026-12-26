@@ -1,0 +1,261 @@
+{
+ "about": "Fathom (app 6818993851) App Store versions as read between 2026-12-08 and 2026-12-10, reconstructed from recorded readings: each reading's 1.0.1 / 1.0.2 states are what an asc.mjs GET printed at that moment in the Fathom review-watch transcripts (times UTC); ids, version strings and createdDate are from the live records read 2026-12-26; IN_REVIEW was never caught by those daily checks, so it is absent here too. What's New is 1.0.2's en-US text as read 2026-12-26.",
+ "app_id": "6818993851",
+ "project": "fathom",
+ "whats_new": {
+  "eb1442b9-7069-4d3c-902a-98202dff3e90": "Watching an ad to double your coins now always pays out. Previously, on some devices, the bonus could be lost if the ad was slow to start."
+ },
+ "readings": [
+  {
+   "at": "2026-12-08T17:06:13Z",
+   "source": "1.0.1 approved, waiting for its release",
+   "versions": [
+    {
+     "type": "appStoreVersions",
+     "id": "2f89baf6-3d77-4b7d-bd9e-14024203928e",
+     "attributes": {
+      "platform": "IOS",
+      "versionString": "1.0.1",
+      "appStoreState": "PENDING_DEVELOPER_RELEASE",
+      "appVersionState": "PENDING_DEVELOPER_RELEASE",
+      "createdDate": "2026-12-07T11:30:32-08:00"
+     }
+    },
+    {
+     "type": "appStoreVersions",
+     "id": "da170c85-7aa4-47f0-90d7-bf081c76746e",
+     "attributes": {
+      "platform": "IOS",
+      "versionString": "1.0",
+      "appStoreState": "READY_FOR_SALE",
+      "appVersionState": "READY_FOR_DISTRIBUTION",
+      "createdDate": "2026-10-04T03:51:53-07:00"
+     }
+    }
+   ]
+  },
+  {
+   "at": "2026-12-08T20:07:32Z",
+   "source": "unchanged",
+   "versions": [
+    {
+     "type": "appStoreVersions",
+     "id": "2f89baf6-3d77-4b7d-bd9e-14024203928e",
+     "attributes": {
+      "platform": "IOS",
+      "versionString": "1.0.1",
+      "appStoreState": "PENDING_DEVELOPER_RELEASE",
+      "appVersionState": "PENDING_DEVELOPER_RELEASE",
+      "createdDate": "2026-12-07T11:30:32-08:00"
+     }
+    },
+    {
+     "type": "appStoreVersions",
+     "id": "da170c85-7aa4-47f0-90d7-bf081c76746e",
+     "attributes": {
+      "platform": "IOS",
+      "versionString": "1.0",
+      "appStoreState": "READY_FOR_SALE",
+      "appVersionState": "READY_FOR_DISTRIBUTION",
+      "createdDate": "2026-10-04T03:51:53-07:00"
+     }
+    }
+   ]
+  },
+  {
+   "at": "2026-12-08T20:21:30Z",
+   "source": "1.0.1 released (release request 20:19); 1.0.2 version created 20:21:13",
+   "versions": [
+    {
+     "type": "appStoreVersions",
+     "id": "eb1442b9-7069-4d3c-902a-98202dff3e90",
+     "attributes": {
+      "platform": "IOS",
+      "versionString": "1.0.2",
+      "appStoreState": "PREPARE_FOR_SUBMISSION",
+      "appVersionState": "PREPARE_FOR_SUBMISSION",
+      "createdDate": "2026-12-08T12:21:13-08:00"
+     }
+    },
+    {
+     "type": "appStoreVersions",
+     "id": "2f89baf6-3d77-4b7d-bd9e-14024203928e",
+     "attributes": {
+      "platform": "IOS",
+      "versionString": "1.0.1",
+      "appStoreState": "READY_FOR_SALE",
+      "appVersionState": "READY_FOR_DISTRIBUTION",
+      "createdDate": "2026-12-07T11:30:32-08:00"
+     }
+    },
+    {
+     "type": "appStoreVersions",
+     "id": "da170c85-7aa4-47f0-90d7-bf081c76746e",
+     "attributes": {
+      "platform": "IOS",
+      "versionString": "1.0",
+      "appStoreState": "READY_FOR_SALE",
+      "appVersionState": "READY_FOR_DISTRIBUTION",
+      "createdDate": "2026-10-04T03:51:53-07:00"
+     }
+    }
+   ]
+  },
+  {
+   "at": "2026-12-08T20:22:01Z",
+   "source": "1.0.2 submitted",
+   "versions": [
+    {
+     "type": "appStoreVersions",
+     "id": "eb1442b9-7069-4d3c-902a-98202dff3e90",
+     "attributes": {
+      "platform": "IOS",
+      "versionString": "1.0.2",
+      "appStoreState": "WAITING_FOR_REVIEW",
+      "appVersionState": "WAITING_FOR_REVIEW",
+      "createdDate": "2026-12-08T12:21:13-08:00"
+     }
+    },
+    {
+     "type": "appStoreVersions",
+     "id": "2f89baf6-3d77-4b7d-bd9e-14024203928e",
+     "attributes": {
+      "platform": "IOS",
+      "versionString": "1.0.1",
+      "appStoreState": "READY_FOR_SALE",
+      "appVersionState": "READY_FOR_DISTRIBUTION",
+      "createdDate": "2026-12-07T11:30:32-08:00"
+     }
+    },
+    {
+     "type": "appStoreVersions",
+     "id": "da170c85-7aa4-47f0-90d7-bf081c76746e",
+     "attributes": {
+      "platform": "IOS",
+      "versionString": "1.0",
+      "appStoreState": "READY_FOR_SALE",
+      "appVersionState": "READY_FOR_DISTRIBUTION",
+      "createdDate": "2026-10-04T03:51:53-07:00"
+     }
+    }
+   ]
+  },
+  {
+   "at": "2026-12-09T20:22:16Z",
+   "source": "1.0.2 approved (manual release)",
+   "versions": [
+    {
+     "type": "appStoreVersions",
+     "id": "eb1442b9-7069-4d3c-902a-98202dff3e90",
+     "attributes": {
+      "platform": "IOS",
+      "versionString": "1.0.2",
+      "appStoreState": "PENDING_DEVELOPER_RELEASE",
+      "appVersionState": "PENDING_DEVELOPER_RELEASE",
+      "createdDate": "2026-12-08T12:21:13-08:00"
+     }
+    },
+    {
+     "type": "appStoreVersions",
+     "id": "2f89baf6-3d77-4b7d-bd9e-14024203928e",
+     "attributes": {
+      "platform": "IOS",
+      "versionString": "1.0.1",
+      "appStoreState": "READY_FOR_SALE",
+      "appVersionState": "READY_FOR_DISTRIBUTION",
+      "createdDate": "2026-12-07T11:30:32-08:00"
+     }
+    },
+    {
+     "type": "appStoreVersions",
+     "id": "da170c85-7aa4-47f0-90d7-bf081c76746e",
+     "attributes": {
+      "platform": "IOS",
+      "versionString": "1.0",
+      "appStoreState": "READY_FOR_SALE",
+      "appVersionState": "READY_FOR_DISTRIBUTION",
+      "createdDate": "2026-10-04T03:51:53-07:00"
+     }
+    }
+   ]
+  },
+  {
+   "at": "2026-12-10T15:56:20Z",
+   "source": "'before:' just ahead of the release request",
+   "versions": [
+    {
+     "type": "appStoreVersions",
+     "id": "eb1442b9-7069-4d3c-902a-98202dff3e90",
+     "attributes": {
+      "platform": "IOS",
+      "versionString": "1.0.2",
+      "appStoreState": "PENDING_DEVELOPER_RELEASE",
+      "appVersionState": "PENDING_DEVELOPER_RELEASE",
+      "createdDate": "2026-12-08T12:21:13-08:00"
+     }
+    },
+    {
+     "type": "appStoreVersions",
+     "id": "2f89baf6-3d77-4b7d-bd9e-14024203928e",
+     "attributes": {
+      "platform": "IOS",
+      "versionString": "1.0.1",
+      "appStoreState": "READY_FOR_SALE",
+      "appVersionState": "READY_FOR_DISTRIBUTION",
+      "createdDate": "2026-12-07T11:30:32-08:00"
+     }
+    },
+    {
+     "type": "appStoreVersions",
+     "id": "da170c85-7aa4-47f0-90d7-bf081c76746e",
+     "attributes": {
+      "platform": "IOS",
+      "versionString": "1.0",
+      "appStoreState": "READY_FOR_SALE",
+      "appVersionState": "READY_FOR_DISTRIBUTION",
+      "createdDate": "2026-10-04T03:51:53-07:00"
+     }
+    }
+   ]
+  },
+  {
+   "at": "2026-12-10T15:56:46Z",
+   "source": "1.0.2 released ('after:')",
+   "versions": [
+    {
+     "type": "appStoreVersions",
+     "id": "eb1442b9-7069-4d3c-902a-98202dff3e90",
+     "attributes": {
+      "platform": "IOS",
+      "versionString": "1.0.2",
+      "appStoreState": "READY_FOR_SALE",
+      "appVersionState": "READY_FOR_DISTRIBUTION",
+      "createdDate": "2026-12-08T12:21:13-08:00"
+     }
+    },
+    {
+     "type": "appStoreVersions",
+     "id": "2f89baf6-3d77-4b7d-bd9e-14024203928e",
+     "attributes": {
+      "platform": "IOS",
+      "versionString": "1.0.1",
+      "appStoreState": "READY_FOR_SALE",
+      "appVersionState": "READY_FOR_DISTRIBUTION",
+      "createdDate": "2026-12-07T11:30:32-08:00"
+     }
+    },
+    {
+     "type": "appStoreVersions",
+     "id": "da170c85-7aa4-47f0-90d7-bf081c76746e",
+     "attributes": {
+      "platform": "IOS",
+      "versionString": "1.0",
+      "appStoreState": "READY_FOR_SALE",
+      "appVersionState": "READY_FOR_DISTRIBUTION",
+      "createdDate": "2026-10-04T03:51:53-07:00"
+     }
+    }
+   ]
+  }
+ ]
+}

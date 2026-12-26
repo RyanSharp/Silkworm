@@ -44,6 +44,7 @@ import mocks
 import models
 import operator_role
 import procs
+import pubevents
 import redaction
 import revision
 import slacklinks
@@ -2912,6 +2913,14 @@ class Handler(BaseHTTPRequestHandler):
                                              "X-Content-Type-Options": "nosniff"})
         elif url.path == "/api/search":
             self._json(search(qs.get("q", [""])[0]))
+        elif url.path == "/api/calendar":
+            # Publishing's calendar (pubevents.py): read here, never written,
+            # so it opens with the bot down too.
+            try:
+                week = max(-52, min(52, int(qs.get("week", ["0"])[0] or 0)))
+            except ValueError:
+                week = 0
+            self._cached(pubevents.calendar_payload(week))
         elif url.path == "/api/mocks":
             # Read here, not through the bot: the Playground opens with it down.
             self._cached(mocks_listing(qs["project"][0] if "project" in qs else None))
@@ -4281,6 +4290,32 @@ PAGE = r"""<!doctype html>
            display: flex; flex-direction: column; gap: var(--sp-2); }
   .tfoot #spend:empty, .tfoot #unregistered:empty { display: none; }
   .tfoot .lform { margin: 0; align-items: center; }
+  /* the Calendar: publishing's slots and campaign beats per account (pubevents.py) */
+  #calmodal { position: fixed; inset: 0; background: var(--scrim); z-index: 40;
+              display: none; align-items: flex-start; justify-content: center; padding: var(--sp-8) var(--sp-4); }
+  #calmodal .box { background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-lg);
+                   width: min(1180px, 100%); max-height: 90vh; overflow: auto; padding: var(--sp-5) var(--sp-5); }
+  #calmodal .asof { font: var(--fs-xs) var(--mono); color: var(--muted); font-weight: var(--fw-regular); }
+  .cal-bar { display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; margin: 0 0 var(--sp-4); }
+  .cal-bar .hint { color: var(--muted); font-size: var(--fs-sm); flex: 1 1 260px; }
+  .cal-acct { margin: 0 0 var(--sp-4); }
+  .cal-acct h4 { margin: 0 0 var(--sp-2); font-size: var(--fs-md); font-weight: var(--fw-semi);
+                 display: flex; gap: var(--sp-2); align-items: baseline; flex-wrap: wrap; }
+  .cal-acct h4 .m { color: var(--muted); font-size: var(--fs-xs); font-weight: var(--fw-regular); }
+  .cal-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr)); gap: var(--sp-2); }
+  .cal-slot { border: 1px dashed var(--line); border-radius: var(--r-md); padding: var(--sp-2) var(--sp-3);
+              min-height: var(--tap); display: flex; flex-direction: column; gap: var(--sp-05);
+              font-size: var(--fs-sm); color: var(--muted); }
+  .cal-slot .w { font: var(--fs-xs) var(--mono); }
+  .cal-slot.full { border-style: solid; border-color: var(--accent-line); background: var(--panel); color: var(--ink); }
+  .cal-slot.past { opacity: .6; }
+  .cal-slot .b { font-weight: var(--fw-semi); overflow-wrap: anywhere; }
+  .cal-list { display: flex; flex-direction: column; gap: var(--sp-1); margin: 0 0 var(--sp-4); font-size: var(--fs-sm); }
+  .cal-list .it { color: var(--ink); overflow-wrap: anywhere; }
+  .cal-list .it .m { color: var(--muted); }
+  .cal-list .it.x { color: var(--muted); text-decoration: line-through; }
+  #calmodal h3 { font-size: var(--fs-sm); color: var(--muted); font-weight: var(--fw-semi);
+                 text-transform: uppercase; letter-spacing: .04em; margin: var(--sp-4) 0 var(--sp-2); }
   /* the Playground: mocks agents published (mocks.py), each run sandboxed */
   #playmodal { position: fixed; inset: 0; background: var(--scrim); z-index: 40;
                display: none; align-items: flex-start; justify-content: center; padding: var(--sp-8) var(--sp-4); }
@@ -4951,18 +4986,18 @@ PAGE = r"""<!doctype html>
      Tasks, Projects, Learnings, Trader and the forms are one kind of thing:
      a sheet over a dimmed backdrop, its title row stuck to the top while
      the rest scrolls under it, ✕ in that row. */
-  #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box {
+  #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box {
     --box-pt: var(--sp-4); --box-px: var(--sp-6);
     padding: 0 var(--box-px) var(--sp-6); box-shadow: var(--el-3); overscroll-behavior: contain; }
   #fmodal .fbox { box-shadow: var(--el-3); border-color: var(--line); overscroll-behavior: contain; }
-  :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal) .box > h2 { position: sticky; top: 0; z-index: 3; background: var(--bg);
+  :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal) .box > h2 { position: sticky; top: 0; z-index: 3; background: var(--bg);
               display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap;
               margin: 0 calc(-1 * var(--box-px)) var(--sp-3);
               padding: var(--box-pt) calc(var(--box-px) + var(--tap) + var(--sp-2)) var(--sp-3) var(--box-px);
               border-bottom: 1px solid var(--line-soft); font-weight: var(--fw-semi); }
   /* ✕ rides the title row: in the flow but taking no room (a float beside
      a flex title would push the title's full-bleed edge in), stuck with it */
-  :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal) .box > .xclose { --xtop: calc(var(--box-pt) - var(--sp-05)); position: sticky; top: var(--xtop); z-index: 4;
+  :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal) .box > .xclose { --xtop: calc(var(--box-pt) - var(--sp-05)); position: sticky; top: var(--xtop); z-index: 4;
                    float: none; display: flex; width: var(--tap);
                    margin: var(--xtop) 0 calc(-1 * (var(--tap) + var(--xtop))) auto; }
   input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
@@ -5008,9 +5043,9 @@ PAGE = r"""<!doctype html>
   @keyframes toast-out { to { opacity: 0; transform: translate(-50%, 10px) scale(.98); } }
   /* a sheet opening: the backdrop fades, the sheet rises (a full-height
      sheet slides up on a phone); the panel over the board slides in */
-  #taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #fmodal, #moresheet.open {
+  #taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #fmodal, #moresheet.open {
     animation: fade-in var(--dur-2) var(--ease-std); }
-  #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #fmodal .fbox {
+  #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box, #fmodal .fbox {
     animation: sheet-in var(--dur-3) var(--ease-out); }
   #bdetail { animation: from-right var(--dur-3) var(--ease-out); box-shadow: var(--el-3); }
   /* ...and closing: a copy of it (closeSheet) leaves the way it came */
@@ -5112,7 +5147,7 @@ PAGE = r"""<!doctype html>
   /* What scrolls, scrolls to its own ends and stops there: a fling never
      carries on into the (fixed) page behind it. */
   nav, main, #bdetail, #filesheet .fsbox, .mv-stage, .mv-side,
-    :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal) .box { overscroll-behavior: contain; }
+    :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal) .box { overscroll-behavior: contain; }
   #backbtn { display: none; }
   .xclose { float: right; margin-left: var(--sp-2); }
   header { padding-top: max(var(--sp-25), env(safe-area-inset-top));
@@ -5208,16 +5243,16 @@ PAGE = r"""<!doctype html>
     .listtop { display: none; }      /* Needs you and + New thread live in the sidebar */
 
     /* the panels are pages beside the sidebar: no backdrop, no floating box */
-    #taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal { left: var(--side-w); top: var(--head-h); padding: 0;
+    #taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal { left: var(--side-w); top: var(--head-h); padding: 0;
       background: var(--bg); align-items: stretch; justify-content: stretch; z-index: 40; }
-    #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box {
+    #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box {
       --box-pt: var(--sp-4); --page-max: var(--doc-max);
       --box-px: max(var(--sp-8), calc((100vw - var(--side-w) - var(--page-max)) / 2));
       width: 100%; max-width: none; max-height: none; height: 100%; border: 0; border-radius: 0; box-shadow: none;
       animation: view-in var(--dur-2) var(--ease-out); --view-dx: 0px; }
-    #boardmodal .box, #tradermodal .box, #playmodal .box { --page-max: var(--wide-max); }
+    #boardmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box { --page-max: var(--wide-max); }
     #boardmodal .box.pagemode { --page-max: var(--doc-max); }
-    :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal) .box > h2 { font-size: var(--fs-xl); }
+    :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal) .box > h2 { font-size: var(--fs-xl); }
     .bcols { grid-template-columns: repeat(5, minmax(0, 1fr)); overflow-x: visible; }
     .bfilters input { width: auto; flex: 0 1 320px; }
     .pcards { grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); gap: var(--sp-4); }
@@ -5374,8 +5409,8 @@ PAGE = r"""<!doctype html>
                         font-size: var(--fs-2xs); font-weight: var(--fw-bold); line-height: 18px; text-align: center; }
     #tabbar .tab .tbc:empty { display: none; }
     /* panels stop at the tab bar, so it stays to switch from them */
-    body:not(.reading):not(.kb) :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal) { bottom: var(--tabbar-h); }
-    #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box { padding-bottom: var(--sp-5); }
+    body:not(.reading):not(.kb) :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal) { bottom: var(--tabbar-h); }
+    #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box { padding-bottom: var(--sp-5); }
     body:not(.reading):not(.kb) #toast { bottom: calc(var(--tabbar-h) + var(--sp-3)); }
     /* More: the rest of the sections, a sheet over the page above the bar */
     #moresheet.open { display: flex; position: fixed; left: 0; right: 0; top: 0; bottom: var(--tabbar-h); z-index: 43;
@@ -5542,20 +5577,20 @@ PAGE = r"""<!doctype html>
     #composer label.attach { padding: 0; }
 
     /* panels: whole-screen sheets, scrolling inside, closed by their ✕ */
-    #taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #fmodal { padding: 0; }
-    #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #fmodal .fbox {
+    #taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #fmodal { padding: 0; }
+    #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box, #fmodal .fbox {
       width: 100%; max-width: 100%; height: 100%; max-height: none; border-radius: 0;
       border: 0; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; box-shadow: none;
       padding: var(--safe-t) var(--safe-r) calc(var(--sp-5) + var(--safe-b)) var(--safe-l);
       animation-name: sheet-up; }
-    #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box {
+    #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box {
       --box-pt: var(--safe-t); --box-px: var(--safe-l); padding-top: 0; }
     .sheet-ghost > .box, .sheet-ghost > .fbox { animation-name: sheet-down !important; }
-    #taskmodal h2, #boardmodal h2, #learnmodal h2, #tradermodal h2, #playmodal h2 { font-size: var(--fs-xl); gap: var(--sp-2); }
-    :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal) .box > h2 { min-height: calc(var(--box-pt) + var(--tap) + var(--sp-25)); padding-right: calc(var(--box-px) + var(--tap)); }
+    #taskmodal h2, #boardmodal h2, #learnmodal h2, #tradermodal h2, #playmodal h2, #calmodal h2 { font-size: var(--fs-xl); gap: var(--sp-2); }
+    :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal) .box > h2 { min-height: calc(var(--box-pt) + var(--tap) + var(--sp-25)); padding-right: calc(var(--box-px) + var(--tap)); }
     #tradermodal .box { --box-px: max(var(--sp-3), var(--safe-l)); padding-left: max(var(--sp-3), var(--safe-l)); padding-right: max(var(--sp-3), var(--safe-r)); }
     .xclose { position: sticky; top: 0; z-index: 2; }
-    :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal) .box > .xclose { --xtop: calc(var(--box-pt) - var(--sp-05)); }
+    :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal) .box > .xclose { --xtop: calc(var(--box-pt) - var(--sp-05)); }
     /* a mock on a phone: the frame takes the width, comments a sheet over it */
     .mv-stage { padding: 0; }
     .mv-stage iframe { border: 0; border-radius: 0; box-shadow: none; }
@@ -5702,6 +5737,7 @@ PAGE = r"""<!doctype html>
     <button class="snitem" id="sn-projects" onclick="deskNav('projects')" title="Projects — boards and backlogs">🗂<span class="snl">Projects</span></button>
     <button class="snitem" id="sn-trader" onclick="deskNav('trader')" title="Trader — read-only status">📈<span class="snl">Trader</span></button>
     <button class="snitem" id="sn-playground" onclick="deskNav('playground')" title="Playground — mocks agents shared, running live">🧪<span class="snl">Playground</span><span class="sncount" id="snc-playground"></span></button>
+    <button class="snitem" id="sn-calendar" onclick="deskNav('calendar')" title="Calendar — publishing slots and campaign beats">🗓<span class="snl">Calendar</span></button>
     <button class="snitem" id="sn-tasks" onclick="deskNav('tasks')" title="Tasks — the work Silkworm manages">📋<span class="snl">Tasks</span><span class="sncount" id="snc-tasks"></span></button>
     <button class="snitem" id="sn-spend" onclick="deskNav('spend')" title="Spend — per project per week">💰<span class="snl">Spend</span></button>
     <button class="snitem" id="sn-learnings" onclick="deskNav('learnings')" title="Learnings — what threads are told">🧠<span class="snl">Learnings</span></button>
@@ -5791,6 +5827,7 @@ PAGE = r"""<!doctype html>
   <div class="box">
     <button class="mrow" id="mr-trader" onclick="moreGo('trader')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16"/><path d="M5 15l4-4 3 3 7-7"/></svg><span>Trader</span><span class="mnote">read-only status</span></button>
     <button class="mrow" id="mr-playground" onclick="moreGo('playground')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/></svg><span>Playground</span><span class="mnote">mocks agents shared</span></button>
+    <button class="mrow" id="mr-calendar" onclick="moreGo('calendar')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg><span>Calendar</span><span class="mnote">publishing slots and beats</span></button>
     <button class="mrow" id="mr-spend" onclick="moreGo('spend')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M14.5 9.5c-.5-1-1.4-1.5-2.5-1.5-1.4 0-2.5.8-2.5 2s1 1.6 2.5 2 2.5.8 2.5 2-1.1 2-2.5 2c-1.1 0-2-.5-2.5-1.5M12 6.5v11"/></svg><span>Spend</span><span class="mnote">per project per week</span></button>
     <button class="mrow" id="mr-learnings" onclick="moreGo('learnings')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg><span>Learnings</span><span class="mnote">what threads are told</span></button>
     <button class="mrow" id="mr-settings" onclick="moreGo('settings')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Settings</span><span class="mnote">theme, notifications</span></button>
@@ -5892,6 +5929,14 @@ PAGE = r"""<!doctype html>
 </div>
 <div id="bdetail"></div>
 <div id="fmodal" onclick="if(event.target.id==='fmodal')closeModal()"><div class="fbox" id="fbox"></div></div>
+<div id="calmodal" onclick="if(event.target.id==='calmodal')toggleCal()">
+  <div class="box">
+    <button class="ghost xclose" onclick="toggleCal()" title="close">✕</button>
+    <h2>🗓 Calendar <span class="asof" id="calasof"></span></h2>
+    <div class="cal-bar"><button class="ghost btn-sm" onclick="calStep(-1)" title="the week before">← Week</button><button class="ghost btn-sm" onclick="calStep(0)" title="this week">This week</button><button class="ghost btn-sm" onclick="calStep(1)" title="the week after">Week →</button><span class="hint">Publishing's slots per account, and where release-campaign beats would land. Nothing here posts: beats are drafts waiting for the content and approval steps that come later.</span></div>
+    <div id="callist"><div class="hint">Reading the calendar…</div></div>
+  </div>
+</div>
 <div id="playmodal" onclick="if(event.target.id==='playmodal')togglePlay()">
   <div class="box">
     <button class="ghost xclose" onclick="togglePlay()" title="close">✕</button>
@@ -6613,7 +6658,7 @@ function unreadOf(s) {
 // Something over the open thread: a panel, a form, the alerts, the image
 // viewer, the attachments drawer. The thread under it is not being read.
 function threadCovered() {
-  for (const id of ["fmodal", "taskmodal", "boardmodal", "learnmodal", "tradermodal", "playmodal"]) {
+  for (const id of ["fmodal", "taskmodal", "boardmodal", "learnmodal", "tradermodal", "playmodal", "calmodal"]) {
     const el = document.getElementById(id);
     if (el && el.style.display === "flex") return true;
   }
@@ -11225,6 +11270,84 @@ async function delLearning(id) {
   if (r.ok) renderLearnings();
 }
 
+// --- the Calendar ---
+// Publishing's slots per account and the release campaigns' beats
+// (pubevents.py, docs/publishing-v2.md §2.1), a week at a time. Read-only:
+// GET /api/calendar, which the dashboard reads itself, bot up or down.
+let calWeek = 0, calAnswer = null, calAsk = 0;
+function calIsOpen() { return panelOpen("calmodal"); }
+function toggleCal() {
+  const m = document.getElementById("calmodal");
+  const open = !calIsOpen();
+  showSheet(m, open);
+  if (open) { skelIfEmpty(document.getElementById("callist"), "row", 3); refreshCal(); }
+}
+function calStep(d) { calWeek = d === 0 ? 0 : calWeek + d; deskSync(); return refreshCal(); }
+async function refreshCal() {
+  const ask = ++calAsk;
+  let a;
+  try { a = await readJSON("/api/calendar?week=" + encodeURIComponent(calWeek), {}, "/api/calendar"); }
+  catch (e) { a = {ok: false, error: "the dashboard did not answer (" + (e && e.message || e) + ")"}; }
+  if (ask !== calAsk) return a;
+  calAnswer = a || {ok: false, error: "no answer"};
+  drawCal();
+  return calAnswer;
+}
+const CAL_BEATS = {teaser: "Teaser", announcement: "Announcement", "whats-new": "What's new", tip: "Tip", testflight: "TestFlight"};
+function calBeat(b) {
+  const name = CAL_BEATS[b.beat] || b.beat || "beat";
+  return `${esc(b.app || "")} ${esc(b.version || "")} · ${esc(name)}`;
+}
+function calWhen(ts, tz) {
+  if (!ts) return "";
+  try { return new Date(ts * 1000).toLocaleString(undefined, {weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: tz || undefined}); }
+  catch (e) { return new Date(ts * 1000).toLocaleString(); }
+}
+function calHtml(a) {
+  if (!a || !a.ok) return `<div class="hint">${esc((a && a.error) || "The calendar could not be read.")}</div>`;
+  const out = [];
+  if (!a.configured) out.push(`<div class="hint">No accounts in publishing.toml yet.</div>`);
+  for (const r of a.accounts || []) {
+    const cells = (r.slot_cells || []).map(c => {
+      const s = c.story;
+      const tip = s ? esc((s.note || "") + (s.reason ? " — " + s.reason : "")) : "an open slot: nothing is drafted for it";
+      return `<div class="cal-slot${s ? " full" : ""}${c.past ? " past" : ""}" title="${tip}"><span class="w">${esc(c.local)}</span>`
+        + (s ? `<span class="b">${calBeat(s)}</span><span>${esc(s.type || "")}</span>` : `<span>empty</span>`) + `</div>`;
+    }).join("");
+    out.push(`<div class="cal-acct" data-acct="${esc(r.id)}"><h4>${esc(r.name || r.id)}<span class="m">${esc(r.platform || "")}`
+      + ` · ${esc((r.apps || []).join(", "))}${r.connected ? "" : " · not connected yet"}</span></h4>`
+      + (r.error ? `<div class="hint">${esc(r.error)}</div>` : cells ? `<div class="cal-row">${cells}</div>` : `<div class="hint">No slots this week.</div>`)
+      + `</div>`);
+  }
+  const held = a.held || [], gone = a.cancelled || [], camps = a.campaigns || [];
+  if (held.length) out.push(`<h3>Held</h3><div class="cal-list">` + held.map(b =>
+    `<div class="it">${calBeat(b)} <span class="m">— ${esc(b.reason || "held")}</span></div>`).join("") + `</div>`);
+  if (camps.length) out.push(`<h3>Campaigns</h3><div class="cal-list">` + camps.map(c =>
+    `<div class="it${c.state === "cancelled" ? " x" : ""}">${esc(c.project)} ${esc(c.version || "")} · ${esc(c.template)}`
+    + `${c.round > 1 ? " (round " + esc(String(c.round)) + ")" : ""} <span class="m">— `
+    + `${c.anchor_at ? "went live " + esc(calWhen(c.anchor_at, a.tz)) : esc(c.state === "open" ? "waiting for App Review" : c.state)}`
+    + `${c.note ? ": " + esc(c.note) : ""}</span></div>`).join("") + `</div>`);
+  const missed = a.missed || [];
+  if (missed.length) out.push(`<h3>Missed</h3><div class="cal-list">` + missed.map(b =>
+    `<div class="it x">${calBeat(b)} on ${esc(b.account || "")} <span class="m">— no free slot there within its window after ${esc(calWhen(b.due_at, a.tz))}</span></div>`).join("") + `</div>`);
+  if (gone.length) out.push(`<h3>Cancelled</h3><div class="cal-list">` + gone.map(b =>
+    `<div class="it x">${calBeat(b)} <span class="m">— ${esc(b.reason || "")}</span></div>`).join("") + `</div>`);
+  const pts = Object.entries(a.points || {});
+  if (pts.length) out.push(`<h3>Talking points for the next release</h3><div class="cal-list">` + pts.map(([app, ps]) =>
+    ps.map(p => `<div class="it">${esc(app)} <span class="m">— ${esc(p.text)}</span></div>`).join("")).join("") + `</div>`);
+  const evs = a.events || [];
+  out.push(`<h3>Latest events</h3><div class="cal-list">` + (evs.length ? evs.map(e =>
+    `<div class="it">${esc(e.project)} ${esc(e.version || "")} · ${esc(e.kind)} <span class="m">— ${esc(calWhen(e.at, a.tz))}</span></div>`).join("")
+    : `<div class="it"><span class="m">None yet: the sources record what they see first and report only changes after that.</span></div>`) + `</div>`);
+  return out.join("");
+}
+function drawCal() {
+  const a = calAnswer || {};
+  const asof = document.getElementById("calasof");
+  if (asof) asof.textContent = a.ok ? `week of ${a.start}${a.read_at ? " · read " + age(a.read_at) : ""}` : "";
+  const el = document.getElementById("callist");
+  if (el) setHTML(el, calHtml(a));
+}
 // --- the Playground ---
 // Mocks agents published (`silkworm mock publish`, mocks.py), newest first,
 // each opening over the whole screen and running live. A mock is untrusted
@@ -16600,12 +16723,13 @@ function setHome(tab) {
 // (tabNow), so a deep link, a panel's ✕ or the back gesture all leave the bar
 // right -- the bar is never the thing that remembers.
 const TAB_NAMES = {inbox: "Needs you", threads: "Threads", projects: "Projects", tasks: "Tasks", more: "More"};
-const MORE_NAMES = {trader: "Trader", playground: "Playground", spend: "Spend", learnings: "Learnings", settings: "Settings"};
+const MORE_NAMES = {trader: "Trader", playground: "Playground", calendar: "Calendar", spend: "Spend", learnings: "Learnings", settings: "Settings"};
 // What More's rows have open, if any.
 function moreSection() {
   if (boardIsOpen() && spendOpen) return "spend";
   if (traderIsOpen()) return "trader";
   if (playIsOpen() || mockIsOpen()) return "playground";
+  if (calIsOpen()) return "calendar";
   if (panelOpen("learnmodal")) return "learnings";
   return "";
 }
@@ -16744,6 +16868,7 @@ if (window.addEventListener)
 //   ?view=playground[&project=<slug>][&mock=<id>[&v=<n>][&w=phone|desktop][&comments=1]]
 //                                         the mocks agents shared; one running full-screen
 //   ?view=spend[&sec=weeks|top|roles]     what was spent, per project per week
+//   ?view=calendar[&week=<n>]             publishing's slots and beats, n weeks from this one
 //   ?card=<task id>                       a task's detail, over the board
 //   ?modal=new-thread | new-project | new-task | settings&slug= | release&slug= | alerts
 //        | keys | prefs                  the shortcut list, and the sidebar's Settings
@@ -16867,6 +16992,9 @@ async function openLink(q) {
     if (traderTab === "research") rsLoadOpen(false);
     if (traderTab === "companies") { if (!cpAnswer) refreshCompanies(); else cpLoadOpen(false); }
     if (traderTab === "ml") { if (!mlDesc) refreshML(); else { mlLoadOpen(); mlDraw(); } }
+  } else if (view === "calendar") {
+    calWeek = Math.max(-52, Math.min(52, parseInt(q.get("week") || "0", 10) || 0));
+    if (!calIsOpen()) toggleCal(); else refreshCal();
   } else if (view === "playground") {
     playProject = q.has("project") ? q.get("project") : null;
     if (!playIsOpen()) togglePlay(); else refreshPlay();
@@ -17138,7 +17266,7 @@ function store() {
 // filled in, files picked, a message still on its way -- or any panel open,
 // since the reload brings back only the thread (a task opened from a
 // notification, say, which is exactly how an idle app comes back).
-const PANELS = ["fmodal", "taskmodal", "boardmodal", "learnmodal", "tradermodal", "playmodal"];
+const PANELS = ["fmodal", "taskmodal", "boardmodal", "learnmodal", "tradermodal", "playmodal", "calmodal"];
 function midTask() {
   if (staged.reply.length || staged.nt.length) return true;
   if (mockIsOpen()) return true;
@@ -17235,7 +17363,7 @@ function panelOpen(id) {
 }
 // Which list j/k walk when no panel is open: Needs you (home) or the threads.
 let deskRegion = "inbox", kselKey = "";
-const DESK_SECTIONS = ["inbox", "threads", "projects", "trader", "playground", "tasks", "spend", "learnings"];
+const DESK_SECTIONS = ["inbox", "threads", "projects", "trader", "playground", "calendar", "tasks", "spend", "learnings"];
 // The sidebar item for what is on screen.
 function deskSection() {
   if (boardIsOpen()) {
@@ -17246,6 +17374,7 @@ function deskSection() {
   if (panelOpen("taskmodal")) return "tasks";
   if (traderIsOpen()) return "trader";
   if (playIsOpen()) return "playground";
+  if (calIsOpen()) return "calendar";
   if (panelOpen("learnmodal")) return "learnings";
   return active ? "threads" : "inbox";
 }
@@ -17255,6 +17384,7 @@ function closePanels(keep) {
   if (keep !== "board" && boardIsOpen()) { closeBoard(); taskPageId = null; spendOpen = false; }
   if (keep !== "trader" && traderIsOpen()) toggleTrader();
   if (keep !== "playground" && playIsOpen()) togglePlay();
+  if (keep !== "calendar" && calIsOpen()) toggleCal();
   if (keep !== "learnings" && panelOpen("learnmodal")) toggleLearn();
   closeCtx();
 }
@@ -17279,6 +17409,7 @@ function deskNav(k) {
   } else if (k === "spend") { closePanels("board"); openSpend(); }
   else if (k === "trader") { closePanels("trader"); if (!traderIsOpen()) toggleTrader(); }
   else if (k === "playground") { closePanels("playground"); if (!playIsOpen()) togglePlay(); }
+  else if (k === "calendar") { closePanels("calendar"); if (!calIsOpen()) toggleCal(); }
   else if (k === "learnings") { closePanels("learnings"); if (!panelOpen("learnmodal")) toggleLearn(); }
   deskSync();
 }
@@ -17312,6 +17443,9 @@ function deskQuery() {
     q.set("view", "playground");
     if (playProject !== null) q.set("project", playProject);
     if (mockOpen) { q.set("mock", mockOpen.id); q.set("v", String(mockOpen.v)); q.set("w", mockOpen.w); }
+  } else if (calIsOpen()) {
+    q.set("view", "calendar");
+    if (calWeek) q.set("week", String(calWeek));
   } else if (panelOpen("learnmodal")) q.set("view", "learnings");
   else if (active) q.set("thread", active.key);
   // The viewer, over what it was opened from: its file, to come back to.
