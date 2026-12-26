@@ -356,6 +356,10 @@ FIELDS: dict[str, tuple] = {
     # operator dismiss a proposal of its own and nobody else's
     # (operator_role.tasks_guard): `source` says what the work is, not who.
     "filed_by":    ("",    "role of the run that filed it; empty for a person"),
+    # Each outside report of the same thing, the first included: a social bug
+    # comment (pubinbound.file_bug) counted on the task it repeats rather than
+    # filed again. Their words with personal details removed, and a link.
+    "reports":     (list,  "[{ref, at, text, url}] outside reports of this (social bug comments)"),
     "scope":       (dict,  "{repo, cwd, branch, worktree, paths} — where it may act"),
     "thread":      ("",    "Slack thread key for narration, if any"),
     "session_id":  (None,  "Claude Code session executing it"),

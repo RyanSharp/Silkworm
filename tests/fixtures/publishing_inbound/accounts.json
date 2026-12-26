@@ -1,0 +1,18 @@
+{
+  "yt-fathom": {
+    "platform": "youtube",
+    "owner": "fathom",
+    "handle": "@fathom-example",
+    "credentials": "~/.silkworm-publish/yt-fathom.json"
+  },
+  "bsky-fathom": {
+    "platform": "bluesky",
+    "owner": "fathom",
+    "handle": "fathom.example",
+    "credentials": "~/.silkworm-publish/bsky-fathom.json"
+  },
+  "ig-fathom": {
+    "platform": "instagram",
+    "owner": "fathom"
+  }
+}

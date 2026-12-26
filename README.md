@@ -1187,6 +1187,51 @@ phases build.
   nothing; after that an event fires only on a change, so a restart never
   re-emits, and the router skips any event it already applied.
 
+## Conversations: what people say back to our accounts
+
+Publishing v2 phase 5 (docs/publishing-v2.md §3, on the research branch
+`silkworm/tsk_0d14eb7fc2`). `pubinbound.py` reads comments, replies and
+mentions on every publishing account into `publishing/inbound.json`, labels
+each one, and files the bug reports. It posts, replies, likes and hides
+nothing: drafted replies are phase 7.
+
+- **What is read, every 15 minutes:** YouTube comment threads on the
+  channel's videos (`commentThreads.list`, needs the `youtube.force-ssl`
+  scope), Bluesky mentions, replies and quotes (`listNotifications`), and
+  replies to our recent Threads posts. Instagram, TikTok and X are not read;
+  the view says what each account cannot see. Each pass re-reads 6 hours
+  behind its cursor, so a comment approved late is still caught. YouTube
+  lists only a few replies per thread, and the view says so.
+- **Accounts** are v1's `publishing/accounts.json` records, and secrets stay
+  in the credential file each names (`~/.silkworm-publish/<id>.json`). An
+  account without one is "not connected yet". Until v1 sets accounts up the
+  loop finds nothing to do.
+- **Labels:** one of spam, abuse, bug, question, feature_request, praise,
+  press_or_business or other. One Haiku call per item with no tools
+  (`--tools ""`) and no MCP servers. The comment is quoted between markers
+  with a fresh nonce, and the answer is held to the label list in code, so
+  anything else is stored as `other`. Crash/freeze/won't-load words force
+  `bug`, press/sponsor words force `press_or_business`, and money talk is
+  flagged for you.
+- **Bugs** become proposals in the account owner's project (source `social`,
+  source_ref `<platform>:<comment id>`). The goal holds their words with
+  links, emails, handles and phone numbers removed, plus the version if they
+  gave one, and a link to the comment only on YouTube. Bluesky and Threads
+  links name their author, so those goals point at the Conversations view
+  and their source_ref is a hash. A repeat of the same bug on a still-open
+  task is added to that task's `reports` instead of being filed again. Words
+  every bug report shares ("app", "crash") don't count toward a match. A
+  report after the task has finished is filed fresh. When the
+  project's proposal cap refuses a filing, the item shows "couldn't file:
+  board full" and the next pass tries again. A studio-account bug can't be
+  filed, because which app it is about isn't known.
+- **The Conversations view** (sidebar, More on a phone,
+  `?view=conversations`) reads `GET /api/conversations`, with the bot up or
+  down. Spam is folded into a count.
+- `PUBLISHING_INBOUND=off` stops the loop, and `INBOUND_MODEL` (default
+  `haiku`) picks the triage model. Comment text is kept 90 days, then trimmed
+  to the label and the link.
+
 ## Watching something over time
 
 Ask for "keep an eye on the deploy and tell me when it's done" and Silkworm

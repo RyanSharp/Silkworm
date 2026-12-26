@@ -145,6 +145,8 @@ TRADER_FIXTURE = REPO / "tests" / "fixtures" / "trader_status_real.json"
 #: A trader checkout's research files, as trader really wrote them: data/
 #: research/catalog.json and the study docs (the Research tab's input).
 RESEARCH_FIXTURE = REPO / "tests" / "fixtures" / "trader_research"
+#: The Conversations views' inbound store and accounts (pubinbound.py).
+INBOUND_FIXTURE = REPO / "tests" / "fixtures" / "publishing_inbound"
 #: trader's company profiles, as trader wrote them: data/companies/index.json
 #: and CAT, BRK.B and XOM (the Companies tab's input).
 COMPANIES_FIXTURE = REPO / "tests" / "fixtures" / "trader_companies"
@@ -774,6 +776,9 @@ def start_dashboard(source: Path, home: Path, tmp: Path, bot_port: int, port: in
     mocks_src = MOCKS_SRC or home / "mocks"
     if mocks_src.is_dir():
         shutil.copytree(mocks_src, tmp / "mocks")
+    # Conversations (pubinbound.py): a fixture inbound store and accounts,
+    # invented comments in the real record shapes, in the copy's home.
+    shutil.copytree(INBOUND_FIXTURE, tmp / "publishing", dirs_exist_ok=True)
     own_turn(tmp / "sessions.json")
     seed_publishing(source, tmp, home)
     seed_events(tmp)
@@ -1240,6 +1245,7 @@ def views(ex: dict, project: str) -> list[tuple[str, str]]:
         ("calendar", f"/?view=calendar&week={PUBLISHING_WEEK if PUBLISHING_WEEK is not None else 0}"),
         ("calendar-now", "/?view=calendar"),
         ("light-calendar", f"/?view=calendar&week={PUBLISHING_WEEK if PUBLISHING_WEEK is not None else 0}&theme=light"),
+        ("conversations", "/?view=conversations"),
         ("playground", "/?view=playground"),
         *([("mock", f"/?view=playground&mock={quote(ex['mock'])}"),
            ("mock-comments", f"/?view=playground&mock={quote(ex['mock'])}&comments=1"),

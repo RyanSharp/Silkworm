@@ -18,6 +18,7 @@ import shlex
 import shutil
 import signal
 import subprocess
+import tempfile
 import sys
 import threading
 import types
@@ -82,6 +83,7 @@ import slacklinks
 import tasks
 import taskchanges
 import procs
+import pubinbound
 import push
 import webthread
 import voice
@@ -199,6 +201,14 @@ GMAIL_MAX_PER_RUN = int(os.environ.get("GMAIL_MAX_PER_RUN", "25"))
 # work you do anyway. Label-driven fact filing is the half that earns its keep.
 GMAIL_TRIAGE = os.environ.get("GMAIL_TRIAGE", "").strip().lower() in ("1", "true", "yes")
 EMAIL_STATE_FILE = BASE_DIR / "email_state.json"
+
+# --- Publishing inbound (pubinbound.py): comments and mentions on our accounts --
+# Polled every 15 minutes for each account in publishing/accounts.json that has
+# a credential file; nothing to do, and nothing done, until v1 connects one.
+# "off" stops the loop. The triage model is called with no tools at all.
+PUBLISHING_INBOUND = os.environ.get("PUBLISHING_INBOUND", "on").strip().lower() not in (
+    "0", "off", "false", "no")
+INBOUND_MODEL = os.environ.get("INBOUND_MODEL", "haiku").strip() or "haiku"
 
 # skip  = --dangerously-skip-permissions (full autonomy)
 # slack = gated: every non-trivial tool call posts Approve/Deny buttons
@@ -9732,6 +9742,68 @@ def run_email_ingest() -> dict:
     return {"ok": True, **facts, "triaged": triaged}
 
 
+_inbound_lock = threading.Lock()
+
+
+def inbound_model(system: str, prompt: str) -> str:
+    """The triage call: no tools (`--tools ""`), no MCP servers, a fixed system
+    prompt, the comment as stdin data, run in an empty directory so no
+    project's CLAUDE.md is read alongside it."""
+    with tempfile.TemporaryDirectory(prefix="sw-inbound-") as cwd:
+        proc = subprocess.run(
+            [CLAUDE_BIN, "-p", "--model", INBOUND_MODEL, "--output-format", "text",
+             "--strict-mcp-config", "--system-prompt", system, "--tools", ""],
+            input=prompt, capture_output=True, text=True, timeout=120,
+            cwd=cwd, env=claude_env())
+    if proc.returncode != 0 and not proc.stdout.strip():
+        raise RuntimeError(f"claude exited {proc.returncode}: {proc.stderr.strip()[-200:]}")
+    return proc.stdout
+
+
+def inbound_facts(app: str) -> str:
+    """The app's brand facts (`.silkworm/brand.toml [facts]`, phase 1), when
+    its repo has them; nothing otherwise."""
+    if not app or app == "studio":
+        return ""
+    cwd = (project_store.scope_for(project_store.slug_for(app)) or {}).get("cwd") or ""
+    path = Path(cwd) / ".silkworm" / "brand.toml" if cwd else None
+    if not path or not path.is_file():
+        return ""
+    import tomllib
+    facts = (tomllib.loads(path.read_text()).get("facts") or {})
+    return "; ".join(f"{k}: {v}" for k, v in facts.items())[:800]
+
+
+def inbound_file(item: dict, app: str) -> dict:
+    """A social bug report onto the app's board as a proposal (cap, dedup and
+    the shape rules as every other filing), or counted on the one it repeats."""
+    return pubinbound.file_bug(item, app=app, task_store=task_store,
+                               project_store=project_store, survey=unmerged_survey)
+
+
+def run_inbound() -> dict:
+    """One pass of publishing's inbound: poll, label, file. Serialised: the
+    loop and any later 'poll now' share one store and one set of cursors."""
+    with _inbound_lock:
+        return pubinbound.run(BASE_DIR, run_model=inbound_model, file=inbound_file,
+                              facts_for=inbound_facts)
+
+
+def _inbound_poller() -> None:
+    if not PUBLISHING_INBOUND:
+        log.info("publishing inbound off (PUBLISHING_INBOUND)")
+        return
+    time.sleep(120)     # let the bot settle before reaching outside
+    while True:
+        try:
+            got = run_inbound()
+            if got.get("accounts"):
+                log.info("inbound: %s", got)
+        except Exception:
+            log.exception("publishing inbound pass failed")
+        time.sleep(pubinbound.POLL_EVERY_S)
+
+
 def _email_watcher() -> None:
     if not (GMAIL_USER and GMAIL_APP_PASSWORD):
         log.info("gmail watching disabled (no GMAIL_USER / GMAIL_APP_PASSWORD)")
@@ -11857,6 +11929,7 @@ if __name__ == "__main__":
     for _i in range(max(0, WAKE_WORKERS)):
         daemons.start(_task_worker, f"wake{_i}", args=(_i, "wake"))
     daemons.start(_email_watcher, "email", forever=bool(GMAIL_USER and GMAIL_APP_PASSWORD))
+    daemons.start(_inbound_poller, "inbound", forever=PUBLISHING_INBOUND)
     daemons.start(_credential_watcher, "creds")
     daemons.start(_ideation_scheduler, "ideate")
     daemons.start(_digest_scheduler, "digest",

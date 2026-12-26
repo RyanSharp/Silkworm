@@ -54,6 +54,7 @@ import threemf
 import trader_companies
 import trader_research
 import trader_ml
+import pubinbound
 import trader_settings
 import unread
 
@@ -2881,6 +2882,10 @@ class Handler(BaseHTTPRequestHandler):
                                              tail=min(tail, 5000) if tail else None))
         elif url.path == "/api/stats":
             self._cached(cached_stats())
+        elif url.path == "/api/conversations":
+            # Publishing's inbound (pubinbound.py): comments and mentions on our
+            # accounts, labelled. Read here, never written, bot up or down.
+            self._cached(pubinbound.view(BASE_DIR))
         elif url.path == "/api/trader":
             # Read-only, and GET only: there is deliberately no POST /api/trader.
             self._cached(trader_status())
@@ -4316,6 +4321,31 @@ PAGE = r"""<!doctype html>
   .cal-list .it.x { color: var(--muted); text-decoration: line-through; }
   #calmodal h3 { font-size: var(--fs-sm); color: var(--muted); font-weight: var(--fw-semi);
                  text-transform: uppercase; letter-spacing: .04em; margin: var(--sp-4) 0 var(--sp-2); }
+  /* Conversations: comments and mentions on our accounts, labelled (pubinbound.py) */
+  #convmodal { position: fixed; inset: 0; background: var(--scrim); z-index: 40;
+               display: none; align-items: flex-start; justify-content: center; padding: var(--sp-8) var(--sp-4); }
+  #convmodal .box { background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-lg);
+                    width: min(1180px, 100%); max-height: 90vh; overflow: auto; padding: var(--sp-5) var(--sp-5); }
+  #convmodal .asof { font: var(--fs-xs) var(--mono); color: var(--muted); font-weight: var(--fw-regular); }
+  #convmodal h3 { font-size: var(--fs-sm); color: var(--muted); font-weight: var(--fw-semi);
+                  text-transform: uppercase; letter-spacing: .04em; margin: var(--sp-4) 0 var(--sp-2); }
+  .cv-bar { display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; margin: 0 0 var(--sp-4); }
+  .cv-bar .hint { color: var(--muted); font-size: var(--fs-sm); flex: 1 1 260px; }
+  .cv-acct { border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--sp-2) var(--sp-3);
+             margin: 0 0 var(--sp-2); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+  .cv-acct .h { font-weight: var(--fw-semi); }
+  .cv-acct .m, .cv-item .m { color: var(--muted); }
+  .cv-acct .no { color: var(--muted); }
+  .cv-acct .bad { color: var(--bad); }
+  .cv-item { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--panel);
+             padding: var(--sp-2) var(--sp-3); margin: 0 0 var(--sp-2); display: flex; flex-direction: column;
+             gap: var(--sp-1); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+  .cv-item .tx { color: var(--ink); white-space: pre-wrap; }
+  .cv-item .row { display: flex; gap: var(--sp-2); flex-wrap: wrap; align-items: baseline; }
+  .cv-lab { font: var(--fs-xs) var(--mono); border: 1px solid var(--line); border-radius: var(--r-pill);
+            padding: 0 var(--sp-2); }
+  .cv-lab.high { border-color: var(--bad-line); color: var(--bad); }
+  .cv-filed.bad { color: var(--bad); }
   /* the Playground: mocks agents published (mocks.py), each run sandboxed */
   #playmodal { position: fixed; inset: 0; background: var(--scrim); z-index: 40;
                display: none; align-items: flex-start; justify-content: center; padding: var(--sp-8) var(--sp-4); }
@@ -4986,18 +5016,18 @@ PAGE = r"""<!doctype html>
      Tasks, Projects, Learnings, Trader and the forms are one kind of thing:
      a sheet over a dimmed backdrop, its title row stuck to the top while
      the rest scrolls under it, ✕ in that row. */
-  #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box {
+  #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box, #convmodal .box {
     --box-pt: var(--sp-4); --box-px: var(--sp-6);
     padding: 0 var(--box-px) var(--sp-6); box-shadow: var(--el-3); overscroll-behavior: contain; }
   #fmodal .fbox { box-shadow: var(--el-3); border-color: var(--line); overscroll-behavior: contain; }
-  :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal) .box > h2 { position: sticky; top: 0; z-index: 3; background: var(--bg);
+  :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal) .box > h2 { position: sticky; top: 0; z-index: 3; background: var(--bg);
               display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap;
               margin: 0 calc(-1 * var(--box-px)) var(--sp-3);
               padding: var(--box-pt) calc(var(--box-px) + var(--tap) + var(--sp-2)) var(--sp-3) var(--box-px);
               border-bottom: 1px solid var(--line-soft); font-weight: var(--fw-semi); }
   /* ✕ rides the title row: in the flow but taking no room (a float beside
      a flex title would push the title's full-bleed edge in), stuck with it */
-  :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal) .box > .xclose { --xtop: calc(var(--box-pt) - var(--sp-05)); position: sticky; top: var(--xtop); z-index: 4;
+  :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal) .box > .xclose { --xtop: calc(var(--box-pt) - var(--sp-05)); position: sticky; top: var(--xtop); z-index: 4;
                    float: none; display: flex; width: var(--tap);
                    margin: var(--xtop) 0 calc(-1 * (var(--tap) + var(--xtop))) auto; }
   input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
@@ -5043,9 +5073,9 @@ PAGE = r"""<!doctype html>
   @keyframes toast-out { to { opacity: 0; transform: translate(-50%, 10px) scale(.98); } }
   /* a sheet opening: the backdrop fades, the sheet rises (a full-height
      sheet slides up on a phone); the panel over the board slides in */
-  #taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #fmodal, #moresheet.open {
+  #taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal, #fmodal, #moresheet.open {
     animation: fade-in var(--dur-2) var(--ease-std); }
-  #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box, #fmodal .fbox {
+  #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box, #convmodal .box, #fmodal .fbox {
     animation: sheet-in var(--dur-3) var(--ease-out); }
   #bdetail { animation: from-right var(--dur-3) var(--ease-out); box-shadow: var(--el-3); }
   /* ...and closing: a copy of it (closeSheet) leaves the way it came */
@@ -5147,7 +5177,7 @@ PAGE = r"""<!doctype html>
   /* What scrolls, scrolls to its own ends and stops there: a fling never
      carries on into the (fixed) page behind it. */
   nav, main, #bdetail, #filesheet .fsbox, .mv-stage, .mv-side,
-    :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal) .box { overscroll-behavior: contain; }
+    :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal) .box { overscroll-behavior: contain; }
   #backbtn { display: none; }
   .xclose { float: right; margin-left: var(--sp-2); }
   header { padding-top: max(var(--sp-25), env(safe-area-inset-top));
@@ -5243,16 +5273,16 @@ PAGE = r"""<!doctype html>
     .listtop { display: none; }      /* Needs you and + New thread live in the sidebar */
 
     /* the panels are pages beside the sidebar: no backdrop, no floating box */
-    #taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal { left: var(--side-w); top: var(--head-h); padding: 0;
+    #taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal { left: var(--side-w); top: var(--head-h); padding: 0;
       background: var(--bg); align-items: stretch; justify-content: stretch; z-index: 40; }
-    #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box {
+    #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box, #convmodal .box {
       --box-pt: var(--sp-4); --page-max: var(--doc-max);
       --box-px: max(var(--sp-8), calc((100vw - var(--side-w) - var(--page-max)) / 2));
       width: 100%; max-width: none; max-height: none; height: 100%; border: 0; border-radius: 0; box-shadow: none;
       animation: view-in var(--dur-2) var(--ease-out); --view-dx: 0px; }
-    #boardmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box { --page-max: var(--wide-max); }
+    #boardmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box, #convmodal .box { --page-max: var(--wide-max); }
     #boardmodal .box.pagemode { --page-max: var(--doc-max); }
-    :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal) .box > h2 { font-size: var(--fs-xl); }
+    :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal) .box > h2 { font-size: var(--fs-xl); }
     .bcols { grid-template-columns: repeat(5, minmax(0, 1fr)); overflow-x: visible; }
     .bfilters input { width: auto; flex: 0 1 320px; }
     .pcards { grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); gap: var(--sp-4); }
@@ -5409,8 +5439,8 @@ PAGE = r"""<!doctype html>
                         font-size: var(--fs-2xs); font-weight: var(--fw-bold); line-height: 18px; text-align: center; }
     #tabbar .tab .tbc:empty { display: none; }
     /* panels stop at the tab bar, so it stays to switch from them */
-    body:not(.reading):not(.kb) :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal) { bottom: var(--tabbar-h); }
-    #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box { padding-bottom: var(--sp-5); }
+    body:not(.reading):not(.kb) :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal) { bottom: var(--tabbar-h); }
+    #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box, #convmodal .box { padding-bottom: var(--sp-5); }
     body:not(.reading):not(.kb) #toast { bottom: calc(var(--tabbar-h) + var(--sp-3)); }
     /* More: the rest of the sections, a sheet over the page above the bar */
     #moresheet.open { display: flex; position: fixed; left: 0; right: 0; top: 0; bottom: var(--tabbar-h); z-index: 43;
@@ -5577,20 +5607,20 @@ PAGE = r"""<!doctype html>
     #composer label.attach { padding: 0; }
 
     /* panels: whole-screen sheets, scrolling inside, closed by their ✕ */
-    #taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #fmodal { padding: 0; }
-    #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box, #fmodal .fbox {
+    #taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal, #fmodal { padding: 0; }
+    #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box, #convmodal .box, #fmodal .fbox {
       width: 100%; max-width: 100%; height: 100%; max-height: none; border-radius: 0;
       border: 0; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; box-shadow: none;
       padding: var(--safe-t) var(--safe-r) calc(var(--sp-5) + var(--safe-b)) var(--safe-l);
       animation-name: sheet-up; }
-    #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box {
+    #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box, #convmodal .box {
       --box-pt: var(--safe-t); --box-px: var(--safe-l); padding-top: 0; }
     .sheet-ghost > .box, .sheet-ghost > .fbox { animation-name: sheet-down !important; }
-    #taskmodal h2, #boardmodal h2, #learnmodal h2, #tradermodal h2, #playmodal h2, #calmodal h2 { font-size: var(--fs-xl); gap: var(--sp-2); }
-    :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal) .box > h2 { min-height: calc(var(--box-pt) + var(--tap) + var(--sp-25)); padding-right: calc(var(--box-px) + var(--tap)); }
+    #taskmodal h2, #boardmodal h2, #learnmodal h2, #tradermodal h2, #playmodal h2, #calmodal h2, #convmodal h2 { font-size: var(--fs-xl); gap: var(--sp-2); }
+    :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal) .box > h2 { min-height: calc(var(--box-pt) + var(--tap) + var(--sp-25)); padding-right: calc(var(--box-px) + var(--tap)); }
     #tradermodal .box { --box-px: max(var(--sp-3), var(--safe-l)); padding-left: max(var(--sp-3), var(--safe-l)); padding-right: max(var(--sp-3), var(--safe-r)); }
     .xclose { position: sticky; top: 0; z-index: 2; }
-    :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal) .box > .xclose { --xtop: calc(var(--box-pt) - var(--sp-05)); }
+    :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal) .box > .xclose { --xtop: calc(var(--box-pt) - var(--sp-05)); }
     /* a mock on a phone: the frame takes the width, comments a sheet over it */
     .mv-stage { padding: 0; }
     .mv-stage iframe { border: 0; border-radius: 0; box-shadow: none; }
@@ -5736,6 +5766,7 @@ PAGE = r"""<!doctype html>
     <button class="snitem" id="sn-threads" onclick="deskNav('threads')" title="Threads — the conversations">💬<span class="snl">Threads</span><span class="sncount" id="snc-threads"></span></button>
     <button class="snitem" id="sn-projects" onclick="deskNav('projects')" title="Projects — boards and backlogs">🗂<span class="snl">Projects</span></button>
     <button class="snitem" id="sn-trader" onclick="deskNav('trader')" title="Trader — read-only status">📈<span class="snl">Trader</span></button>
+    <button class="snitem" id="sn-conversations" onclick="deskNav('conversations')" title="Conversations — comments and mentions on our accounts">💬<span class="snl">Conversations</span></button>
     <button class="snitem" id="sn-playground" onclick="deskNav('playground')" title="Playground — mocks agents shared, running live">🧪<span class="snl">Playground</span><span class="sncount" id="snc-playground"></span></button>
     <button class="snitem" id="sn-calendar" onclick="deskNav('calendar')" title="Calendar — publishing slots and campaign beats">🗓<span class="snl">Calendar</span></button>
     <button class="snitem" id="sn-tasks" onclick="deskNav('tasks')" title="Tasks — the work Silkworm manages">📋<span class="snl">Tasks</span><span class="sncount" id="snc-tasks"></span></button>
@@ -5826,6 +5857,7 @@ PAGE = r"""<!doctype html>
 <div id="moresheet" role="dialog" aria-label="More" onclick="if(event.target.id==='moresheet')closeMoreSheet()">
   <div class="box">
     <button class="mrow" id="mr-trader" onclick="moreGo('trader')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16"/><path d="M5 15l4-4 3 3 7-7"/></svg><span>Trader</span><span class="mnote">read-only status</span></button>
+    <button class="mrow" id="mr-conversations" onclick="moreGo('conversations')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><span>Conversations</span><span class="mnote">comments on our accounts</span></button>
     <button class="mrow" id="mr-playground" onclick="moreGo('playground')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/></svg><span>Playground</span><span class="mnote">mocks agents shared</span></button>
     <button class="mrow" id="mr-calendar" onclick="moreGo('calendar')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg><span>Calendar</span><span class="mnote">publishing slots and beats</span></button>
     <button class="mrow" id="mr-spend" onclick="moreGo('spend')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M14.5 9.5c-.5-1-1.4-1.5-2.5-1.5-1.4 0-2.5.8-2.5 2s1 1.6 2.5 2 2.5.8 2.5 2-1.1 2-2.5 2c-1.1 0-2-.5-2.5-1.5M12 6.5v11"/></svg><span>Spend</span><span class="mnote">per project per week</span></button>
@@ -5935,6 +5967,14 @@ PAGE = r"""<!doctype html>
     <h2>🗓 Calendar <span class="asof" id="calasof"></span></h2>
     <div class="cal-bar"><button class="ghost btn-sm" onclick="calStep(-1)" title="the week before">← Week</button><button class="ghost btn-sm" onclick="calStep(0)" title="this week">This week</button><button class="ghost btn-sm" onclick="calStep(1)" title="the week after">Week →</button><span class="hint">Publishing's slots per account, and where release-campaign beats would land. Nothing here posts: beats are drafts waiting for the content and approval steps that come later.</span></div>
     <div id="callist"><div class="hint">Reading the calendar…</div></div>
+  </div>
+</div>
+<div id="convmodal" onclick="if(event.target.id==='convmodal')toggleConv()">
+  <div class="box">
+    <button class="ghost xclose" onclick="toggleConv()" title="close">✕</button>
+    <h2>💬 Conversations <span class="asof" id="cvasof"></span></h2>
+    <div class="cv-bar"><span class="hint">Comments, replies and mentions on our publishing accounts, each with one label. Bug reports are filed as proposals in the app's project. Nothing here replies, likes or hides anything.</span></div>
+    <div id="cvlist"><div class="hint">Reading the conversations…</div></div>
   </div>
 </div>
 <div id="playmodal" onclick="if(event.target.id==='playmodal')togglePlay()">
@@ -6658,7 +6698,7 @@ function unreadOf(s) {
 // Something over the open thread: a panel, a form, the alerts, the image
 // viewer, the attachments drawer. The thread under it is not being read.
 function threadCovered() {
-  for (const id of ["fmodal", "taskmodal", "boardmodal", "learnmodal", "tradermodal", "playmodal", "calmodal"]) {
+  for (const id of ["fmodal", "taskmodal", "boardmodal", "learnmodal", "tradermodal", "playmodal", "calmodal", "convmodal"]) {
     const el = document.getElementById(id);
     if (el && el.style.display === "flex") return true;
   }
@@ -11356,6 +11396,93 @@ function drawCal() {
 // and /api -- from /mocks/raw/, whose every response carries the CSP that
 // blocks all its connections (visualizer.MOCK_CSP). Nothing of a mock is
 // ever put into this page itself.
+// --- Conversations ---
+// Publishing's inbound (pubinbound.py, docs/publishing-v2.md §3): what people
+// said to our accounts, labelled, with what each account cannot see said
+// alongside so silence is never read as nobody saying anything. Read-only:
+// GET /api/conversations.
+let cvAnswer = null, cvAsk = 0;
+function convIsOpen() { return panelOpen("convmodal"); }
+function toggleConv() {
+  const m = document.getElementById("convmodal");
+  const open = !convIsOpen();
+  showSheet(m, open);
+  if (open) { skelIfEmpty(document.getElementById("cvlist"), "row", 3); refreshConv(); }
+}
+async function refreshConv() {
+  const ask = ++cvAsk;
+  let a;
+  try { a = await readJSON("/api/conversations"); }
+  catch (e) { a = {ok: false, error: "the dashboard did not answer (" + (e && e.message || e) + ")"}; }
+  if (ask !== cvAsk) return a;
+  cvAnswer = a || {ok: false, error: "no answer"};
+  drawConv();
+  return cvAnswer;
+}
+const CV_LABELS = {abuse: "abuse", bug: "bug", press_or_business: "press or business", question: "question",
+                   feature_request: "feature request", other: "other", praise: "praise", spam: "spam"};
+const CV_PLATFORMS = {youtube: "YouTube", bluesky: "Bluesky", threads: "Threads", instagram: "Instagram", tiktok: "TikTok", x: "X"};
+function cvFiled(f) {
+  if (!f || !f.state) return "";
+  if (f.state === "filed") return `<span class="cv-filed">filed as ${esc(f.task || "")}${f.count > 1 ? ` · ${esc(String(f.count))} reports` : ""}</span>`;
+  if (f.state === "duplicate") return `<span class="cv-filed">counted on ${esc(f.task || "")} · now ${esc(String(f.count || 2))} reports</span>`;
+  return `<span class="cv-filed bad">couldn't file: ${esc(f.error || "refused")}</span>`;
+}
+function cvAcct(r) {
+  const p = r.poll || {};
+  const st = p.error ? `<span class="bad">last read failed: ${esc(p.error)}</span>`
+    : p.skipped ? `<span class="no">${esc(p.skipped)}</span>`
+    : p.at ? `<span class="m">read ${esc(age(p.at))}${p.new ? `, ${esc(String(p.new))} new` : ""}</span>`
+    : `<span class="no">not read yet</span>`;
+  const sees = (r.sees || []).length ? esc(r.sees.join(", ")) : "nothing yet";
+  return `<div class="cv-acct" data-acct="${esc(r.id)}"><span class="h">${esc(r.id)}</span> <span class="m">${esc(CV_PLATFORMS[r.platform] || r.platform || "")}${r.app ? " · " + esc(r.app) : ""}</span> · ${st}`
+    + `<div>sees: ${sees}</div>`
+    + ((r.blind || []).length ? `<div class="no">cannot see: ${(r.blind || []).map(esc).join("; ")}</div>` : "") + `</div>`;
+}
+// Only an https link to the platform is ever made clickable.
+function cvLink(u) { return typeof u === "string" && /^https:\/\/[^\s"'<>]+$/.test(u) ? u : ""; }
+function cvItem(it) {
+  const lab = it.label || "unlabelled";
+  const hi = it.priority === "high" ? " high" : "";
+  const tip = esc((it.why || "") + (it.label_by && it.label_by !== "model" ? " (" + it.label_by + ")" : ""));
+  const text = it.trimmed ? `<span class="m">text removed after 90 days</span>` : esc(it.text || "");
+  return `<div class="cv-item" data-item="${esc(it.id)}"><div class="row"><span class="cv-lab${hi}" title="${tip}">${esc(CV_LABELS[lab] || lab)}</span>`
+    + `${it.money ? `<span class="cv-lab high" title="money, refunds or purchases: yours, never drafted">money</span>` : ""}`
+    + `<span class="m">${esc(it.author_name || "someone")} · ${esc(CV_PLATFORMS[it.platform] || it.platform || "")} ${esc(it.kind || "")} on ${esc(it.on_post || "")} · ${esc(age(it.at))}</span>`
+    + `${cvLink(it.url) ? `<a class="plink" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">open ↗</a>` : ""}</div>`
+    + `<div class="tx">${text}</div>`
+    + `${it.triage_error ? `<div class="m">${esc(it.triage_error)}; tried again next pass</div>` : ""}`
+    + `${cvFiled(it.filed) ? `<div>${cvFiled(it.filed)}</div>` : ""}</div>`;
+}
+function convHtml(a) {
+  if (!a || !a.ok) return `<div class="hint">${esc((a && a.error) || "The conversations could not be read.")}</div>`;
+  const out = [];
+  if (!a.configured) out.push(`<div class="hint">No publishing accounts yet: they are added with v1's <code>silkworm social account add</code> (publishing/accounts.json), and read here once connected.</div>`);
+  const items = a.items || [];
+  let cur = null;
+  for (const it of items) {
+    const lab = it.label || "unlabelled";
+    if (lab !== cur) { cur = lab; out.push(`<h3>${esc(CV_LABELS[lab] || lab)}</h3>`); }
+    out.push(cvItem(it));
+  }
+  if (!items.length && a.configured) out.push(`<div class="hint">Nothing said to these accounts yet.</div>`);
+  if (a.spam) out.push(`<div class="hint">${esc(String(a.spam))} spam ${a.spam === 1 ? "comment" : "comments"} hidden.</div>`);
+  // What each account reads and what it cannot, so silence is never taken
+  // for nobody having said anything.
+  const others = Object.entries(a.platforms || {});
+  if ((a.accounts || []).length || others.length) out.push(`<h3>Accounts</h3>`);
+  out.push((a.accounts || []).map(cvAcct).join(""));
+  if (others.length) out.push(`<div class="cv-acct"><span class="h">Not connected</span>` + others.map(([p, c]) =>
+    `<div class="no">${esc(CV_PLATFORMS[p] || p)}: ${(c.blind || []).map(esc).join("; ")}</div>`).join("") + `</div>`);
+  return out.join("");
+}
+function drawConv() {
+  const a = cvAnswer || {};
+  const asof = document.getElementById("cvasof");
+  if (asof) asof.textContent = a.ok && a.read_at ? "read " + age(a.read_at) : "";
+  const el = document.getElementById("cvlist");
+  if (el) setHTML(el, convHtml(a));
+}
 const MOCK_SANDBOX = "allow-scripts";
 const MOCK_WIDTHS = {phone: 375, desktop: 1280};
 let playAnswer = null, playProject = null, mockOpen = null, playAsk = 0;
@@ -16723,11 +16850,12 @@ function setHome(tab) {
 // (tabNow), so a deep link, a panel's ✕ or the back gesture all leave the bar
 // right -- the bar is never the thing that remembers.
 const TAB_NAMES = {inbox: "Needs you", threads: "Threads", projects: "Projects", tasks: "Tasks", more: "More"};
-const MORE_NAMES = {trader: "Trader", playground: "Playground", calendar: "Calendar", spend: "Spend", learnings: "Learnings", settings: "Settings"};
+const MORE_NAMES = {trader: "Trader", conversations: "Conversations", playground: "Playground", calendar: "Calendar", spend: "Spend", learnings: "Learnings", settings: "Settings"};
 // What More's rows have open, if any.
 function moreSection() {
   if (boardIsOpen() && spendOpen) return "spend";
   if (traderIsOpen()) return "trader";
+  if (convIsOpen()) return "conversations";
   if (playIsOpen() || mockIsOpen()) return "playground";
   if (calIsOpen()) return "calendar";
   if (panelOpen("learnmodal")) return "learnings";
@@ -16995,6 +17123,8 @@ async function openLink(q) {
   } else if (view === "calendar") {
     calWeek = Math.max(-52, Math.min(52, parseInt(q.get("week") || "0", 10) || 0));
     if (!calIsOpen()) toggleCal(); else refreshCal();
+  } else if (view === "conversations") {
+    if (!convIsOpen()) toggleConv(); else refreshConv();
   } else if (view === "playground") {
     playProject = q.has("project") ? q.get("project") : null;
     if (!playIsOpen()) togglePlay(); else refreshPlay();
@@ -17266,7 +17396,7 @@ function store() {
 // filled in, files picked, a message still on its way -- or any panel open,
 // since the reload brings back only the thread (a task opened from a
 // notification, say, which is exactly how an idle app comes back).
-const PANELS = ["fmodal", "taskmodal", "boardmodal", "learnmodal", "tradermodal", "playmodal", "calmodal"];
+const PANELS = ["fmodal", "taskmodal", "boardmodal", "learnmodal", "tradermodal", "playmodal", "calmodal", "convmodal"];
 function midTask() {
   if (staged.reply.length || staged.nt.length) return true;
   if (mockIsOpen()) return true;
@@ -17363,7 +17493,7 @@ function panelOpen(id) {
 }
 // Which list j/k walk when no panel is open: Needs you (home) or the threads.
 let deskRegion = "inbox", kselKey = "";
-const DESK_SECTIONS = ["inbox", "threads", "projects", "trader", "playground", "calendar", "tasks", "spend", "learnings"];
+const DESK_SECTIONS = ["inbox", "threads", "projects", "trader", "conversations", "playground", "calendar", "tasks", "spend", "learnings"];
 // The sidebar item for what is on screen.
 function deskSection() {
   if (boardIsOpen()) {
@@ -17373,6 +17503,7 @@ function deskSection() {
   }
   if (panelOpen("taskmodal")) return "tasks";
   if (traderIsOpen()) return "trader";
+  if (convIsOpen()) return "conversations";
   if (playIsOpen()) return "playground";
   if (calIsOpen()) return "calendar";
   if (panelOpen("learnmodal")) return "learnings";
@@ -17383,6 +17514,7 @@ function closePanels(keep) {
   if (keep !== "tasks" && panelOpen("taskmodal")) showSheet(document.getElementById("taskmodal"), false);
   if (keep !== "board" && boardIsOpen()) { closeBoard(); taskPageId = null; spendOpen = false; }
   if (keep !== "trader" && traderIsOpen()) toggleTrader();
+  if (keep !== "conversations" && convIsOpen()) toggleConv();
   if (keep !== "playground" && playIsOpen()) togglePlay();
   if (keep !== "calendar" && calIsOpen()) toggleCal();
   if (keep !== "learnings" && panelOpen("learnmodal")) toggleLearn();
@@ -17408,6 +17540,7 @@ function deskNav(k) {
     }
   } else if (k === "spend") { closePanels("board"); openSpend(); }
   else if (k === "trader") { closePanels("trader"); if (!traderIsOpen()) toggleTrader(); }
+  else if (k === "conversations") { closePanels("conversations"); if (!convIsOpen()) toggleConv(); }
   else if (k === "playground") { closePanels("playground"); if (!playIsOpen()) togglePlay(); }
   else if (k === "calendar") { closePanels("calendar"); if (!calIsOpen()) toggleCal(); }
   else if (k === "learnings") { closePanels("learnings"); if (!panelOpen("learnmodal")) toggleLearn(); }
@@ -17439,6 +17572,8 @@ function deskQuery() {
     if (traderTab === "research") rsToQuery(q);
     if (traderTab === "companies") cpToQuery(q);
     if (traderTab === "ml") mlToQuery(q);
+  } else if (convIsOpen()) {
+    q.set("view", "conversations");
   } else if (playIsOpen() || mockIsOpen()) {
     q.set("view", "playground");
     if (playProject !== null) q.set("project", playProject);
@@ -17601,6 +17736,7 @@ function deskEscape(e) {
   if (document.body.classList.contains("tsplit")) { taskPageId = null; taskPageData = null; closeBoard(); return deskSync(); }
   if (boardIsOpen()) { closeBoard(); taskPageId = null; spendOpen = false; return deskSync(); }
   if (traderIsOpen()) { toggleTrader(); return deskSync(); }
+  if (convIsOpen()) { toggleConv(); return deskSync(); }
   if (playIsOpen()) { togglePlay(); return deskSync(); }
   if (panelOpen("learnmodal")) { toggleLearn(); return deskSync(); }
   if (panelOpen("taskmodal")) { toggleTasks(); return deskSync(); }

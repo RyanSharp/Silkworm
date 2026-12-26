@@ -36,3 +36,30 @@ def scrub(text, known=()) -> str:
     for pat in SECRETS:
         out = pat.sub(lambda m: (m.group(1) if m.groups() else "") + "[redacted]", out)
     return out
+
+
+# Personal details in what a member of the public wrote (pubinbound.py's bug
+# reports): what a task goal must never carry. A link can name a profile, so
+# links go too; the goal carries its own link to the comment instead.
+PERSONAL = [
+    (re.compile(r"(?i)\b(?:https?://|www\.)\S+"), "[link]"),
+    (re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"), "[email]"),
+    (re.compile(r"(?<![\w@])@[\w.-]+"), "[handle]"),
+]
+_PHONE = re.compile(r"(?<!\w)\+?\d[\d ().-]{7,}\d(?!\w)")
+_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _phone(m) -> str:
+    """Nine digits or more, and not a date, is a phone number."""
+    t = m.group(0)
+    return t if _DATE.match(t) or sum(c.isdigit() for c in t) < 9 else "[phone]"
+
+
+def personal(text) -> str:
+    """`text` with links, email addresses, @handles and phone numbers
+    replaced, and anything shaped like a credential scrubbed as well."""
+    out = scrub(text)
+    for pat, repl in PERSONAL:
+        out = pat.sub(repl, out)
+    return _PHONE.sub(_phone, out)
