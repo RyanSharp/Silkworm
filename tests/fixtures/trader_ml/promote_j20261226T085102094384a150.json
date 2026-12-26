@@ -1,0 +1,12 @@
+{
+ "job_id": "j20261226T085102094384a150",
+ "argv": [
+  "/Users/someone/workspace/Silkworm/bin/silkworm",
+  "task",
+  "--propose",
+  "--project",
+  "trader",
+  "Owner decision (research only, nothing has changed): ML console run j20261226T085102094384a150 (dip_n10+tom, spec 6c32f2cdc2fd1bc0) out of sample 2008-01-02..2024-12-24: tuned Sharpe 0.56 vs untuned 0.58 (halves: first_half 0.70 vs 0.69, second_half 0.45 vs 0.46), CAGR 2.4% vs 3.3%, MaxDD -4.2% vs -8.1%; SPY Sharpe 0.56. Honesty: 18 trials of this strategy (2 console, 16 pre-registered), Deflated Sharpe 0.96, Holm p 1.000; sealed holdout not read. Full result: data/research/ml_console/jobs/j20261226T085102094384a150/result.json. Decide whether it deserves a pre-registered study and a shadow; promoting it does not deploy anything."
+ ],
+ "filed": false
+}

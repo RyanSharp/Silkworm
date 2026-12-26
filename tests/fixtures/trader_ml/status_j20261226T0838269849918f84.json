@@ -1,0 +1,23 @@
+{
+ "job_id": "j20261226T0838269849918f84",
+ "state": "done",
+ "submitted": "2026-12-26T08:38:26+00:00",
+ "strategy_key": "tom",
+ "spec_hash": "5cc4db101f22345c",
+ "note": "console smoke run (tsk_18298e0e74): defaults, lr",
+ "cancel_requested": false,
+ "attempts": 1,
+ "started": "2026-12-26T08:38:27+00:00",
+ "waiting": null,
+ "child_pid": 87825,
+ "finished": "2026-12-26T08:39:04+00:00",
+ "error": null,
+ "progress": {
+  "stage": "scoring",
+  "step": 3,
+  "steps": 4,
+  "updated": "2026-12-26T08:39:03+00:00"
+ },
+ "dispatch_window_now": null,
+ "worker_alive": false
+}

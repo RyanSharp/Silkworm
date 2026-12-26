@@ -1,0 +1,25 @@
+{
+ "jobs": [
+  {
+   "job_id": "j20261226T0838269849918f84",
+   "state": "done",
+   "submitted": "2026-12-26T08:38:26+00:00",
+   "started": "2026-12-26T08:38:27+00:00",
+   "finished": "2026-12-26T08:39:04+00:00",
+   "strategy_key": "tom",
+   "note": "console smoke run (tsk_18298e0e74): defaults, lr",
+   "error": null
+  },
+  {
+   "job_id": "j20261226T085102094384a150",
+   "state": "done",
+   "submitted": "2026-12-26T08:51:02+00:00",
+   "started": "2026-12-26T08:51:02+00:00",
+   "finished": "2026-12-26T08:55:12+00:00",
+   "strategy_key": "dip_n10+tom",
+   "note": "console smoke run 2 (tsk_18298e0e74): blend, relative label, macro, phi sizing",
+   "error": null
+  }
+ ],
+ "worker_alive": false
+}

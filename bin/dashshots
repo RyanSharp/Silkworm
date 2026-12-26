@@ -148,6 +148,28 @@ RESEARCH_FIXTURE = REPO / "tests" / "fixtures" / "trader_research"
 #: trader's company profiles, as trader wrote them: data/companies/index.json
 #: and CAT, BRK.B and XOM (the Companies tab's input).
 COMPANIES_FIXTURE = REPO / "tests" / "fixtures" / "trader_companies"
+#: The ML console's real CLI output (tests/test_trader_ml.py's fixtures).
+ML_FIXTURE = REPO / "tests" / "fixtures" / "trader_ml"
+#: The stand-in's scripts/ml_console.py: answers reads from ML_FIXTURE and
+#: refuses every write, so a screenshot run can never submit, unseal or file.
+ML_STANDIN = r'''
+import json, sys
+from pathlib import Path
+fix = Path(FIXTURE)
+args = sys.argv[1:]
+def out(o, code=0):
+    print(json.dumps(o)); sys.exit(code)
+cmd, rest = (args[0], args[1:]) if args else ("", [])
+if cmd in ("describe", "list"):
+    out(json.loads((fix / f"{cmd}.json").read_text()))
+if cmd in ("status", "result", "curves") and rest and (fix / f"{cmd}_{rest[0]}.json").exists():
+    out(json.loads((fix / f"{cmd}_{rest[0]}.json").read_text()))
+if cmd == "trials" and rest == ["tom"]:
+    out(json.loads((fix / "trials_tom.json").read_text()))
+if cmd == "promote" and rest[1:] == [] and (fix / f"promote_{rest[0]}.json").exists():
+    out(json.loads((fix / f"promote_{rest[0]}.json").read_text()))
+out({"ok": False, "errors": ["screenshot harness: read-only"]}, 2)
+'''
 
 #: A release plan to draw, shaped as releases.plan answers.
 SAMPLE_PLAN = {
@@ -535,7 +557,11 @@ def stand_in_trader(tmp: Path, fixture: Path = None) -> Path:
     (root / "scripts").mkdir(exist_ok=True)
     (root / "scripts" / "trader_status.py").write_text("# stand-in: see .venv/bin/python3\n")
     py = root / ".venv" / "bin" / "python3"
-    py.write_text(f"#!/bin/sh\nexec cat '{fixture or TRADER_FIXTURE}'\n")
+    # The ML console's CLI runs under this same interpreter path: that one
+    # call goes to a real Python running the read-only stand-in.
+    (root / "scripts" / "ml_console.py").write_text(ML_STANDIN.replace("FIXTURE", repr(str(ML_FIXTURE))))
+    py.write_text(f"#!/bin/sh\nif [ \"$1\" = scripts/ml_console.py ]; then exec '{sys.executable}' \"$@\"; fi\n"
+                  f"exec cat '{fixture or TRADER_FIXTURE}'\n")
     py.chmod(0o755)
     # The Research tab reads trader's catalog and study docs as files: the
     # real ones captured in tests/fixtures/trader_research, plus the pictures
@@ -1149,6 +1175,14 @@ def views(ex: dict, project: str) -> list[tuple[str, str]]:
         ("companies-brk", "/?view=trader&tab=companies&t=BRK.B"),
         ("companies-brk-peers", "/?view=trader&tab=companies&t=BRK.B&sec=peers"),
         ("light-companies-cat", "/?view=trader&tab=companies&t=CAT&theme=light"),
+        # The ML console (trader_ml.py), from the two real smoke runs' output:
+        # the runs, the form, a blend's result, a single run's, compare.
+        ("ml", "/?view=trader&tab=ml"),
+        ("ml-new", "/?view=trader&tab=ml&ml=new"),
+        ("ml-result", "/?view=trader&tab=ml&ml=result&job=j20261226T085102094384a150"),
+        ("ml-result-tom", "/?view=trader&tab=ml&ml=result&job=j20261226T0838269849918f84"),
+        ("ml-compare", "/?view=trader&tab=ml&ml=compare&cmp=j20261226T0838269849918f84,j20261226T085102094384a150"),
+        ("light-ml-result", "/?view=trader&tab=ml&ml=result&job=j20261226T085102094384a150&theme=light"),
         # The Settings tab (trader_settings.py): a contact set, no login yet.
         ("trader-settings", "/?view=trader&tab=settings"),
         ("light-trader-settings", "/?view=trader&tab=settings&theme=light"),
@@ -1520,7 +1554,8 @@ def snapper(tmp: Path) -> Path:
 
 def shoot_desktop(targets, shots, out: Path, wait: float, tmp: Path, width: int = DESKTOP):
     exe = snapper(tmp)
-    height = DESKTOPS.get(width, 860)
+    # DASHSHOTS_HEIGHT: a taller window, to see a whole long page in one shot.
+    height = int(os.environ.get("DASHSHOTS_HEIGHT") or 0) or DESKTOPS.get(width, 860)
     for view, path in shots:
         for suffix, base in targets:
             dest = out / f"{view}-{width}{suffix}.png"

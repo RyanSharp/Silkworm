@@ -52,6 +52,7 @@ import dismissals
 import threemf
 import trader_companies
 import trader_research
+import trader_ml
 import trader_settings
 import unread
 
@@ -3012,6 +3013,30 @@ class Handler(BaseHTTPRequestHandler):
                     else "the bot did not answer (still rendering, or it restarted); try again"}
         return answer
 
+    def _trader_ml(self, payload: dict) -> dict:
+        """/api/trader/ml: the ML console (trader_ml.handle). Every action, reads
+        included, is a POST of JSON, and is held to the cross-site checks here
+        even on loopback: a page in a browser on the mini could otherwise post
+        a form to 127.0.0.1, which needs no token. Writes through serve need
+        the owner; unseal and promote need the owner always (loopback is the
+        CLI, a tunnel or an agent's curl -- an unseal is once and for good, and
+        a promote files work for the owner to decide)."""
+        forged = cross_site_refusal(self.headers)
+        if forged:
+            return {"ok": False, "error": forged}
+        action = str((payload or {}).get("action") or "")
+        if action not in trader_ml.READS | trader_ml.WRITES:
+            return {"ok": False, "error": "unknown action"}
+        if action in trader_ml.OWNER_ONLY or (action in trader_ml.WRITES and proxied(self.headers)):
+            owner, why = self._owner()
+            if not owner:
+                log_owner_refusal(why)
+                return {"ok": False, "error": ("only the owner, on the dashboard through Tailscale, can "
+                                               + ("unseal a holdout" if action == "unseal"
+                                                  else "file a proposal from a run" if action == "promote"
+                                                  else "change the ML console"))}
+        return trader_ml.handle(action, payload, trader_cwd(), BASE_DIR)
+
     def _trader_settings(self, payload: dict) -> dict:
         """/api/trader/settings: save one of the Settings card's values into
         trader's .env, or queue the refresh that uses them. Only the owner:
@@ -3174,6 +3199,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(self._open_model(payload))
         elif url.path == "/api/trader/settings":
             self._json(self._trader_settings(payload))
+        elif url.path == "/api/trader/ml":
+            self._json(self._trader_ml(payload))
         elif url.path == "/api/summaries":
             # Generating a summary runs a model, so allow a generous timeout.
             answer = bot_call("/summaries", payload, timeout=180)
@@ -4468,6 +4495,53 @@ PAGE = r"""<!doctype html>
   .tr-card table.cp-ins td.tr-sl { min-width: 9em; }
   .tr-card table.cp-val th { width: auto; }
   /* the Trader's Research tab: trader's research catalog and study docs */
+  /* the Trader's ML console tab (trader_ml.py) */
+  .ml-lede { margin: var(--sp-1) 0 var(--sp-2); }
+  .ml-presets { display: flex; flex-wrap: wrap; gap: var(--sp-15); align-items: center; margin: var(--sp-2) 0; }
+  .ml-presets input, .ml-presets select, .ml-in input, .ml-in select, .ml-dlg textarea { background: var(--sunken); color: var(--ink);
+    border: 1px solid var(--line); border-radius: var(--r-md); font: inherit; font-size: var(--fs-base); padding: var(--sp-1) var(--sp-2); min-height: var(--tap); }
+  .ml-in input[type=checkbox], .ml-strat input[type=checkbox], .ml-sym input[type=checkbox], .ml-runs input[type=checkbox] { min-height: 0; width: 1.25em; height: 1.25em; }
+  .ml-in input[type=number] { width: 8em; }
+  .ml-in input.ml-wide { width: min(28em, 100%); }
+  .ml-g { border: 1px solid var(--line); border-radius: var(--r-md); margin: 0 0 var(--sp-2); padding: var(--sp-1) var(--sp-3); background: var(--panel); }
+  .ml-g > summary { cursor: pointer; min-height: var(--tap); display: flex; align-items: center; gap: var(--sp-2); text-transform: capitalize; }
+  .ml-lv { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-05) var(--sp-3); padding: var(--sp-2) 0; border-top: 1px solid var(--line); align-items: center; }
+  .ml-lv.full { grid-template-columns: minmax(0, 1fr); }
+  .ml-lv.off { opacity: .6; }
+  .ml-lv.ch .ml-lk b { color: var(--accent); }
+  .ml-lk { overflow-wrap: anywhere; }
+  .ml-b { font-size: var(--fs-xs); margin-left: var(--sp-1); }
+  .ml-h { grid-column: 1 / -1; font-size: var(--fs-sm); }
+  .ml-na { padding: var(--sp-2) 0; font-size: var(--fs-sm); border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+  .ml-strats { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: var(--sp-15); margin: var(--sp-1) 0; }
+  .ml-strat { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--sp-15) var(--sp-2); min-height: var(--tap); }
+  .ml-strat.on { border-color: var(--accent-line); }
+  .ml-strat .ml-sd { flex-basis: 100%; font-size: var(--fs-xs); }
+  .ml-strat input.ml-w { width: 5em; background: var(--sunken); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r-md); font: inherit; padding: var(--sp-05) var(--sp-1); }
+  .ml-sym { display: inline-flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; }
+  .ml-submit { border-top: 1px solid var(--line); padding: var(--sp-2) 0; margin-top: var(--sp-2); }
+  .ml-submit button { min-height: var(--tap); margin: var(--sp-1) var(--sp-1) 0 0; }
+  .ml-probs { margin: var(--sp-1) 0; padding-left: var(--sp-35); font-size: var(--fs-sm); }
+  .ml-pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 22em; overflow: auto; margin: var(--sp-1) 0; }
+  .ml-live { margin-bottom: var(--sp-2); }
+  .ml-live button { min-height: var(--tap); margin-top: var(--sp-15); }
+  .ml-prog { margin: var(--sp-15) 0; }
+  .ml-bar { height: 6px; background: var(--line); border-radius: var(--r-pill); overflow: hidden; margin-top: var(--sp-05); max-width: 420px; }
+  .ml-bar i { display: block; height: 100%; background: var(--series-1); border-radius: var(--r-pill); }
+  .ml-runs td { vertical-align: top; }
+  .ml-honest p { margin: var(--sp-1) 0; }
+  .ml-honest .ml-post { font-size: var(--fs-base); }
+  .ml-warn { margin: var(--sp-1) 0; padding-left: var(--sp-35); }
+  .ml-acts { margin: var(--sp-3) 0; display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; }
+  .ml-acts button { min-height: var(--tap); }
+  button.ml-danger { color: var(--bad); border-color: var(--bad); }
+  button.ml-danger-solid { background: var(--bad); border-color: var(--bad); }
+  .ml-dlg { position: fixed; inset: 0; background: var(--scrim); display: flex; align-items: center; justify-content: center; z-index: 80; padding: var(--sp-3); }
+  .ml-dlg-box { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg); padding: var(--sp-35); max-width: 34em; width: 100%; max-height: 90vh; overflow: auto; }
+  .ml-dlg textarea { width: 100%; box-sizing: border-box; margin: var(--sp-1) 0; }
+  .ml-dlg-b { display: flex; justify-content: flex-end; gap: var(--sp-2); flex-wrap: wrap; margin-top: var(--sp-2); }
+  .ml-dlg-b button { min-height: var(--tap); }
+  .ml-goal { margin: var(--sp-1) 0; padding: var(--sp-2) var(--sp-3); border-left: 3px solid var(--line); font-size: var(--fs-sm); overflow-wrap: anywhere; }
   .rs-nav { display: flex; gap: var(--sp-1); margin: var(--sp-2) 0 var(--sp-25); border-bottom: 1px solid var(--line); }
   .rs-pg { background: transparent; color: var(--muted); border: 0; border-bottom: 2px solid transparent; font: inherit;
            font-size: var(--fs-md); padding: var(--sp-15) var(--sp-25); cursor: pointer; margin-bottom: -1px; }
@@ -5851,7 +5925,7 @@ PAGE = r"""<!doctype html>
   <div class="box">
     <button class="ghost xclose" onclick="toggleTrader()" title="close">✕</button>
     <h2>📈 Trader <span class="ro">read-only</span> <span class="asof" id="trasof"></span></h2>
-    <div class="tr-tabs" role="tablist"><button id="trtab-summary" class="tr-tab on" role="tab" onclick="trTab('summary')">Summary</button><button id="trtab-sleeves" class="tr-tab" role="tab" onclick="trTab('sleeves')">Sleeves</button><button id="trtab-activity" class="tr-tab" role="tab" onclick="trTab('activity')">Activity</button><button id="trtab-plumbing" class="tr-tab" role="tab" onclick="trTab('plumbing')">Plumbing</button><button id="trtab-shadow" class="tr-tab" role="tab" onclick="trTab('shadow')">Shadow</button><button id="trtab-research" class="tr-tab" role="tab" onclick="trTab('research')">Research</button><button id="trtab-companies" class="tr-tab" role="tab" onclick="trTab('companies')">Companies</button><button id="trtab-settings" class="tr-tab" role="tab" onclick="trTab('settings')">Settings</button></div>
+    <div class="tr-tabs" role="tablist"><button id="trtab-summary" class="tr-tab on" role="tab" onclick="trTab('summary')">Summary</button><button id="trtab-sleeves" class="tr-tab" role="tab" onclick="trTab('sleeves')">Sleeves</button><button id="trtab-activity" class="tr-tab" role="tab" onclick="trTab('activity')">Activity</button><button id="trtab-plumbing" class="tr-tab" role="tab" onclick="trTab('plumbing')">Plumbing</button><button id="trtab-shadow" class="tr-tab" role="tab" onclick="trTab('shadow')">Shadow</button><button id="trtab-research" class="tr-tab" role="tab" onclick="trTab('research')">Research</button><button id="trtab-companies" class="tr-tab" role="tab" onclick="trTab('companies')">Companies</button><button id="trtab-ml" class="tr-tab" role="tab" onclick="trTab('ml')">ML console</button><button id="trtab-settings" class="tr-tab" role="tab" onclick="trTab('settings')">Settings</button></div>
     <div id="trbody"><div class="hint">Reading trader's status…</div><div class="skels" aria-hidden="true"><div class="skel tr-skel-banner"></div><div class="skel-grid"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div></div></div>
     <div id="trtip" class="tr-tip" role="tooltip"></div>
   </div>
@@ -6350,7 +6424,7 @@ pullWire("#list", () => Promise.all([loadList(), loadStats()]));
 pullWire("#taskmodal .box", () => renderTasks());
 pullWire("#boardmodal .box", () => renderBoard());
 pullWire("#learnmodal .box", () => renderLearnings());
-pullWire("#tradermodal .box", () => traderTab === "research" ? refreshResearch(true) : traderTab === "companies" ? refreshCompanies(true) : refreshTrader());
+pullWire("#tradermodal .box", () => traderTab === "research" ? refreshResearch(true) : traderTab === "companies" ? refreshCompanies(true) : traderTab === "ml" ? refreshML(true) : refreshTrader());
 // The long explanation under a panel's title: two lines until tapped.
 for (const id of ["taskmodal", "boardmodal", "learnmodal"]) {
   const h = document.querySelector && document.querySelector(`#${id} .box > .hint`);
@@ -11693,7 +11767,7 @@ function trDoc(doc, tab) {
 //     series:[{date, shadow, backtest}], series_note, stats:[{name, total,
 //     vol, max_dd}], correlation, tracking_error, note}, blend:{status, label, reason, last}
 const TRADER_TABS = [["summary", "Summary"], ["sleeves", "Sleeves"], ["activity", "Activity"],
-  ["plumbing", "Plumbing"], ["shadow", "Shadow"], ["research", "Research"], ["companies", "Companies"], ["settings", "Settings"]];
+  ["plumbing", "Plumbing"], ["shadow", "Shadow"], ["research", "Research"], ["companies", "Companies"], ["ml", "ML console"], ["settings", "Settings"]];
 const trList = v => Array.isArray(v) ? v.filter(x => x != null) : [];
 const trObj = v => v && typeof v === "object" && !Array.isArray(v) ? v : {};
 const trSec = (doc, k) => trObj((trObj(doc).sections || {})[k]);
@@ -12430,6 +12504,8 @@ function traderHtml(a, now, tab) {
   if (trTabName(tab) === "research") return rsHtml();
   // So does Companies: trader's company profiles.
   if (trTabName(tab) === "companies") return cpHtml();
+  // And the ML console: trader's scripts/ml_console.py, through /api/trader/ml.
+  if (trTabName(tab) === "ml") return mlHtml();
   // And Settings: its own small answer, never the status document.
   if (trTabName(tab) === "settings") return stHtml();
   if (!a || typeof a !== "object") a = {ok: false, error: "no answer from the dashboard"};
@@ -12450,7 +12526,7 @@ function toggleTrader() {
   const m = document.getElementById("tradermodal");
   const open = !traderIsOpen();
   showSheet(m, open);
-  if (open) { trTab(traderTab); refreshTrader(); if (traderTab === "research") refreshResearch(); if (traderTab === "companies") refreshCompanies(); if (traderTab === "settings") refreshSettings(); }
+  if (open) { trTab(traderTab); refreshTrader(); if (traderTab === "research") refreshResearch(); if (traderTab === "companies") refreshCompanies(); if (traderTab === "ml") refreshML(); if (traderTab === "settings") refreshSettings(); }
 }
 // Which tab is shown: only what is drawn changes, from the answer already held.
 function trTab(t) {
@@ -12460,6 +12536,7 @@ function trTab(t) {
   if (traderTab === "research" && was !== "research" && traderIsOpen()) refreshResearch();
   if (traderTab === "companies" && was !== "companies" && traderIsOpen()) refreshCompanies();
   if (traderTab === "settings" && was !== "settings" && traderIsOpen()) refreshSettings();
+  if (traderTab === "ml" && was !== "ml" && traderIsOpen()) refreshML();
   for (const [k] of TRADER_TABS) {
     const b = document.getElementById("trtab-" + k);
     if (b) { b.className = "tr-tab" + (k === traderTab ? " on" : ""); b.setAttribute && b.setAttribute("aria-selected", String(k === traderTab)); }
@@ -12472,6 +12549,7 @@ function trTab(t) {
 function drawTrader() {
   if (traderTab === "research") { rsDraw(); return; }
   if (traderTab === "companies") { cpDraw(); return; }
+  if (traderTab === "ml") { mlDraw(); return; }
   if (traderTab === "settings") { stDraw(); return; }
   if (!traderAnswer) return;
   setHTML(document.getElementById("trbody"), traderHtml(traderAnswer, Date.now() / 1000, traderTab));
@@ -12520,8 +12598,797 @@ if (typeof window !== "undefined" && window.addEventListener)
     // click (which comes after that leave), tapping off a point hides it, and
     // only a mouse or pen leaving the charts hides it.
     tb.addEventListener("pointermove", e => trShowTip(e.target, e.clientX, e.clientY));
-    tb.addEventListener("click", e => { if (!rsClick(e) && !cpClick(e)) trShowTip(e.target, e.clientX, e.clientY); });
+    tb.addEventListener("click", e => { if (!rsClick(e) && !cpClick(e) && !mlClick(e)) trShowTip(e.target, e.clientX, e.clientY); });
     tb.addEventListener("pointerleave", e => { if (!e || e.pointerType !== "touch") trHideTip(); });
+  }
+}
+
+// --- trader ML console: the ML tab ---
+// Trader's scripts/ml_console.py (trader docs/ml_console.md) run from here
+// through one route, POST /api/trader/ml {action, ...} (trader_ml.py), reads
+// included: describe, overview (the job list + each unfinished job's status),
+// result, curves, trials, presets, validate, promote_preview; and the writes:
+// submit, cancel, unseal, promote, preset_save, preset_delete.
+// The form is drawn from `describe` alone: every lever, its type, bounds,
+// default and help come from trader, so a lever trader adds appears here
+// without a change. Only what differs from a lever's default is sent (trader
+// fills in the rest, and refuses a lever that applies to none of the chosen
+// strategies, so those are left out). Nothing is a default number on the
+// result side either: a figure the result lacks is "not reported".
+// Honesty is the first thing on a result, not a footnote: the trial count,
+// the Deflated Sharpe and the Holm-adjusted p over every trial of the
+// strategy, the sealed-holdout status, and the POST-UNSEAL label.
+const ML_PAGES = [["new", "New run"], ["runs", "Runs"], ["compare", "Compare"]];
+const ML_MAX_CMP = 4;
+const ML_LIVE = ["queued", "running", "paused"];
+let mlDesc = null, mlOver = null, mlPresets = [], mlAsk = 0, mlTimer = 0;
+let mlView = {page: "runs", job: null};
+let mlSpec = {};                      // lever key -> value, only where it differs from the default
+let mlMsg = {text: "", bad: false};
+let mlCmp = [];                       // job ids, in the order picked
+let mlArm = "";                       // a two-step button armed: "submit", "cancel:<job>"
+let mlDialog = null;                  // {kind: "unseal", strategy} | {kind: "promote", job, preview, filed}
+let mlTrials = {};                    // strategy key -> trials answer
+let mlBusy = "";                      // a write in flight ("promote", "unseal", "submit", "worker"): its button waits
+let mlGroupOpen = {};                 // form group -> open, once the owner has opened or closed it
+let mlDone = "";                      // the finished jobs, as last seen: a change re-reads every result's honesty
+const mlResults = {}, mlCurves = {};
+const mlE = v => esc(v == null ? "" : String(v));
+const mlNum = v => typeof v === "number" && isFinite(v);
+const mlOwn = (o, k) => o && typeof o === "object" && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined;
+async function mlPost(body) {
+  const r = await fetch("/api/trader/ml", {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(body), cache: "no-store"});
+  try { return await r.json(); } catch (e) { return {ok: false, error: "the dashboard refused it (" + r.status + ")"}; }
+}
+async function mlCall(body) {
+  try { return await mlPost(body) || {ok: false, error: "no answer"}; }
+  catch (e) { return {ok: false, error: "the dashboard did not answer (" + (e && e.message || e) + ")"}; }
+}
+function mlLevers() { return mlDesc && mlDesc.ok && mlDesc.doc && Array.isArray(mlDesc.doc.levers) ? mlDesc.doc.levers.filter(l => l && l.key) : []; }
+function mlStrategies() { return mlDesc && mlDesc.ok && mlDesc.doc && Array.isArray(mlDesc.doc.strategies) ? mlDesc.doc.strategies : []; }
+function mlLever(k) { return mlLevers().find(l => l.key === k) || null; }
+function mlValue(l) { const v = mlOwn(mlSpec, l.key); return v === undefined ? l.default : v; }
+function mlSame(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+// The chosen strategies (the strategies lever), and the kinds they are.
+function mlChosen() {
+  const l = mlLever("strategies");
+  const v = l ? mlValue(l) : [];
+  return Array.isArray(v) ? v.filter(x => x && x.name) : [];
+}
+function mlKinds() {
+  const by = {};
+  for (const s of mlStrategies()) by[s.name] = s.kind;
+  return [...new Set(mlChosen().map(c => by[c.name]).filter(Boolean))];
+}
+function mlKey() { return mlChosen().map(c => c.name).sort().join("+"); }
+function mlApplies(l) {
+  const kinds = mlKinds(), to = Array.isArray(l.applies_to) ? l.applies_to : null;
+  return !to || !kinds.length || kinds.some(k => to.includes(k));
+}
+// The spec sent: schema_version, then each lever that differs from its
+// default and applies, nested by its dotted key.
+function mlBuild() {
+  const spec = {};
+  if (mlDesc && mlDesc.doc && mlNum(mlDesc.doc.schema_version)) spec.schema_version = mlDesc.doc.schema_version;
+  for (const l of mlLevers()) {
+    const v = mlOwn(mlSpec, l.key);
+    if (l.key !== "strategies" && (v === undefined || mlSame(v, l.default) || !mlApplies(l) || l.disabled)) continue;
+    const val = l.key === "strategies" ? mlValue(l) : v;
+    const parts = l.key.split(".");
+    let o = spec;
+    for (const p of parts.slice(0, -1)) { if (!o[p] || typeof o[p] !== "object") o[p] = {}; o = o[p]; }
+    o[parts[parts.length - 1]] = val;
+  }
+  return spec;
+}
+// A spec (a preset, or a finished run's) back into the form.
+function mlLoad(spec) {
+  mlSpec = {};
+  for (const l of mlLevers()) {
+    let o = spec, ok = true;
+    for (const p of l.key.split(".")) { if (o && typeof o === "object" && p in o) o = o[p]; else { ok = false; break; } }
+    if (ok && !mlSame(o, l.default)) mlSpec[l.key] = o;
+  }
+}
+// What the page itself can say is wrong before trader is asked.
+function mlProblems() {
+  const out = [], ch = mlChosen(), l = mlLever("strategies");
+  if (!ch.length) out.push("choose at least one strategy");
+  if (l && mlNum(l.max) && ch.length > l.max) out.push(`at most ${l.max} strategies`);
+  if (ch.length > 1) {
+    const sum = ch.reduce((a, c) => a + (mlNum(c.weight) ? c.weight : 0), 0);
+    if (Math.abs(sum - 1) > 1e-6) out.push(`blend weights add up to ${sum.toFixed(2)}, not 1`);
+  }
+  for (const x of mlLevers()) {
+    const v = mlOwn(mlSpec, x.key);
+    if (v === undefined || !mlApplies(x)) continue;
+    if ((x.type === "int" || x.type === "float") && (!mlNum(v) || (mlNum(x.min) && v < x.min) || (mlNum(x.max) && v > x.max)))
+      out.push(`${x.key}: ${mlNum(x.min) ? x.min : "…"}–${mlNum(x.max) ? x.max : "…"}`);
+    if (x.type === "int" && mlNum(v) && Math.round(v) !== v) out.push(`${x.key}: a whole number`);
+    if (x.type === "date" && !(v === "latest" || /^\d{4}-\d{2}-\d{2}$/.test(String(v)))) out.push(`${x.key}: YYYY-MM-DD${x.default === "latest" ? " or latest" : ""}`);
+  }
+  return out;
+}
+
+// --- the frame ---
+function mlNav() {
+  const p = mlView.page === "result" ? "runs" : mlView.page;
+  return `<div class="rs-nav" role="tablist">` + ML_PAGES.map(([k, w]) =>
+    `<button class="rs-pg${k === p ? " on" : ""}" role="tab" aria-selected="${k === p}" data-ml="page" data-page="${k}">`
+    + `${mlE(w)}${k === "compare" && mlCmp.length ? ` <span class="rs-n">${mlCmp.length}</span>` : ""}`
+    + `${k === "runs" && mlLiveJobs().length ? ` <span class="rs-n">${mlLiveJobs().length}</span>` : ""}</button>`).join("") + `</div>`;
+}
+function mlHtml() {
+  const head = `<p class="sub ml-lede">Research only: trader's ML console (scripts/ml_console.py). Nothing here trades, `
+    + `or switches a shadow or the live book. <b>Every run you submit is a trial</b>: it counts against every later result for its strategies.</p>`;
+  let body;
+  if (!mlDesc) body = `<div class="hint">Asking trader what can be tuned…</div>`;
+  else if (!mlDesc.ok) body = `<p class="sub">${trBadge("unknown", "console unavailable")} ${mlE(mlDesc.error)}</p>`;
+  else if (mlView.page === "new") body = mlNewPage();
+  else if (mlView.page === "compare") body = mlComparePage();
+  else if (mlView.page === "result") body = mlResultPage(mlView.job);
+  else body = mlRunsPage();
+  return head + mlNav() + (mlMsg.text ? `<div class="st-msg${mlMsg.bad ? " bad" : ""}" role="status">${mlE(mlMsg.text)}</div>` : "")
+    + body + mlDialogHtml();
+}
+
+// --- (1) the form ---
+function mlInput(l) {
+  const k = l.key, v = mlValue(l), dis = l.disabled ? " disabled" : "", id = "ml-" + k.replace(/[^a-z0-9_]/gi, "-");
+  const changed = mlOwn(mlSpec, k) !== undefined;
+  const t = l.type;
+  if (t === "bool") return `<input id="${id}" type="checkbox" data-mlf="${mlE(k)}"${v ? " checked" : ""}${dis}>`;
+  if (t === "enum") return `<select id="${id}" data-mlf="${mlE(k)}"${dis}>` + (Array.isArray(l.allowed) ? l.allowed : [])
+    .map(a => `<option value="${mlE(a)}"${mlSame(a, v) ? " selected" : ""}>${mlE(a)}</option>`).join("") + `</select>`;
+  // No decimal keypad for a lever that can go negative: an iPhone's has no minus key.
+  if (t === "int" || t === "float") return `<input id="${id}" type="number"${mlNum(l.min) && l.min >= 0 ? ` inputmode="${t === "int" ? "numeric" : "decimal"}"` : ""} data-mlf="${mlE(k)}" value="${mlNum(v) ? v : ""}"`
+    + `${mlNum(l.min) ? ` min="${l.min}"` : ""}${mlNum(l.max) ? ` max="${l.max}"` : ""} step="${t === "int" ? 1 : "any"}"${dis}>`;
+  if (t === "symbols") {
+    const all = v === "default" || v == null;
+    return `<span class="ml-sym"><label><input type="checkbox" data-mlf="${mlE(k)}" data-sym="default"${all ? " checked" : ""}${dis}> default</label>`
+      + `<input id="${id}" data-mlf="${mlE(k)}" data-sym="list" placeholder="SPY, QQQ" value="${all ? "" : mlE(Array.isArray(v) ? v.join(", ") : v)}"${all ? " disabled" : ""}${dis}></span>`;
+  }
+  if (t === "strategies") return mlStrategyPicker(l);
+  if (t === "text") return `<input id="${id}" class="ml-wide" data-mlf="${mlE(k)}" maxlength="500" value="${mlE(v)}"${dis}>`;
+  // A date, or a type this page doesn't know yet: typed as text, sent as text.
+  return `<input id="${id}" data-mlf="${mlE(k)}" value="${mlE(v == null ? "" : v)}"${changed ? "" : ` placeholder="${mlE(l.default)}"`}${dis}>`;
+}
+function mlStrategyPicker(l) {
+  const ch = mlChosen(), names = Array.isArray(l.allowed) ? l.allowed : mlStrategies().map(s => s.name);
+  const info = {};
+  for (const s of mlStrategies()) info[s.name] = s;
+  const sum = ch.reduce((a, c) => a + (mlNum(c.weight) ? c.weight : 0), 0);
+  return `<div class="ml-strats">` + names.map(n => {
+    const c = ch.find(x => x.name === n), s = info[n] || {};
+    return `<label class="ml-strat${c ? " on" : ""}" title="${mlE(s.description || "")}"><input type="checkbox" data-mls="pick" data-name="${mlE(n)}"${c ? " checked" : ""}>`
+      + ` <b>${mlE(n)}</b> <span class="sub">${mlE(s.kind || "")}</span>`
+      + (c && ch.length > 1 ? ` <input type="number" class="ml-w" step="0.05" min="${mlNum(l.min_weight) ? l.min_weight : 0.1}" max="1" data-mls="weight" data-name="${mlE(n)}" value="${mlNum(c.weight) ? c.weight : ""}" aria-label="${mlE(n)} weight">` : "")
+      + `<span class="ml-sd sub">${mlE(s.description || "")}</span></label>`;
+  }).join("") + `</div>`
+    + (ch.length > 1 ? `<div class="sub">Blend: weights add up to <b>${sum.toFixed(2)}</b>${Math.abs(sum - 1) > 1e-6 ? ` ${trBadge("warn", "not 1")}` : ""} <button class="linkish" data-ml="even">even weights</button></div>` : "");
+}
+function mlLeverRow(l) {
+  const k = l.key, changed = mlOwn(mlSpec, k) !== undefined;
+  const bounds = (l.type === "int" || l.type === "float") && (mlNum(l.min) || mlNum(l.max))
+    ? `<span class="sub ml-b">${mlNum(l.min) ? l.min : "…"}–${mlNum(l.max) ? l.max : "…"}${l.unit ? " " + mlE(l.unit) : ""}</span>` : "";
+  const def = l.type !== "strategies" && l.type !== "text" ? `<span class="sub ml-b">default: ${mlE(Array.isArray(l.default) ? l.default.join(", ") : l.default)}</span>` : "";
+  const to = Array.isArray(l.applies_to) && l.applies_to.length < 2 ? ` <span class="sub ml-b">${mlE(l.applies_to.join(", "))} only</span>` : "";
+  return `<div class="ml-lv${l.disabled ? " off" : ""}${changed ? " ch" : ""}${l.type === "strategies" ? " full" : ""}" data-lever="${mlE(k)}">`
+    + `<div class="ml-lk"><label for="ml-${mlE(k.replace(/[^a-z0-9_]/gi, "-"))}"><b>${mlE(k.includes(".") ? k.slice(k.indexOf(".") + 1) : k)}</b></label>`
+    + `${l.disabled ? ` ${trBadge("warn", l.disabled)}` : ""} ${bounds}${def}${to}`
+    + (changed ? ` <button class="linkish ml-reset" data-ml="reset" data-key="${mlE(k)}" title="back to the default">reset</button>` : "") + `</div>`
+    + `<div class="ml-in">${mlInput(l)}</div><div class="ml-h sub">${mlE(l.help || "")}</div></div>`;
+}
+function mlNewPage() {
+  const groups = [], by = {};
+  for (const l of mlLevers()) {
+    const g = l.key.includes(".") ? l.key.slice(0, l.key.indexOf(".")) : "run";
+    if (!by[g]) { by[g] = []; groups.push(g); }
+    by[g].push(l);
+  }
+  const probs = mlProblems(), key = mlKey(), tr = mlTrials[key];
+  const sofar = !key ? "" : tr && tr.ok && tr.doc ? `${tr.doc.submitted || 0} console run${tr.doc.submitted === 1 ? "" : "s"} of ${key} so far (plus the pre-registered studies' variants, counted in every result).`
+    : tr && !tr.ok ? `trial count unavailable: ${tr.error}` : "counting the trials so far…";
+  const pre = `<div class="ml-presets"><select data-mlp="pick" aria-label="preset"><option value="">Presets…</option>`
+    + mlPresets.map(p => `<option value="${mlE(p.name)}">${mlE(p.name)}</option>`).join("") + `</select>`
+    + ` <button class="ghost" data-ml="preset-load">Load</button> <button class="ghost" data-ml="preset-delete">Delete</button>`
+    + ` <input data-mlp="name" placeholder="name this spec" maxlength="60" aria-label="preset name"> <button class="ghost" data-ml="preset-save">Save preset</button>`
+    + ` <button class="ghost" data-ml="defaults">All defaults</button></div>`;
+  const nChanged = g => by[g].filter(l => mlOwn(mlSpec, l.key) !== undefined).length;
+  const fields = groups.map((g, i) => {
+    const on = by[g].filter(mlApplies), off = by[g].filter(l => !mlApplies(l));
+    if (!on.length && !off.length) return "";
+    const n = nChanged(g);
+    const open = mlOwn(mlGroupOpen, g) !== undefined ? mlGroupOpen[g] : (i === 0 || n > 0);
+    return `<details class="ml-g" data-group="${mlE(g)}"${open ? " open" : ""}><summary data-mlg="${mlE(g)}" data-open="${open ? 1 : 0}"><b>${mlE(g.replace(/_/g, " "))}</b>`
+      + ` <span class="sub">${on.length} lever${on.length === 1 ? "" : "s"}${n ? ` · ${n} changed` : ""}</span></summary>`
+      + on.map(mlLeverRow).join("")
+      + (off.length ? `<div class="sub ml-na">Not for the chosen strategies: ${off.map(l => mlE(l.key)).join(", ")}</div>` : "") + `</details>`;
+  }).join("");
+  const arm = mlArm === "submit";
+  return pre + `<div class="ml-form">${fields}</div>`
+    + `<div class="ml-submit"><div class="sub">${mlE(sofar)}</div>`
+    + (probs.length ? `<ul class="ml-probs">${probs.map(p => `<li>${trBadge("warn", "fix")} ${mlE(p)}</li>`).join("")}</ul>` : "")
+    + `<button class="ghost" data-ml="validate"${probs.length ? " disabled" : ""}>Check with trader</button> `
+    + (arm ? `<button class="act" data-ml="submit-go">Yes, run it: one more trial of ${mlE(key)}</button> <button class="ghost" data-ml="disarm">Not yet</button>`
+      : `<button class="act" data-ml="submit"${probs.length ? " disabled" : ""}>Submit run…</button>`)
+    + `<details class="tr-tbl"><summary>the spec that will be sent</summary><pre class="mono ml-pre">${mlE(JSON.stringify(mlBuild(), null, 1))}</pre></details></div>`;
+}
+
+// --- (2) the runs ---
+function mlJobs() { return mlOver && Array.isArray(mlOver.jobs) ? mlOver.jobs.filter(j => j && j.job_id) : []; }
+function mlLiveJobs() { return mlJobs().filter(j => ML_LIVE.includes(j.state)); }
+function mlStateBadge(s) {
+  const m = {done: "ok", running: "warn", paused: "warn", queued: "unknown", failed: "bad", cancelled: "unknown"};
+  return trBadge(m[s] || "unknown", s || "unknown");
+}
+function mlTook(j) {
+  const a = trWhen(j.started), b = trWhen(j.finished);
+  return a != null && b != null ? dur(Math.max(0, Math.round(b - a))) : a != null && j.state === "running" ? "running " + dur(Math.max(0, Math.round(Date.now() / 1000 - a))) : "—";
+}
+function mlProgress(j) {
+  const st = mlOver && mlOver.status ? mlOver.status[j.job_id] : null, d = st && st.ok ? st.doc : null;
+  if (!d) return st && !st.ok ? `<div class="sub">status unavailable: ${mlE(st.error)}</div>` : "";
+  const p = trObj(d.progress), frac = mlNum(p.step) && mlNum(p.steps) && p.steps > 0 ? Math.min(1, p.step / p.steps) : null;
+  const wait = d.waiting ? `<div class="sub">${trBadge("warn", "waiting")} ${mlE(trStr(d.waiting))}</div>` : "";
+  const win = d.dispatch_window_now ? `<div class="sub">${trBadge("warn", "dispatch window")} ${mlE(trStr(d.dispatch_window_now))}: paused so the paper daemon has the CPU</div>` : "";
+  return `<div class="ml-prog"><span class="sub">${mlE(p.stage || d.state || "")}${frac != null ? ` · step ${p.step} of ${p.steps}` : ""}</span>`
+    + (frac != null ? `<div class="ml-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${p.steps}" aria-valuenow="${p.step}"><i style="width:${(frac * 100).toFixed(0)}%"></i></div>` : "")
+    + `${wait}${win}${d.worker_alive === false && d.state !== "done" ? `<div class="sub">${trBadge("warn", "no worker")} trader's worker isn't running (after a reboot, say). <button class="linkish" data-ml="worker"${mlBusy ? " disabled" : ""}>Start it</button>: no new trial.</div>` : ""}</div>`;
+}
+function mlSharpes(id) {
+  const r = mlResults[id], s = r && r.ok && r.doc ? trObj(r.doc.summary) : null;
+  return s && mlNum(s.sharpe) ? `${s.sharpe.toFixed(2)} / ${mlNum(s.sharpe_untuned) ? s.sharpe_untuned.toFixed(2) : "—"}` : "";
+}
+// Each row's honesty beside its Sharpe: the Holm p over its strategy's
+// trials, and the POST-UNSEAL label.
+function mlRowHonest(id) {
+  const r = mlResults[id], d = r && r.ok && r.doc ? r.doc : null;
+  if (!d) return "";
+  const h = trObj(d.honesty_now && typeof d.honesty_now === "object" ? d.honesty_now : d.honesty);
+  const post = trObj(d.holdout).post_unseal === true || h.post_unseal === true;
+  return `Holm p ${mlP(h.p_holm)}${mlNum(h.trials_total) ? ` · ${h.trials_total} trials` : ""}${post ? " " + trBadge("bad", "POST-UNSEAL") : ""}`;
+}
+function mlRunsPage() {
+  const js = mlJobs().slice().reverse();
+  const err = mlOver && mlOver.ok === false ? `<p class="sub">${trBadge("unknown", "list unavailable")} ${mlE(mlOver.error)}</p>` : "";
+  if (!mlOver) return `<div class="hint">Reading the runs…</div>`;
+  if (!js.length) return err + `<p class="sub">No runs yet. <button class="linkish" data-ml="page" data-page="new">Set one up</button>.</p>`;
+  const live = js.filter(j => ML_LIVE.includes(j.state));
+  const liveHtml = live.map(j => `<div class="tr-card ml-live"><div><b class="mono">${mlE(j.job_id)}</b> ${mlStateBadge(j.state)} <b>${mlE(j.strategy_key)}</b></div>`
+    + `<div class="sub">${mlE(j.note || "")}</div>${mlProgress(j)}`
+    + (mlArm === "cancel:" + j.job_id ? `<button class="ghost ml-danger" data-ml="cancel-go" data-job="${mlE(j.job_id)}">Yes, cancel it</button> <button class="ghost" data-ml="disarm">Keep running</button>`
+      : `<button class="ghost ml-danger" data-ml="cancel" data-job="${mlE(j.job_id)}">Cancel…</button>`)
+    + ` <span class="sub">A cancelled run is still a trial in the ledger.</span></div>`).join("");
+  const rows = js.map(j => {
+    const on = mlCmp.includes(j.job_id);
+    return `<tr><td><input type="checkbox" data-mlc="${mlE(j.job_id)}"${on ? " checked" : ""}${j.state !== "done" ? " disabled" : ""} aria-label="compare ${mlE(j.job_id)}"></td>`
+      + `<td><button class="linkish mono" data-ml="open" data-job="${mlE(j.job_id)}">${mlE(j.job_id)}</button><div class="sub">${mlE(j.note || "")}</div></td>`
+      + `<td>${mlE(j.strategy_key)}</td><td>${mlStateBadge(j.state)}${j.error ? `<div class="sub">${mlE(String(j.error).slice(0, 200))}</div>` : ""}</td>`
+      + `<td class="r">${mlE(mlSharpes(j.job_id))}<div class="sub">${mlRowHonest(j.job_id)}</div></td>`
+      + `<td class="tr-when">${mlE(trShort(j.submitted))}</td><td>${mlE(mlTook(j))}</td></tr>`;
+  }).join("");
+  return err + liveHtml + `<div class="tr-card wide"><h4>Runs (newest first)</h4><div class="tr-x"><table class="ml-runs">`
+    + `<tr><th>cmp</th><th>run</th><th>strategy</th><th>state</th><th class="r">Sharpe tuned / untuned</th><th>submitted</th><th>took</th></tr>${rows}</table></div>`
+    + `<p><button class="ghost" data-ml="page" data-page="compare"${mlCmp.length < 2 ? " disabled" : ""}>Compare ${mlCmp.length} selected</button>`
+    + ` <span class="sub">Pick 2–${ML_MAX_CMP} finished runs.</span></p></div>`;
+}
+
+// --- (3) a result ---
+const mlPct = v => mlNum(v) ? (v < 0 ? "−" : "") + Math.abs(v * 100).toFixed(1) + "%" : "—";
+const mlF2 = v => mlNum(v) ? (v < 0 ? "−" : "") + Math.abs(v).toFixed(2) : "—";
+const mlP = v => !mlNum(v) ? "—" : v < 0.001 ? "< 0.001" : v.toFixed(3);
+function mlHonesty(r) {
+  const h = trObj(r.honesty_now && typeof r.honesty_now === "object" ? r.honesty_now : r.honesty);
+  const ho = trObj(r.holdout), post = ho.post_unseal === true || h.post_unseal === true;
+  const sealed = Object.entries(trObj(ho.sealed)).map(([s, d]) => `${s} from ${d}`).join(", ");
+  const unsealed = trList(ho.unsealed).map(x => typeof x === "object" ? trStr(x.strategy || JSON.stringify(x)) : trStr(x));
+  const n = mlNum(h.trials_total) ? h.trials_total : null;
+  const holm = mlNum(h.p_holm) ? h.p_holm : null;
+  const strong = holm != null && holm < 0.05;
+  const cls = post ? "bad" : strong ? "warn" : "warn";
+  const warns = trList(r.warnings);
+  return `<div class="tr-verdict ${cls} ml-honest" data-honest="1">`
+    + (post ? `<p class="ml-post">${trBadge("bad", "POST-UNSEAL")} <b>${mlE(r.label || "read the holdout")}</b>: this run read the sealed years, so they no longer test anything tuned on them.</p>` : "")
+    + `<p><b>Read this first.</b> ${n != null ? `This is one of <b>${n}</b> trials of ${mlE(h.strategy_key || r.strategy_key || "")}` : "Trial count not reported"}`
+    + `${mlNum(h.trials_completed) ? ` (${h.trials_completed} console run${h.trials_completed === 1 ? "" : "s"} completed${mlNum(h.trials_failed) && h.trials_failed ? `, ${h.trials_failed} failed` : ""}${mlNum(h.trials_cancelled) && h.trials_cancelled ? `, ${h.trials_cancelled} cancelled` : ""}` : ""}`
+    + `${mlNum(h.prior_preregistered_trials) ? `${mlNum(h.trials_completed) ? ", plus " : " ("}${h.prior_preregistered_trials} from the pre-registered studies)` : mlNum(h.trials_completed) ? ")" : ""}.</p>`
+    + `<p>Tuned vs untuned: p = ${mlP(h.p_raw)} on its own, <b>Holm-adjusted p = ${mlP(holm)}</b>${mlNum(h.holm_trials) ? ` over ${h.holm_trials} trials` : ""}`
+    + ` ${holm == null ? trBadge("unknown", "not reported") : strong ? trBadge("ok", "survives Holm") : trBadge("warn", "not significant after Holm")}.`
+    + ` Deflated Sharpe <b>${mlF2(h.dsr)}</b>${mlNum(h.dsr_benchmark_sharpe_ann) ? `: the probability its true Sharpe beats ${mlF2(h.dsr_benchmark_sharpe_ann)}, what the best of ${mlNum(h.dsr_trials) ? h.dsr_trials : "these"} luck-only trials would be expected to show` : ""}.</p>`
+    + `<p>Holdout: ${post ? trBadge("bad", "unsealed") : trBadge("ok", "sealed")} ${sealed ? mlE(sealed) : "no seal recorded"}`
+    + `${ho.max_bar_read ? `; this run read bars to ${mlE(ho.max_bar_read)}` : ""}${unsealed.length ? `; unsealed: ${mlE(unsealed.join(", "))}` : ""}.`
+    + `${h.holdout_seen_by_prior_studies ? ` <span class="sub">${mlE(h.holdout_seen_by_prior_studies)}.</span>` : ""}</p>`
+    + (r.honesty_now ? `<p class="sub">Counted now, over every trial so far (it moves as trials are added)${r.honesty && mlNum(r.honesty.trials_total) && r.honesty.trials_total !== n ? `; when this run finished it was ${r.honesty.trials_total} trials, Holm p ${mlP(r.honesty.p_holm)}` : ""}.</p>` : "")
+    + (warns.length ? `<ul class="ml-warn">${warns.map(w => `<li>${trBadge("warn", "warning")} ${mlE(trStr(w))}</li>`).join("")}</ul>` : "")
+    + `<p class="sub">Console runs are exploratory: you pick the levers after seeing results, which is what the Holm p and the Deflated Sharpe correct for. Read those, not the raw Sharpe.</p></div>`;
+}
+function mlPerfRow(name, x) {
+  const f = trObj(x.full), a = trObj(x.first_half), b = trObj(x.second_half);
+  return `<tr><td>${mlE(name)}</td><td class="r">${mlF2(f.sharpe)}</td><td class="r">${mlF2(a.sharpe)}</td><td class="r">${mlF2(b.sharpe)}</td>`
+    + `<td class="r">${mlPct(f.cagr)}</td><td class="r">${mlPct(f.vol)}</td><td class="r">${mlPct(f.max_drawdown)}</td><td class="r">${mlPct(f.worst_day)}</td><td class="r">${mlPct(f.worst_month)}</td></tr>`;
+}
+function mlPerfTable(r) {
+  const b = trObj(r.book), spy = trObj(r.spy), vm = trObj(spy.vol_matched), w = trObj(r.window), hv = trObj(w.halves);
+  const span = x => Array.isArray(x) ? x.join(" → ") : "";
+  return `<div class="tr-card wide"><h4>Tuned, untuned and SPY, both halves</h4><div class="tr-x"><table>`
+    + `<tr><th></th><th class="r">Sharpe</th><th class="r">1st half</th><th class="r">2nd half</th><th class="r">CAGR</th><th class="r">vol</th><th class="r">worst fall</th><th class="r">worst day</th><th class="r">worst month</th></tr>`
+    + mlPerfRow("tuned book", trObj(b.tuned)) + mlPerfRow("untuned book", trObj(b.untuned)) + mlPerfRow("SPY", spy)
+    + `<tr><td>SPY at the tuned book's vol${mlNum(vm.k) ? ` (×${vm.k.toFixed(2)})` : ""}</td><td class="r">${mlF2(vm.sharpe)}</td><td class="r">—</td><td class="r">—</td><td class="r">${mlPct(vm.cagr)}</td><td class="r">—</td><td class="r">${mlPct(vm.max_drawdown)}</td><td class="r">—</td><td class="r">—</td></tr>`
+    + `</table></div><div class="tr-note">Out of sample ${mlE(w.from || "?")} → ${mlE(w.to || "?")}${mlNum(w.sessions) ? `, ${w.sessions} sessions` : ""}; halves ${mlE(span(hv.first_half))} and ${mlE(span(hv.second_half))}. `
+    + `Sharpe in excess of T-bills. ${mlE(trStr(spy.source))}. ${mlE(trStr(r.costs))}.</div></div>`;
+}
+function mlStrategyTable(r) {
+  const st = trObj(r.strategies), names = Object.keys(st);
+  if (!names.length) return "";
+  return `<div class="tr-card wide"><h4>Each strategy</h4><div class="tr-x"><table>`
+    + `<tr><th></th><th class="r">trades kept</th><th class="r">skipped</th><th class="r">mean size kept</th><th class="r">barrier exits</th><th class="r">AUC full · 1st · 2nd</th><th class="r">40% halt margin tuned</th><th class="r">untuned</th><th class="r">orders rejected / trimmed</th></tr>`
+    + names.map(n => {
+      const s = trObj(st[n]), t = trObj(s.tuned), u = trObj(s.untuned), tt = trObj(t.trades), au = trObj(s.auc), oa = trObj(t.order_audit);
+      const hm = v => mlNum(v) ? v.toFixed(1) + "pp" : "—";
+      return `<tr><td><b>${mlE(n)}</b> <span class="sub">${mlE(s.kind || "")}</span></td><td class="r">${mlNum(tt.kept) ? tt.kept : "—"} / ${mlNum(tt.signals) ? tt.signals : "—"}</td>`
+        + `<td class="r">${mlNum(tt.skipped) ? tt.skipped : "—"}</td><td class="r">${mlF2(tt.mean_size_kept)}</td><td class="r">${mlNum(tt.barrier_exits) ? tt.barrier_exits : "—"}</td>`
+        + `<td class="r">${mlF2(au.full)} · ${mlF2(au.first_half)} · ${mlF2(au.second_half)}</td><td class="r">${hm(t.halt_margin_pp)}</td><td class="r">${hm(u.halt_margin_pp)}</td>`
+        + `<td class="r">${mlNum(oa.rejected) ? oa.rejected : "—"} / ${mlNum(oa.trimmed) ? oa.trimmed : "—"}</td></tr>`;
+    }).join("") + `</table></div><div class="tr-note">${mlE(trStr((trObj(st[names[0]])).halt_note) || "Each strategy runs as its own sleeve; the 40% halt reads its own drawdown.").replace(/\.?$/, ".")} AUC is the take model's, against the chosen label: 0.50 is a coin flip.</div></div>`;
+}
+function mlHeads(r) {
+  const b = trObj(r.book), t = trObj(trObj(b.tuned).full), u = trObj(trObj(b.untuned).full), spy = trObj(r.spy);
+  const st = Object.values(trObj(r.strategies)).map(trObj);
+  const margins = st.map(s => trObj(s.tuned).halt_margin_pp).filter(mlNum);
+  const kept = st.reduce((a, s) => a + (mlNum(trObj(trObj(s.tuned).trades).kept) ? trObj(trObj(s.tuned).trades).kept : 0), 0);
+  const sig = st.reduce((a, s) => a + (mlNum(trObj(trObj(s.tuned).trades).signals) ? trObj(trObj(s.tuned).trades).signals : 0), 0);
+  const aucs = Object.entries(trObj(r.strategies)).map(([n, s]) => [n, trObj(trObj(s).auc).full]).filter(x => mlNum(x[1]));
+  return `<div class="rs-heads">` + [
+    ["Sharpe tuned / untuned", `${mlF2(t.sharpe)} / ${mlF2(u.sharpe)}`],
+    ["SPY · at tuned vol", `${mlF2(trObj(spy.full).sharpe)} · ${mlF2(trObj(spy.vol_matched).sharpe)}`],
+    ["Worst fall tuned / untuned", `${mlPct(t.max_drawdown)} / ${mlPct(u.max_drawdown)}`],
+    ["Trades kept", sig ? `${kept} of ${sig}` : "not reported"],
+    ["AUC (take model)", aucs.length ? aucs.map(([n, a]) => (aucs.length > 1 ? n + " " : "") + a.toFixed(2)).join(" · ") : "not reported"],
+    ["Room to the 40% halt", margins.length ? Math.min(...margins).toFixed(1) + "pp" + (margins.length > 1 ? " (tightest sleeve)" : "") : "not reported"],
+  ].map(([k, x]) => `<div><div class="sub">${mlE(k)}</div><div class="tr-big">${mlE(x)}</div></div>`).join("") + `</div>`;
+}
+const ML_CHARTS = {
+  growth: {title: "Growth of $1", fmt: v => "$" + v.toFixed(2), base: 1},
+  drawdown: {title: "Drawdown from the running peak", fmt: v => (v < 0 ? "−" : "") + Math.abs(v).toFixed(0) + "%", scale: 100, base: 0},
+};
+function mlCurveSeries(cv, kind, key, cls, label, dash, short) {
+  const arr = cv && cv[kind] ? cv[kind][key] : null;
+  if (!Array.isArray(arr)) return null;
+  const sc = ML_CHARTS[kind].scale || 1;
+  return {label, short, cls, dash, dates: cv.dates, values: arr.map(v => mlNum(v) ? v * sc : null)};
+}
+function mlChartCard(kind, series, note) {
+  const c = ML_CHARTS[kind], ok = series.filter(Boolean);
+  if (!ok.length) return `<div class="tr-card rs-cc"><h4>${mlE(c.title)}</h4><p class="sub">${trBadge("unknown", "not reported")} no curve</p></div>`;
+  return `<div class="tr-card rs-cc"><h4>${mlE(c.title)}</h4>${rsLegend(ok)}`
+    + rsChart(ok, {fmt: c.fmt, base: c.base, label: c.title}) + (note ? `<div class="tr-note">${mlE(note)}</div>` : "") + rsTable(ok, c.fmt) + `</div>`;
+}
+function mlCharts(id) {
+  const g = mlCurves[id];
+  if (!g) return `<div class="hint">Reading the curves…</div>`;
+  if (!g.ok) return `<p class="sub">${trBadge("unknown", "curves unavailable")} ${mlE(g.error)}</p>`;
+  const cv = g.doc;
+  const book = kind => [mlCurveSeries(cv, kind, "tuned", "s1", "tuned book", false, "tuned"),
+    mlCurveSeries(cv, kind, "untuned", "s0", "untuned book", true, "untuned")];
+  const withSpy = kind => [mlCurveSeries(cv, kind, "tuned", "s1", "tuned book", false, "tuned"),
+    mlCurveSeries(cv, kind, "untuned", "s0", "untuned book", true, "untuned"), mlCurveSeries(cv, kind, "spy", "s2", "SPY", false, "SPY")];
+  const per = Object.keys(trObj(cv.growth)).filter(k => k.endsWith(".tuned")).map(k => k.slice(0, -6));
+  const perCards = per.length > 1 ? per.map((s, i) => mlChartCard("drawdown",
+    [mlCurveSeries(cv, "drawdown", s + ".tuned", "s1", s + " tuned", false, "tuned"), mlCurveSeries(cv, "drawdown", s + ".untuned", "s0", s + " untuned", true, "untuned")],
+    `${s} as its own sleeve: the 40% halt reads this line.`).replace("Drawdown from the running peak", `Drawdown: ${mlE(s)}`)).join("") : "";
+  return `<div class="tr-grid rs-charts">`
+    + mlChartCard("growth", book("growth"), cv.note || "")
+    + mlChartCard("drawdown", book("drawdown"), per.length > 1 ? "The book's drawdown; the 40% halt reads each sleeve's own (below)." : "One strategy: this is its sleeve, the line the 40% halt reads.")
+    + mlChartCard("growth", withSpy("growth"), "SPY: stored adjusted closes, buy-and-hold, no costs, re-based to $1 at the window's start. Its scale dwarfs a lightly invested book: compare Sharpe and the vol-matched row in the table.").replace("Growth of $1", "Against SPY")
+    + perCards + `</div>`;
+}
+function mlFlat(o, p, out) {
+  out = out || {};
+  for (const [k, v] of Object.entries(trObj(o))) {
+    if (v && typeof v === "object" && !Array.isArray(v)) mlFlat(v, p + k + ".", out);
+    else out[p + k] = v;
+  }
+  return out;
+}
+function mlDiff(a, b) {
+  const fa = mlFlat(a, ""), fb = mlFlat(b, ""), keys = [...new Set([...Object.keys(fa), ...Object.keys(fb)])].sort();
+  return keys.filter(k => !mlSame(fa[k], fb[k])).map(k => [k, fa[k], fb[k]]);
+}
+const mlShow = v => v === undefined ? "—" : Array.isArray(v) ? v.map(x => x && typeof x === "object" ? (x.name ? `${x.name} ${x.weight}` : JSON.stringify(x)) : String(x)).join(", ") : typeof v === "object" && v ? JSON.stringify(v) : String(v);
+function mlPrevOf(id) {
+  const js = mlJobs(), i = js.findIndex(j => j.job_id === id);
+  if (i < 0) return null;
+  const me = js[i];
+  for (let k = i - 1; k >= 0; k--) if (js[k].strategy_key === me.strategy_key && js[k].state === "done") return js[k].job_id;
+  for (let k = i - 1; k >= 0; k--) if (js[k].state === "done") return js[k].job_id;
+  return null;
+}
+function mlDiffCard(id, r) {
+  const prev = mlPrevOf(id), pr = prev ? mlResults[prev] : null;
+  if (!prev) return `<div class="tr-card"><h4>What changed</h4><p class="sub">No earlier finished run to compare its spec with.</p></div>`;
+  if (!pr) return `<div class="tr-card"><h4>What changed vs ${mlE(prev)}</h4><div class="hint">Reading it…</div></div>`;
+  if (!pr.ok) return `<div class="tr-card"><h4>What changed vs ${mlE(prev)}</h4><p class="sub">${mlE(pr.error)}</p></div>`;
+  const d = mlDiff(pr.doc.spec, r.spec).filter(x => x[0] !== "note");
+  return `<div class="tr-card"><h4>What changed vs <button class="linkish mono" data-ml="open" data-job="${mlE(prev)}">${mlE(prev)}</button></h4>`
+    + (d.length ? `<div class="tr-x"><table><tr><th>lever</th><th>before</th><th>this run</th></tr>`
+      + d.map(([k, a, b]) => `<tr><td class="mono">${mlE(k)}</td><td>${mlE(mlShow(a))}</td><td><b>${mlE(mlShow(b))}</b></td></tr>`).join("") + `</table></div>`
+      : `<p class="sub">Same spec (only the note differs).</p>`) + `</div>`;
+}
+function mlResultPage(id) {
+  const back = `<p class="rs-back"><button class="linkish" data-ml="page" data-page="runs">← Runs</button></p>`;
+  const job = mlJobs().find(j => j.job_id === id), got = mlResults[id];
+  if (job && job.state !== "done") return back + `<div class="tr-card"><h4 class="mono">${mlE(id)}</h4>${mlStateBadge(job.state)} ${mlProgress(job)}`
+    + `${job.error ? `<p class="sub">${mlE(job.error)}</p>` : ""}<p class="sub">No result: a result exists once a run is done.</p></div>`;
+  if (!got) return back + `<div class="hint">Reading the result…</div>`;
+  if (!got.ok) return back + `<p class="sub">${trBadge("unknown", "result unavailable")} ${mlE(got.error)}</p>`;
+  const r = got.doc, spec = trObj(r.spec), ho = trObj(r.holdout);
+  const strats = trList(spec.strategies).map(s => `${trStr(s.name)}${trList(spec.strategies).length > 1 ? " " + trStr(s.weight) : ""}`).join(" + ");
+  const lbl = trObj(spec.label), mdl = trObj(spec.model), pol = trObj(spec.policy);
+  const unsealable = Object.keys(trObj(ho.sealed)).filter(s => !trList(ho.unsealed).some(u => (typeof u === "object" ? u.strategy : u) === s));
+  return back + `<div class="rs-title"><h3>${mlE(strats || r.strategy_key)}</h3><div class="sub"><div class="mono">${mlE(id)}</div>`
+    + `${mlE(lbl.mode || "")} label · ${mlE(mdl.kind || "")} · ${mlE(pol.sizing || "")} sizing${spec.note ? ` · “${mlE(spec.note)}”` : ""}</div></div>`
+    + mlHonesty(r) + mlHeads(r)
+    + `<h4 class="tr-h">Performance</h4>${mlCharts(id)}`
+    + `<div class="tr-grid">${mlPerfTable(r)}${mlStrategyTable(r)}${mlDiffCard(id, r)}`
+    + `<div class="tr-card"><h4>The spec</h4><pre class="mono ml-pre">${mlE(JSON.stringify(spec, null, 1))}</pre>`
+    + `<button class="ghost" data-ml="reuse" data-job="${mlE(id)}">Start a new run from this spec</button></div></div>`
+    + `<div class="ml-acts"><button class="act" data-ml="promote" data-job="${mlE(id)}">Promote: file a proposal…</button>`
+    + ` <span class="sub">Files a proposed task on trader for you to accept or dismiss. It never switches a shadow or the live book.</span></div>`
+    + (unsealable.length ? `<div class="ml-acts">` + unsealable.map(s => `<button class="ghost ml-danger" data-ml="unseal" data-strategy="${mlE(s)}">Unseal ${mlE(s)}'s holdout…</button>`).join(" ")
+      + ` <span class="sub">Once per strategy, logged, cannot be undone.</span></div>` : "");
+}
+
+// --- (4) compare ---
+function mlComparePage() {
+  if (mlCmp.length < 2) return `<p class="sub">Tick 2–${ML_MAX_CMP} finished runs on <button class="linkish" data-ml="page" data-page="runs">Runs</button> to compare them.</p>`;
+  const got = mlCmp.map(id => [id, mlResults[id]]);
+  if (got.some(([, r]) => !r)) return `<div class="hint">Reading the results…</div>`;
+  const ok = got.filter(([, r]) => r.ok && r.doc && typeof r.doc === "object");
+  const bad = got.filter(([, r]) => !r.ok).map(([id, r]) => `<p class="sub">${mlE(id)}: ${mlE(r.error)}</p>`).join("");
+  const col = (f) => ok.map(([id, r]) => `<td class="r">${f(r.doc, id)}</td>`).join("");
+  const H = d => trObj(d.honesty_now && typeof d.honesty_now === "object" ? d.honesty_now : d.honesty);
+  const bk = (d, w, p) => trObj(trObj(trObj(d.book)[w])[p || "full"]);
+  const rows = [
+    ["strategy", d => mlE(d.strategy_key)],
+    ["label · model · sizing", d => { const sp = trObj(d.spec); return mlE([trObj(sp.label).mode, trObj(sp.model).kind, trObj(sp.policy).sizing].filter(Boolean).join(" · ") || "—"); }],
+    ["Sharpe tuned / untuned", d => `${mlF2(bk(d, "tuned").sharpe)} / ${mlF2(bk(d, "untuned").sharpe)}`],
+    ["1st half tuned / untuned", d => `${mlF2(bk(d, "tuned", "first_half").sharpe)} / ${mlF2(bk(d, "untuned", "first_half").sharpe)}`],
+    ["2nd half tuned / untuned", d => `${mlF2(bk(d, "tuned", "second_half").sharpe)} / ${mlF2(bk(d, "untuned", "second_half").sharpe)}`],
+    ["SPY · at tuned vol", d => `${mlF2(trObj(trObj(d.spy).full).sharpe)} · ${mlF2(trObj(trObj(d.spy).vol_matched).sharpe)}`],
+    ["CAGR tuned", d => mlPct(bk(d, "tuned").cagr)],
+    ["worst fall tuned / untuned", d => `${mlPct(bk(d, "tuned").max_drawdown)} / ${mlPct(bk(d, "untuned").max_drawdown)}`],
+    ["trials of its strategy", d => mlNum(H(d).trials_total) ? String(H(d).trials_total) : "—"],
+    ["Holm p", d => mlP(H(d).p_holm)],
+    ["Deflated Sharpe", d => mlF2(H(d).dsr)],
+    ["holdout", d => trObj(d.holdout).post_unseal ? trBadge("bad", "POST-UNSEAL") : trBadge("ok", "sealed")],
+  ];
+  const slots = ["s1", "s2", "s3", "s4"];
+  const growth = ok.map(([id], i) => mlCurves[id] && mlCurves[id].ok ? mlCurveSeries(mlCurves[id].doc, "growth", "tuned", slots[i], `${id.slice(-8)} tuned`, false, id.slice(-8)) : null);
+  const allKeys = [...new Set(ok.flatMap(([, r]) => Object.keys(mlFlat(r.doc.spec, ""))))].sort()
+    .filter(k => k !== "note" && new Set(ok.map(([, r]) => JSON.stringify(mlFlat(r.doc.spec, "")[k]))).size > 1);
+  return bad + `<div class="tr-card wide"><h4>Side by side</h4><div class="tr-x"><table>`
+    + `<tr><th></th>${ok.map(([id], i) => `<th class="r"><i class="sw ${slots[i]}"></i> <button class="linkish mono" data-ml="open" data-job="${mlE(id)}">${mlE(id)}</button></th>`).join("")}</tr>`
+    + rows.map(([w, f]) => `<tr><td>${mlE(w)}</td>${col(f)}</tr>`).join("") + `</table></div>`
+    + `<div class="tr-note">Each run's trials and Holm p are its own strategy's, counted over every trial so far. Comparing runs is itself choosing among trials: the Holm p is the figure that allows for it.</div></div>`
+    + `<div class="tr-grid rs-charts">${mlChartCard("growth", growth, "Each run's tuned book, from its own out-of-sample start.")}`
+    + `<div class="tr-card"><h4>What differs between the specs</h4>` + (allKeys.length ? `<div class="tr-x"><table><tr><th>lever</th>${ok.map(([id]) => `<th>${mlE(id.slice(-8))}</th>`).join("")}</tr>`
+      + allKeys.map(k => `<tr><td class="mono">${mlE(k)}</td>${ok.map(([, r]) => `<td>${mlE(mlShow(mlFlat(r.doc.spec, "")[k]))}</td>`).join("")}</tr>`).join("") + `</table></div>`
+      : `<p class="sub">The same spec.</p>`) + `</div></div>`;
+}
+
+// --- the confirm dialogs: unseal and promote ---
+// Filed only when trader says so: its promote --file answers filed: false
+// (exit 0) when `silkworm task` failed.
+function mlFiled(d) { return !!(d && d.filed && d.filed.ok && d.filed.doc && d.filed.doc.filed === true); }
+function mlDialogHtml() {
+  const d = mlDialog;
+  if (!d) return "";
+  if (d.kind === "unseal") {
+    const s = mlE(d.strategy);
+    return `<div class="ml-dlg" role="alertdialog" aria-modal="true" aria-labelledby="ml-dlg-h"><div class="ml-dlg-box">`
+      + `<h4 id="ml-dlg-h">Unseal ${s}'s holdout? This cannot be undone.</h4>`
+      + `<p>From now on every ${s} run reads the sealed years too, and <b>every later ${s} result is labelled POST-UNSEAL</b>. `
+      + `Those years stop being a test of anything you tune on ${s}: no later run, here or in a pre-registered study, can use them as clean out-of-sample data. `
+      + `It happens once per strategy and is written to the ledger with your reason.</p>`
+      + `<label for="ml-reason">Why (kept in the ledger)</label><textarea id="ml-reason" maxlength="500" rows="3" data-mld="reason">${mlE(d.reason || "")}</textarea>`
+      + (d.error ? `<p class="st-msg bad">${mlE(d.error)}</p>` : "")
+      + `<div class="ml-dlg-b"><button class="ghost" data-ml="dlg-close">Keep it sealed</button> <button class="act ml-danger-solid" data-ml="unseal-go"${(d.reason || "").trim().length < 10 || mlBusy === "unseal" ? " disabled" : ""}>${mlBusy === "unseal" ? "Unsealing…" : `Unseal ${s} for good`}</button></div></div></div>`;
+  }
+  if (d.kind === "promote") {
+    const p = d.preview, argv = p && p.ok && p.doc && Array.isArray(p.doc.argv) ? p.doc.argv : null;
+    const goal = argv ? argv[argv.length - 1] : "";
+    return `<div class="ml-dlg" role="dialog" aria-modal="true" aria-labelledby="ml-dlg-h"><div class="ml-dlg-box">`
+      + `<h4 id="ml-dlg-h">File a proposal from ${mlE(d.job)}?</h4>`
+      + `<p>This files a <b>proposed</b> task on trader, which waits for you to accept or dismiss it. Nothing is deployed, shadowed or switched.</p>`
+      + (!p ? `<div class="hint">Drafting it…</div>` : !p.ok ? `<p class="st-msg bad">${mlE(p.error)}</p>`
+        : `<div class="sub">It will say:</div><blockquote class="ml-goal">${mlE(goal)}</blockquote>`)
+      + (d.filed ? `<p class="st-msg${mlFiled(d) ? "" : " bad"}">${mlFiled(d) ? "Filed: it waits for you as a proposal on trader." : "Not filed: " + mlE(d.filed.error || "trader did not say it was filed")}</p>` : "")
+      + `<div class="ml-dlg-b"><button class="ghost" data-ml="dlg-close">${mlFiled(d) ? "Close" : "Cancel"}</button>`
+      + (!mlFiled(d) ? ` <button class="act" data-ml="promote-go"${p && p.ok && mlBusy !== "promote" ? "" : " disabled"}>${mlBusy === "promote" ? "Filing…" : "File the proposal"}</button>` : "") + `</div></div></div>`;
+  }
+  return "";
+}
+
+// --- reading, polling, drawing ---
+function mlOnTab() { return traderTab === "ml" && traderIsOpen(); }
+function mlDraw() {
+  if (!mlOnTab()) return;
+  const tb = document.getElementById("trbody");
+  // Typing in the form must not lose focus to a redraw: a poll redraws only
+  // when the form isn't the page, and the form redraws on change, not input.
+  setHTML(tb, mlHtml());
+  trHideTip();
+}
+// A result or curves the run doesn't have yet (pending) is not kept: it is
+// asked for again on the next poll, and is there the moment the run is done.
+function mlKeep(store, id, a) { if (a && !a.pending) store[id] = a; else delete store[id]; }
+async function mlNeed(id) {
+  const asks = [];
+  if (!mlResults[id]) asks.push(mlCall({action: "result", job: id}).then(a => mlKeep(mlResults, id, a)));
+  if (!mlCurves[id]) asks.push(mlCall({action: "curves", job: id}).then(a => mlKeep(mlCurves, id, a)));
+  await Promise.all(asks);
+}
+// A deep link (or Back/Forward) to a run or a comparison: its data read now.
+function mlLoadOpen() {
+  if (mlView.page === "result" && mlView.job) mlNeed(mlView.job).then(mlDraw);
+  if (mlView.page === "compare") Promise.all(mlCmp.map(mlNeed)).then(mlDraw);
+}
+async function mlTrialsFor(key) {
+  if (!key || mlTrials[key]) return;
+  mlTrials[key] = {ok: true, doc: null, pending: true};
+  const a = await mlCall({action: "trials", key});
+  mlTrials[key] = a;
+  if (mlView.page === "new") mlDraw();
+}
+async function refreshML(force) {
+  const ask = ++mlAsk;
+  if (!mlDesc || force) {
+    const d = await mlCall({action: "describe"});
+    if (ask !== mlAsk) return;
+    mlDesc = d;
+    if (mlDesc.ok && !mlOwn(mlSpec, "strategies") && mlView.page === "new") mlTrialsFor(mlKey());
+  }
+  const [o, p] = await Promise.all([mlCall({action: "overview"}), mlPresets.length && !force ? null : mlCall({action: "presets"})]);
+  if (ask !== mlAsk) return;
+  const prevLive = new Set(mlLiveJobs().map(j => j.job_id));
+  mlOver = o && o.ok ? Object.assign({}, o.doc, {ok: true, status: o.status || {}})
+    : Object.assign({}, mlOver && mlOver.jobs ? {jobs: mlOver.jobs, status: mlOver.status} : {}, {ok: false, error: (o && o.error) || "no answer"});
+  if (p && p.ok) mlPresets = Array.isArray(p.presets) ? p.presets : [];
+  // A run that just finished: its result is read now (and a stale one dropped).
+  for (const j of mlJobs()) if (prevLive.has(j.job_id) && !ML_LIVE.includes(j.state)) { delete mlResults[j.job_id]; delete mlCurves[j.job_id]; }
+  // Any run that ended adds a trial to the strategies it shares: every
+  // result's "counted now" honesty and every trial count is read again.
+  const ended = mlJobs().filter(j => !ML_LIVE.includes(j.state)).map(j => j.job_id + ":" + j.state).join(",");
+  if (mlOver.ok && ended !== mlDone) {
+    if (mlDone) { for (const k of Object.keys(mlResults)) delete mlResults[k]; mlTrials = {}; }
+    mlDone = ended;
+  }
+  const want = new Set(mlJobs().filter(j => j.state === "done").slice(-12).map(j => j.job_id));
+  if (mlView.page === "result" && mlView.job) { want.add(mlView.job); const pv = mlPrevOf(mlView.job); if (pv) want.add(pv); }
+  for (const id of mlCmp) want.add(id);
+  await Promise.all([...want].map(id => mlResults[id] ? null : mlCall({action: "result", job: id}).then(a => mlKeep(mlResults, id, a))));
+  const curves = new Set(mlCmp);
+  if (mlView.page === "result" && mlView.job) curves.add(mlView.job);
+  await Promise.all([...curves].map(id => mlCurves[id] ? null : mlCall({action: "curves", job: id}).then(a => mlKeep(mlCurves, id, a))));
+  if (ask !== mlAsk) return;
+  // Not while a dialog is open (a redraw would take the keyboard from the
+  // reason being typed) or on the form (its fields redraw on change).
+  if ((mlView.page !== "new" && !mlDialog) || force) mlDraw();
+  mlSchedule();
+}
+// Polled while the tab is open: every 3 s with a run going, else every 30 s.
+function mlSchedule() {
+  if (mlTimer) clearTimeout(mlTimer);
+  mlTimer = 0;
+  if (!mlOnTab()) return;
+  mlTimer = setTimeout(() => { mlTimer = 0; if (mlOnTab()) refreshML(false); }, mlLiveJobs().length ? 3000 : 30000);
+}
+function mlGo(page, job) {
+  mlView = {page, job: job || null};
+  mlMsg = {text: "", bad: false}; mlArm = "";
+  if (page === "new") mlTrialsFor(mlKey());
+  mlDraw();
+  if (page === "result" && job) mlNeed(job).then(() => { const pv = mlPrevOf(job); return pv && !mlResults[pv] ? mlCall({action: "result", job: pv}).then(a => mlKeep(mlResults, pv, a)) : null; }).then(mlDraw);
+  if (page === "compare") Promise.all(mlCmp.map(mlNeed)).then(mlDraw);
+  const b = document.getElementById("trbody");
+  if (b && b.scrollIntoView) b.scrollTop = 0;
+  const box = document.querySelector && document.querySelector("#tradermodal .box");
+  if (box) box.scrollTop = 0;
+}
+async function mlSubmit() {
+  const spec = mlBuild();
+  mlMsg = {text: "Submitting…", bad: false}; mlArm = ""; mlBusy = "submit"; mlDraw();
+  const a = await mlCall({action: "submit", spec});
+  mlBusy = "";
+  if (a.ok) {
+    const id = a.doc && a.doc.job_id;
+    mlMsg = {text: `Queued ${id || "the run"}: it is now a trial in the ledger. Trader's worker runs it niced, never during the paper daemon's dispatch windows.`, bad: false};
+    mlTrials = {};                        // every key sharing a strategy counts it
+    mlView = {page: "runs", job: null};
+    await refreshML(false);
+  } else { mlMsg = {text: "Not submitted: " + (a.error || "refused"), bad: true}; }
+  mlDraw();
+}
+async function mlValidate() {
+  mlMsg = {text: "Asking trader…", bad: false}; mlDraw();
+  const a = await mlCall({action: "validate", spec: mlBuild()});
+  mlMsg = a.ok ? {text: "Trader accepts this spec.", bad: false} : {text: "Trader refuses it: " + (a.error || "no reason"), bad: true};
+  mlDraw();
+}
+function mlClick(e) {
+  // A form group opened or closed: remembered, so a redraw keeps it that way
+  // (the browser does the toggling; nothing is prevented).
+  const g = e && e.target && e.target.closest ? e.target.closest("[data-mlg]") : null;
+  if (g && traderTab === "ml") { mlGroupOpen[g.getAttribute("data-mlg")] = g.getAttribute("data-open") !== "1"; g.setAttribute("data-open", mlGroupOpen[g.getAttribute("data-mlg")] ? "1" : "0"); return false; }
+  const el = e && e.target && e.target.closest ? e.target.closest("[data-ml]") : null;
+  if (!el || traderTab !== "ml") return false;
+  const act = el.getAttribute("data-ml"), job = el.getAttribute("data-job") || "";
+  if (act === "page") mlGo(el.getAttribute("data-page"));
+  else if (act === "open") mlGo("result", job);
+  else if (act === "reset") { delete mlSpec[el.getAttribute("data-key")]; mlDraw(); }
+  else if (act === "defaults") { mlSpec = {}; mlDraw(); mlTrialsFor(mlKey()); }
+  else if (act === "even") {
+    const ch = mlChosen(), w = Math.round(1000 / ch.length) / 1000;
+    mlSpec.strategies = ch.map((c, i) => ({name: c.name, weight: i === ch.length - 1 ? +(1 - w * (ch.length - 1)).toFixed(3) : w}));
+    mlDraw();
+  }
+  else if (act === "validate") mlValidate();
+  else if (act === "submit") { mlArm = "submit"; mlDraw(); }
+  else if (act === "submit-go") { if (!mlBusy) mlSubmit(); }
+  else if (act === "disarm") { mlArm = ""; mlDraw(); }
+  else if (act === "cancel") { mlArm = "cancel:" + job; mlDraw(); }
+  else if (act === "cancel-go") {
+    mlArm = ""; mlMsg = {text: `Cancelling ${job}…`, bad: false}; mlDraw();
+    mlCall({action: "cancel", job}).then(a => {
+      mlMsg = a.ok ? {text: `Cancel sent: ${job} stops within a few seconds (still a trial in the ledger).`, bad: false} : {text: "Not cancelled: " + (a.error || "refused"), bad: true};
+      return refreshML(false);
+    }).then(mlDraw);
+  }
+  else if (act === "reuse") {
+    const r = mlResults[job];
+    if (r && r.ok) { mlLoad(r.doc.spec); mlSpec.note = ""; delete mlSpec.note; }
+    mlGo("new");
+  }
+  else if (act === "preset-save") {
+    const box = document.querySelector("[data-mlp=name]"), name = box ? String(box.value || "").trim() : "";
+    if (!name) { mlMsg = {text: "Name the preset first.", bad: true}; mlDraw(); }
+    else mlCall({action: "preset_save", name, spec: mlBuild()}).then(a => {
+      if (a.ok) { mlPresets = a.presets || []; mlMsg = {text: `Saved preset “${name}”.`, bad: false}; }
+      else mlMsg = {text: "Not saved: " + (a.error || "refused"), bad: true};
+      mlDraw();
+    });
+  }
+  else if (act === "preset-load" || act === "preset-delete") {
+    const sel = document.querySelector("[data-mlp=pick]"), name = sel ? sel.value : "";
+    const p = mlPresets.find(x => x.name === name);
+    if (!p) { mlMsg = {text: "Pick a preset first.", bad: true}; mlDraw(); }
+    else if (act === "preset-load") { mlLoad(trObj(p.spec)); mlMsg = {text: `Loaded “${name}”.`, bad: false}; mlTrialsFor(mlKey()); mlDraw(); }
+    else mlCall({action: "preset_delete", name}).then(a => {
+      if (a.ok) { mlPresets = a.presets || []; mlMsg = {text: `Deleted “${name}”.`, bad: false}; }
+      else mlMsg = {text: "Not deleted: " + (a.error || "refused"), bad: true};
+      mlDraw();
+    });
+  }
+  else if (act === "unseal") { mlDialog = {kind: "unseal", strategy: el.getAttribute("data-strategy"), reason: ""}; mlDraw(); }
+  else if (act === "unseal-go" && mlDialog && mlDialog.kind === "unseal") {
+    if (mlBusy) return true;               // a second tap while the first is in flight
+    const d = mlDialog;
+    mlBusy = "unseal"; mlDraw();
+    mlCall({action: "unseal", strategy: d.strategy, reason: d.reason, confirm: "unseal " + d.strategy}).then(a => {
+      mlBusy = "";
+      if (a.ok) {
+        if (mlDialog === d) mlDialog = null;
+        mlMsg = {text: `${d.strategy}'s holdout is unsealed (logged). Its later results are labelled POST-UNSEAL.`, bad: false};
+        for (const k of Object.keys(mlResults)) delete mlResults[k];
+        refreshML(false);
+      } else if (mlDialog === d) mlDialog = Object.assign({}, d, {error: a.error || "refused"});
+      else mlMsg = {text: "Not unsealed: " + (a.error || "refused"), bad: true};
+      mlDraw();
+    });
+  }
+  else if (act === "promote") {
+    mlDialog = {kind: "promote", job, preview: null, filed: null}; mlDraw();
+    mlCall({action: "promote_preview", job}).then(a => { if (mlDialog && mlDialog.job === job) { mlDialog.preview = a; mlDraw(); } });
+  }
+  else if (act === "promote-go" && mlDialog && mlDialog.kind === "promote") {
+    if (mlBusy || mlFiled(mlDialog)) return true;   // one filing per click, however many taps
+    const d = mlDialog;
+    mlBusy = "promote"; mlDraw();
+    mlCall({action: "promote", job: d.job}).then(a => {
+      mlBusy = ""; d.filed = a;
+      if (mlDialog !== d) mlMsg = mlFiled(d) ? {text: `Filed a proposal from ${d.job}.`, bad: false} : {text: "Not filed: " + (a.error || "refused"), bad: true};
+      mlDraw();
+    });
+  }
+  else if (act === "worker") {
+    if (mlBusy) return true;
+    mlBusy = "worker"; mlDraw();
+    mlCall({action: "worker"}).then(a => {
+      mlBusy = "";
+      mlMsg = a.ok ? {text: "Asked trader to start its worker: queued runs go on (no new trial).", bad: false} : {text: "Not started: " + (a.error || "refused"), bad: true};
+      return refreshML(false);
+    }).then(mlDraw);
+  }
+  else if (act === "dlg-close") { mlDialog = null; mlDraw(); }
+  else return false;
+  if (e.preventDefault) e.preventDefault();
+  return true;
+}
+// The form's inputs: each change goes into mlSpec (a value equal to the
+// default drops out of it). A text input redraws on change, never on each
+// key, so typing keeps its focus.
+function mlInputEv(e) {
+  if (traderTab !== "ml") return;
+  const el = e && e.target;
+  if (!el || !el.getAttribute) return;
+  if (el.getAttribute("data-mld") === "reason" && mlDialog) {
+    mlDialog.reason = el.value || "";
+    const go = document.querySelector("[data-ml=unseal-go]");
+    if (go) go.disabled = mlDialog.reason.trim().length < 10;
+    return;
+  }
+  const c = el.getAttribute("data-mlc");
+  if (c && e.type === "change") {
+    if (el.checked && !mlCmp.includes(c)) { if (mlCmp.length >= ML_MAX_CMP) { el.checked = false; mlMsg = {text: `At most ${ML_MAX_CMP} runs at once.`, bad: true}; mlDraw(); return; } mlCmp.push(c); }
+    if (!el.checked) mlCmp = mlCmp.filter(x => x !== c);
+    mlNeed(c).then(mlDraw);
+    return;
+  }
+  const s = el.getAttribute("data-mls");
+  if (s) {
+    if (e.type !== "change") return;
+    const l = mlLever("strategies"), name = el.getAttribute("data-name");
+    let ch = mlChosen().map(x => ({name: x.name, weight: x.weight}));
+    if (s === "pick") {
+      if (el.checked && !ch.some(x => x.name === name)) ch.push({name, weight: 0});
+      if (!el.checked) ch = ch.filter(x => x.name !== name);
+      const w = ch.length ? Math.round(1000 / ch.length) / 1000 : 0;
+      ch = ch.map((x, i) => ({name: x.name, weight: ch.length === 1 ? 1 : i === ch.length - 1 ? +(1 - w * (ch.length - 1)).toFixed(3) : w}));
+    } else {
+      const v = parseFloat(el.value);
+      ch = ch.map(x => x.name === name ? {name, weight: isFinite(v) ? v : 0} : x);
+    }
+    if (l && mlSame(ch, l.default)) delete mlSpec.strategies; else mlSpec.strategies = ch;
+    mlTrialsFor(mlKey());
+    mlDraw();
+    return;
+  }
+  const k = el.getAttribute("data-mlf");
+  if (!k) return;
+  const l = mlLever(k);
+  if (!l) return;
+  if (e.type !== "change" && el.type !== "checkbox") return;
+  let v;
+  if (l.type === "bool") v = !!el.checked;
+  else if (l.type === "int") v = el.value === "" ? l.default : Number(el.value);
+  else if (l.type === "float") v = el.value === "" ? l.default : Number(el.value);
+  else if (l.type === "symbols") {
+    if (el.getAttribute("data-sym") === "default") v = el.checked ? "default" : [];
+    else { const xs = String(el.value || "").toUpperCase().split(/[\s,]+/).filter(Boolean); v = xs.length ? xs : "default"; }
+  }
+  else if (l.type === "date" || l.type === "text" || l.type === "enum") v = String(el.value == null ? "" : el.value).trim() || (l.type === "date" ? l.default : "");
+  else v = el.value;
+  if (mlSame(v, l.default)) delete mlSpec[k]; else mlSpec[k] = v;
+  mlDraw();
+}
+function mlFromQuery(p, job, cmp) {
+  const ids = [...new Set(String(cmp || "").split(",").map(s => s.trim()).filter(s => /^j[0-9A-Za-z]{6,48}$/.test(s)))].slice(0, ML_MAX_CMP);
+  if (ids.length) mlCmp = ids;
+  if (p === "result" && /^j[0-9A-Za-z]{6,48}$/.test(job || "")) mlView = {page: "result", job};
+  else mlView = {page: ML_PAGES.some(x => x[0] === p) ? p : "runs", job: null};
+}
+function mlToQuery(q) {
+  if (mlView.page !== "runs") q.set("ml", mlView.page);
+  if (mlView.page === "result" && mlView.job) q.set("job", mlView.job);
+  if (mlCmp.length) q.set("cmp", mlCmp.join(","));
+}
+{
+  const tb = typeof document !== "undefined" && document.getElementById("trbody");
+  if (tb && tb.addEventListener) {
+    tb.addEventListener("input", mlInputEv);
+    tb.addEventListener("change", mlInputEv);
   }
 }
 
@@ -15995,9 +16862,11 @@ async function openLink(q) {
     traderTab = trTabName(q.get("tab") || "");
     if (traderTab === "research") rsFromQuery(q.get("rs"), q.get("id"), q.get("ids"), q.get("doc"), q.get("sec"));
     if (traderTab === "companies") cpFromQuery(q.get("t"), q.get("sec"));
+    if (traderTab === "ml") mlFromQuery(q.get("ml"), q.get("job"), q.get("cmp"));
     if (!traderIsOpen()) toggleTrader(); else trTab(traderTab);
     if (traderTab === "research") rsLoadOpen(false);
     if (traderTab === "companies") { if (!cpAnswer) refreshCompanies(); else cpLoadOpen(false); }
+    if (traderTab === "ml") { if (!mlDesc) refreshML(); else { mlLoadOpen(); mlDraw(); } }
   } else if (view === "playground") {
     playProject = q.has("project") ? q.get("project") : null;
     if (!playIsOpen()) togglePlay(); else refreshPlay();
@@ -16438,6 +17307,7 @@ function deskQuery() {
     if (traderTab && traderTab !== "summary") q.set("tab", traderTab);
     if (traderTab === "research") rsToQuery(q);
     if (traderTab === "companies") cpToQuery(q);
+    if (traderTab === "ml") mlToQuery(q);
   } else if (playIsOpen() || mockIsOpen()) {
     q.set("view", "playground");
     if (playProject !== null) q.set("project", playProject);

@@ -38,3 +38,5 @@ mocks/
 notes/
 dismissed.json
 runs/
+# The ML console's named presets (trader_ml.py).
+ml_presets.json

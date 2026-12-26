@@ -250,11 +250,13 @@ def test_companies_routes():
         C.reset()
     tree = ast.parse((BASE / "visualizer.py").read_text())
     post = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "do_POST")
-    # One trader route only, the Settings card's (tests/test_trader_settings.py).
+    # Two trader routes only: the Settings card's (tests/test_trader_settings.py)
+    # and the ML console's (tests/test_trader_ml.py). Nothing for Companies.
     src_ = ast.unparse(post)
-    rest = src_.replace("url.path == '/api/trader/settings'", "").replace("self._trader_settings(payload)", "")
-    check("do_POST still names no trader route but the Settings card's",
-          src_.count("'/api/trader/settings'") == 1 and "trader" not in rest)
+    rest = (src_.replace("url.path == '/api/trader/settings'", "").replace("self._trader_settings(payload)", "")
+            .replace("url.path == '/api/trader/ml'", "").replace("self._trader_ml(payload)", ""))
+    check("do_POST still names no trader route but the Settings card's and the ML console's",
+          src_.count("'/api/trader/settings'") == 1 and src_.count("'/api/trader/ml'") == 1 and "trader" not in rest)
 
 
 COMPANIES_DRIVER = r"""

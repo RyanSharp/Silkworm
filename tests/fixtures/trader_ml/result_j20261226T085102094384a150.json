@@ -1,0 +1,1233 @@
+{
+ "job_id": "j20261226T085102094384a150",
+ "spec": {
+  "end": "latest",
+  "features": {
+   "calendar": true,
+   "crowding": true,
+   "earnings": false,
+   "estimates": false,
+   "fundamentals": false,
+   "macro": true,
+   "pattern": true,
+   "price": true,
+   "regime": true,
+   "sector": true
+  },
+  "label": {
+   "barrier_mult": 1.5,
+   "cost_bp": 8.0,
+   "horizon": 0,
+   "mode": "relative"
+  },
+  "model": {
+   "gbt_learning_rate": 0.05,
+   "gbt_max_depth": 3,
+   "gbt_max_iter": 200,
+   "gbt_min_samples_leaf": 50,
+   "kind": "lr",
+   "lr_C": 1.0
+  },
+  "note": "console smoke run 2 (tsk_18298e0e74): blend, relative label, macro, phi sizing",
+  "policy": {
+   "barrier_mult": 1.5,
+   "exit_model": false,
+   "replace_skipped": false,
+   "sizing": "phi",
+   "threshold": 0.0
+  },
+  "schema_version": 1,
+  "start": "2003-01-02",
+  "strategies": [
+   {
+    "name": "tom",
+    "weight": 0.5
+   },
+   {
+    "name": "dip_n10",
+    "weight": 0.5
+   }
+  ],
+  "training_pool": "default",
+  "universe": "default",
+  "walk_forward": {
+   "embargo": 10,
+   "first_test_year": 2008,
+   "min_class": 20,
+   "min_events": 200,
+   "retrain": "yearly"
+  }
+ },
+ "spec_hash": "6c32f2cdc2fd1bc0",
+ "strategy_key": "dip_n10+tom",
+ "data_end": "2024-12-25",
+ "end_clipped": true,
+ "holdout": {
+  "cutoff": "2024-12-25",
+  "sealed": {
+   "tom": "2024-12-26",
+   "dip_n10": "2024-12-26"
+  },
+  "unsealed": [],
+  "post_unseal": false,
+  "max_bar_read": "2024-12-24"
+ },
+ "label": "sealed holdout not read",
+ "engine_start": "2007-01-02",
+ "window": {
+  "from": "2008-01-02",
+  "to": "2024-12-24",
+  "sessions": 4275,
+  "halves": {
+   "full": [
+    "2008-01-02",
+    "2024-12-24"
+   ],
+   "first_half": [
+    "2008-01-02",
+    "2016-06-28"
+   ],
+   "second_half": [
+    "2016-06-28",
+    "2024-12-24"
+   ]
+  }
+ },
+ "book": {
+  "tuned": {
+   "full": {
+    "from": "2008-01-02",
+    "to": "2024-12-24",
+    "days": 4275,
+    "cagr": 0.023502739090815794,
+    "vol": 0.02162833559038277,
+    "sharpe": 0.5600647555554612,
+    "max_drawdown": -0.042055522241081666,
+    "worst_day": -0.0136387657117778,
+    "worst_month": -0.020554221584458965
+   },
+   "first_half": {
+    "from": "2008-01-02",
+    "to": "2016-06-28",
+    "days": 2138,
+    "cagr": 0.01580311180957672,
+    "vol": 0.019258735258627552,
+    "sharpe": 0.7042667589484146,
+    "max_drawdown": -0.033788568059746615,
+    "worst_day": -0.011220670999508409,
+    "worst_month": -0.018243281553318558
+   },
+   "second_half": {
+    "from": "2016-06-28",
+    "to": "2024-12-24",
+    "days": 2138,
+    "cagr": 0.03126072833175053,
+    "vol": 0.023762454210856196,
+    "sharpe": 0.44874362783990457,
+    "max_drawdown": -0.042055522241081666,
+    "worst_day": -0.0136387657117778,
+    "worst_month": -0.020554221584458965
+   }
+  },
+  "untuned": {
+   "full": {
+    "from": "2008-01-02",
+    "to": "2024-12-24",
+    "days": 4275,
+    "cagr": 0.03345584598959772,
+    "vol": 0.03878792099282906,
+    "sharpe": 0.5752011092198401,
+    "max_drawdown": -0.08135594167918059,
+    "worst_day": -0.03148191066708117,
+    "worst_month": -0.06104334399201683
+   },
+   "first_half": {
+    "from": "2008-01-02",
+    "to": "2016-06-28",
+    "days": 2138,
+    "cagr": 0.02854421901881299,
+    "vol": 0.03851352037897021,
+    "sharpe": 0.6903053437301705,
+    "max_drawdown": -0.08135594167918059,
+    "worst_day": -0.022273526970461255,
+    "worst_month": -0.06104334399201683
+   },
+   "second_half": {
+    "from": "2016-06-28",
+    "to": "2024-12-24",
+    "days": 2138,
+    "cagr": 0.03839092754702422,
+    "vol": 0.03905853706177497,
+    "sharpe": 0.46175875473329947,
+    "max_drawdown": -0.05254862522334658,
+    "worst_day": -0.03148191066708117,
+    "worst_month": -0.03696454404671712
+   }
+  }
+ },
+ "strategies": {
+  "tom": {
+   "tuned": {
+    "full": {
+     "from": "2008-01-02",
+     "to": "2024-12-24",
+     "days": 4275,
+     "cagr": 0.020552703293759578,
+     "vol": 0.02934130394274692,
+     "sharpe": 0.32116546956704134,
+     "max_drawdown": -0.07606072638112782,
+     "worst_day": -0.02239431840836259,
+     "worst_month": -0.027611907555995963
+    },
+    "first_half": {
+     "from": "2008-01-02",
+     "to": "2016-06-28",
+     "days": 2138,
+     "cagr": 0.009602699076695975,
+     "vol": 0.02742070711659109,
+     "sharpe": 0.27830755633470095,
+     "max_drawdown": -0.07606072638112782,
+     "worst_day": -0.02239431840836259,
+     "worst_month": -0.026257203474488566
+    },
+    "second_half": {
+     "from": "2016-06-28",
+     "to": "2024-12-24",
+     "days": 2138,
+     "cagr": 0.031621469665939594,
+     "vol": 0.031143274851113463,
+     "sharpe": 0.3601238912732453,
+     "max_drawdown": -0.049290822277995194,
+     "worst_day": -0.019239791697154063,
+     "worst_month": -0.027611907555995963
+    },
+    "halt_margin_pp": 32.39392736188722,
+    "trades": {
+     "signals": 406,
+     "kept": 406,
+     "skipped": 0,
+     "kept_share": 1.0,
+     "mean_size_kept": 0.44907115033120304,
+     "barrier_exits": 0,
+     "entries": 406
+    },
+    "order_audit": {
+     "attempted": 864,
+     "filled": 864,
+     "rejected": 0,
+     "trimmed": 0,
+     "dropped": 0
+    }
+   },
+   "untuned": {
+    "full": {
+     "from": "2008-01-02",
+     "to": "2024-12-24",
+     "days": 4275,
+     "cagr": 0.03551749895225598,
+     "vol": 0.05519538428884921,
+     "sharpe": 0.45430354755484254,
+     "max_drawdown": -0.09961578897518597,
+     "worst_day": -0.04068126560529961,
+     "worst_month": -0.05413242676557917
+    },
+    "first_half": {
+     "from": "2008-01-02",
+     "to": "2016-06-28",
+     "days": 2138,
+     "cagr": 0.03209120566802759,
+     "vol": 0.05555736261683656,
+     "sharpe": 0.5549099643318073,
+     "max_drawdown": -0.09961578897518597,
+     "worst_day": -0.025837706914562664,
+     "worst_month": -0.03669439618991621
+    },
+    "second_half": {
+     "from": "2016-06-28",
+     "to": "2024-12-24",
+     "days": 2138,
+     "cagr": 0.03895516670184662,
+     "vol": 0.054828620245685,
+     "sharpe": 0.3523995969166593,
+     "max_drawdown": -0.078587626554398,
+     "worst_day": -0.04068126560529961,
+     "worst_month": -0.05413242676557917
+    },
+    "halt_margin_pp": 30.038421102481404,
+    "trades": {
+     "signals": 406,
+     "kept": 406,
+     "skipped": 0,
+     "kept_share": 1.0,
+     "mean_size_kept": 1.0,
+     "barrier_exits": 0,
+     "entries": 406
+    },
+    "order_audit": {
+     "attempted": 863,
+     "filled": 863,
+     "rejected": 0,
+     "trimmed": 0,
+     "dropped": 0
+    }
+   },
+   "auc": {
+    "full": 0.4986892367612913,
+    "first_half": 0.5163116188123906,
+    "second_half": 0.498635477582846
+   },
+   "kind": "etf_pattern",
+   "halt_note": "each strategy runs as its own sleeve; the 40% halt reads its own drawdown"
+  },
+  "dip_n10": {
+   "tuned": {
+    "full": {
+     "from": "2008-01-02",
+     "to": "2024-12-24",
+     "days": 4275,
+     "cagr": 0.02610227198478343,
+     "vol": 0.02783508389210933,
+     "sharpe": 0.5318152936019506,
+     "max_drawdown": -0.04354812576982925,
+     "worst_day": -0.02519899532281744,
+     "worst_month": -0.027454664439551024
+    },
+    "first_half": {
+     "from": "2008-01-02",
+     "to": "2016-06-28",
+     "days": 2138,
+     "cagr": 0.02170672959452058,
+     "vol": 0.025421330766160592,
+     "sharpe": 0.766882910765674,
+     "max_drawdown": -0.04350506018759215,
+     "worst_day": -0.017008127285304653,
+     "worst_month": -0.027454664439551024
+    },
+    "second_half": {
+     "from": "2016-06-28",
+     "to": "2024-12-24",
+     "days": 2138,
+     "cagr": 0.030516724686924457,
+     "vol": 0.030052703821226875,
+     "sharpe": 0.3364443529504399,
+     "max_drawdown": -0.04354812576982925,
+     "worst_day": -0.02519899532281744,
+     "worst_month": -0.025691732664597677
+    },
+    "halt_margin_pp": 35.64518742301708,
+    "trades": {
+     "signals": 739,
+     "kept": 739,
+     "skipped": 0,
+     "kept_share": 1.0,
+     "mean_size_kept": 0.5168900572963822,
+     "barrier_exits": 0,
+     "entries": 739
+    },
+    "order_audit": {
+     "attempted": 1591,
+     "filled": 1591,
+     "rejected": 0,
+     "trimmed": 0,
+     "dropped": 0
+    }
+   },
+   "untuned": {
+    "full": {
+     "from": "2008-01-02",
+     "to": "2024-12-24",
+     "days": 4275,
+     "cagr": 0.03026888427951291,
+     "vol": 0.04636546976288463,
+     "sharpe": 0.42156914548038726,
+     "max_drawdown": -0.13167778520577988,
+     "worst_day": -0.04454705394092251,
+     "worst_month": -0.10138053580001727
+    },
+    "first_half": {
+     "from": "2008-01-02",
+     "to": "2016-06-28",
+     "days": 2138,
+     "cagr": 0.023774277670068455,
+     "vol": 0.047838210749394025,
+     "sharpe": 0.46705015486250123,
+     "max_drawdown": -0.13167778520577988,
+     "worst_day": -0.04454705394092251,
+     "worst_month": -0.10138053580001727
+    },
+    "second_half": {
+     "from": "2016-06-28",
+     "to": "2024-12-24",
+     "days": 2138,
+     "cagr": 0.036804691294096914,
+     "vol": 0.04484369625825608,
+     "sharpe": 0.37351201159156944,
+     "max_drawdown": -0.07339502782949159,
+     "worst_day": -0.03169266917880875,
+     "worst_month": -0.03577923255145987
+    },
+    "halt_margin_pp": 26.832221479422014,
+    "trades": {
+     "signals": 739,
+     "kept": 739,
+     "skipped": 0,
+     "kept_share": 1.0,
+     "mean_size_kept": 1.0,
+     "barrier_exits": 0,
+     "entries": 739
+    },
+    "order_audit": {
+     "attempted": 1611,
+     "filled": 1611,
+     "rejected": 0,
+     "trimmed": 0,
+     "dropped": 0
+    }
+   },
+   "auc": {
+    "full": 0.5713495009535727,
+    "first_half": 0.593421414808698,
+    "second_half": 0.5433082578945132
+   },
+   "kind": "etf_pattern",
+   "halt_note": "each strategy runs as its own sleeve; the 40% halt reads its own drawdown"
+  }
+ },
+ "spy": {
+  "full": {
+   "from": "2008-01-02",
+   "to": "2024-12-24",
+   "days": 4275,
+   "cagr": 0.10931864874625385,
+   "vol": 0.2009063294084315,
+   "sharpe": 0.5605323061890406,
+   "max_drawdown": -0.5187374131705698,
+   "worst_day": -0.109423519602315,
+   "worst_month": -0.16518699982394824
+  },
+  "first_half": {
+   "from": "2008-01-02",
+   "to": "2016-06-28",
+   "days": 2138,
+   "cagr": 0.06284339266823946,
+   "vol": 0.21828336599720888,
+   "sharpe": 0.3777226159968137,
+   "max_drawdown": -0.5187374131705698,
+   "worst_day": -0.09844746582652109,
+   "worst_month": -0.16518699982394824
+  },
+  "second_half": {
+   "from": "2016-06-28",
+   "to": "2024-12-24",
+   "days": 2138,
+   "cagr": 0.15782614159820585,
+   "vol": 0.1818566946586167,
+   "sharpe": 0.7851149639419975,
+   "max_drawdown": -0.33717277997266926,
+   "worst_day": -0.109423519602315,
+   "worst_month": -0.12487122077709634
+  },
+  "vol_matched": {
+   "k": 0.10765382879706868,
+   "cagr": 0.023512612236586516,
+   "max_drawdown": -0.061151773132691156,
+   "sharpe": 0.5605323061890172
+  },
+  "source": "stored adjusted closes, buy-and-hold, no costs"
+ },
+ "paired_vs_untuned": {
+  "z": -0.15245313055838555,
+  "p_one_sided": 0.5605852226792665,
+  "d_sr": -0.0009535006560063841
+ },
+ "honesty": {
+  "strategy_key": "dip_n10+tom",
+  "trials_submitted": 2,
+  "trials_completed": 2,
+  "trials_failed": 0,
+  "trials_cancelled": 0,
+  "prior_preregistered_trials": 16,
+  "prior_study": "docs/ml_tuning_2026-12-25.md",
+  "trials_total": 18,
+  "holdout_seen_by_prior_studies": "docs/ml_tuning_2026-12-25.md read data through 2026-12-22, inside this strategy's sealed holdout: the holdout is not untouched by research",
+  "post_unseal": false,
+  "note": "DSR and Holm cover every completed console trial of this strategy plus the pre-registered studies' tuned variants; they move as trials are added. With one trial DSR is just the probability the Sharpe beats 0",
+  "dsr": 0.9632394148154686,
+  "dsr_benchmark_sharpe_ann": 0.126088995317728,
+  "dsr_trials": 18,
+  "p_raw": 0.5605852226792665,
+  "p_holm": 1.0,
+  "holm_trials": 18
+ },
+ "summary": {
+  "sharpe": 0.5600647555554612,
+  "sharpe_untuned": 0.5752011092198401,
+  "sr_per_obs": 0.03528076336409359,
+  "n_obs": 4274,
+  "skew": 0.3840573442365739,
+  "kurt": 35.38221436511993,
+  "p_vs_untuned": 0.5605852226792665,
+  "cagr": 0.023502739090815794,
+  "max_drawdown": -0.042055522241081666,
+  "oos_from": "2008-01-02",
+  "oos_to": "2024-12-24",
+  "post_unseal": false
+ },
+ "fits": {
+  "tom": {
+   "folds": [
+    {
+     "year": 2008,
+     "take": {
+      "n": 1481,
+      "n_pos": 674,
+      "fitted": true,
+      "base_rate": 0.4550979068197164,
+      "spread": 0.1017898012680177
+     },
+     "exit": {
+      "n": 1481,
+      "n_pos": 104,
+      "fitted": true,
+      "base_rate": 0.07022282241728561,
+      "spread": 0.06103622285162586
+     },
+     "last_train_exit": "2007-12-05",
+     "test_first": "2008-01-02"
+    },
+    {
+     "year": 2009,
+     "take": {
+      "n": 1829,
+      "n_pos": 846,
+      "fitted": true,
+      "base_rate": 0.46254784034991797,
+      "spread": 0.08668891683883072
+     },
+     "exit": {
+      "n": 1829,
+      "n_pos": 126,
+      "fitted": true,
+      "base_rate": 0.06889010388190268,
+      "spread": 0.0555806542238938
+     },
+     "last_train_exit": "2008-12-03",
+     "test_first": "2009-01-02"
+    },
+    {
+     "year": 2010,
+     "take": {
+      "n": 2177,
+      "n_pos": 1010,
+      "fitted": true,
+      "base_rate": 0.46394120349104273,
+      "spread": 0.08093906578071243
+     },
+     "exit": {
+      "n": 2177,
+      "n_pos": 140,
+      "fitted": true,
+      "base_rate": 0.06430868167202572,
+      "spread": 0.04958663529735639
+     },
+     "last_train_exit": "2009-12-03",
+     "test_first": "2010-01-04"
+    },
+    {
+     "year": 2011,
+     "take": {
+      "n": 2525,
+      "n_pos": 1146,
+      "fitted": true,
+      "base_rate": 0.4538613861386139,
+      "spread": 0.08009714275019264
+     },
+     "exit": {
+      "n": 2525,
+      "n_pos": 163,
+      "fitted": true,
+      "base_rate": 0.06455445544554456,
+      "spread": 0.043596985355295624
+     },
+     "last_train_exit": "2010-12-03",
+     "test_first": "2011-01-03"
+    },
+    {
+     "year": 2012,
+     "take": {
+      "n": 2873,
+      "n_pos": 1295,
+      "fitted": true,
+      "base_rate": 0.4507483466759485,
+      "spread": 0.07445334088688459
+     },
+     "exit": {
+      "n": 2873,
+      "n_pos": 193,
+      "fitted": true,
+      "base_rate": 0.06717716672467804,
+      "spread": 0.04356916758107822
+     },
+     "last_train_exit": "2011-12-05",
+     "test_first": "2012-01-03"
+    },
+    {
+     "year": 2013,
+     "take": {
+      "n": 3221,
+      "n_pos": 1418,
+      "fitted": true,
+      "base_rate": 0.44023595156783607,
+      "spread": 0.07136786670106428
+     },
+     "exit": {
+      "n": 3221,
+      "n_pos": 203,
+      "fitted": true,
+      "base_rate": 0.06302390561937286,
+      "spread": 0.04035898234663897
+     },
+     "last_train_exit": "2012-12-05",
+     "test_first": "2013-01-02"
+    },
+    {
+     "year": 2014,
+     "take": {
+      "n": 3569,
+      "n_pos": 1529,
+      "fitted": true,
+      "base_rate": 0.4284113196973942,
+      "spread": 0.07046908684701608
+     },
+     "exit": {
+      "n": 3569,
+      "n_pos": 225,
+      "fitted": true,
+      "base_rate": 0.0630428691510227,
+      "spread": 0.04182457888674092
+     },
+     "last_train_exit": "2013-12-04",
+     "test_first": "2014-01-02"
+    },
+    {
+     "year": 2015,
+     "take": {
+      "n": 3917,
+      "n_pos": 1665,
+      "fitted": true,
+      "base_rate": 0.4250702067909114,
+      "spread": 0.06952947450218146
+     },
+     "exit": {
+      "n": 3917,
+      "n_pos": 260,
+      "fitted": true,
+      "base_rate": 0.06637732958897115,
+      "spread": 0.044993280581331487
+     },
+     "last_train_exit": "2014-12-03",
+     "test_first": "2015-01-02"
+    },
+    {
+     "year": 2016,
+     "take": {
+      "n": 4267,
+      "n_pos": 1796,
+      "fitted": true,
+      "base_rate": 0.4209046168268104,
+      "spread": 0.07137529069200381
+     },
+     "exit": {
+      "n": 4267,
+      "n_pos": 290,
+      "fitted": true,
+      "base_rate": 0.06796344035622218,
+      "spread": 0.04311381412568532
+     },
+     "last_train_exit": "2015-12-03",
+     "test_first": "2016-01-04"
+    },
+    {
+     "year": 2017,
+     "take": {
+      "n": 4627,
+      "n_pos": 1977,
+      "fitted": true,
+      "base_rate": 0.42727469202507024,
+      "spread": 0.06418189640186349
+     },
+     "exit": {
+      "n": 4627,
+      "n_pos": 308,
+      "fitted": true,
+      "base_rate": 0.06656580937972768,
+      "spread": 0.04119102163265165
+     },
+     "last_train_exit": "2016-12-05",
+     "test_first": "2017-01-03"
+    },
+    {
+     "year": 2018,
+     "take": {
+      "n": 4987,
+      "n_pos": 2132,
+      "fitted": true,
+      "base_rate": 0.4275115299779427,
+      "spread": 0.06401147942404899
+     },
+     "exit": {
+      "n": 4987,
+      "n_pos": 339,
+      "fitted": true,
+      "base_rate": 0.06797673952275918,
+      "spread": 0.04289940019320893
+     },
+     "last_train_exit": "2017-12-05",
+     "test_first": "2018-01-02"
+    },
+    {
+     "year": 2019,
+     "take": {
+      "n": 5347,
+      "n_pos": 2285,
+      "fitted": true,
+      "base_rate": 0.4273424350102861,
+      "spread": 0.06458648942312213
+     },
+     "exit": {
+      "n": 5347,
+      "n_pos": 365,
+      "fitted": true,
+      "base_rate": 0.06826257714606321,
+      "spread": 0.04219178056913597
+     },
+     "last_train_exit": "2018-12-06",
+     "test_first": "2019-01-02"
+    },
+    {
+     "year": 2020,
+     "take": {
+      "n": 5707,
+      "n_pos": 2428,
+      "fitted": true,
+      "base_rate": 0.42544243910986507,
+      "spread": 0.06735519310070166
+     },
+     "exit": {
+      "n": 5707,
+      "n_pos": 391,
+      "fitted": true,
+      "base_rate": 0.06851235325039426,
+      "spread": 0.042760263113527035
+     },
+     "last_train_exit": "2019-12-04",
+     "test_first": "2020-01-02"
+    },
+    {
+     "year": 2021,
+     "take": {
+      "n": 6067,
+      "n_pos": 2571,
+      "fitted": true,
+      "base_rate": 0.42376792483929454,
+      "spread": 0.06152335291127245
+     },
+     "exit": {
+      "n": 6067,
+      "n_pos": 425,
+      "fitted": true,
+      "base_rate": 0.07005109609362123,
+      "spread": 0.04524768574991809
+     },
+     "last_train_exit": "2020-12-03",
+     "test_first": "2021-01-04"
+    },
+    {
+     "year": 2022,
+     "take": {
+      "n": 6427,
+      "n_pos": 2753,
+      "fitted": true,
+      "base_rate": 0.428349152014937,
+      "spread": 0.0612100315508017
+     },
+     "exit": {
+      "n": 6427,
+      "n_pos": 447,
+      "fitted": true,
+      "base_rate": 0.06955033452621752,
+      "spread": 0.043063930210260275
+     },
+     "last_train_exit": "2021-12-03",
+     "test_first": "2022-01-03"
+    },
+    {
+     "year": 2023,
+     "take": {
+      "n": 6787,
+      "n_pos": 2932,
+      "fitted": true,
+      "base_rate": 0.4320023574480625,
+      "spread": 0.06545310543948944
+     },
+     "exit": {
+      "n": 6787,
+      "n_pos": 477,
+      "fitted": true,
+      "base_rate": 0.07028142036245764,
+      "spread": 0.04149704239899238
+     },
+     "last_train_exit": "2022-12-05",
+     "test_first": "2023-01-03"
+    },
+    {
+     "year": 2024,
+     "take": {
+      "n": 7147,
+      "n_pos": 3089,
+      "fitted": true,
+      "base_rate": 0.4322093185952148,
+      "spread": 0.06145673489475466
+     },
+     "exit": {
+      "n": 7147,
+      "n_pos": 516,
+      "fitted": true,
+      "base_rate": 0.07219812508744929,
+      "spread": 0.041988961757684296
+     },
+     "last_train_exit": "2023-12-05",
+     "test_first": "2024-01-02"
+    }
+   ],
+   "features": [
+    "r5",
+    "r21",
+    "r63",
+    "d50",
+    "d200",
+    "vol21",
+    "vol_ratio",
+    "rsi2",
+    "rsi14",
+    "dd252",
+    "spy_d200",
+    "spy_vol21",
+    "spy_r21",
+    "credit",
+    "tdom",
+    "to_eom",
+    "dow",
+    "m_sin",
+    "m_cos",
+    "crowding",
+    "since_last",
+    "ac_us_equity",
+    "ac_intl_equity",
+    "ac_sector",
+    "ac_bond",
+    "ac_commodity",
+    "ac_real_estate",
+    "macro_vix",
+    "macro_term",
+    "macro_credit"
+   ],
+   "first_test": "2008-01-02",
+   "n_events": 7749,
+   "n_labelled": 7507,
+   "warnings": [
+    "FRED VIXCLS: no data (feature left blank)",
+    "FRED T10Y2Y: no data (feature left blank)",
+    "FRED BAA10Y: no data (feature left blank)"
+   ]
+  },
+  "dip_n10": {
+   "folds": [
+    {
+     "year": 2008,
+     "take": {
+      "n": 478,
+      "n_pos": 249,
+      "fitted": true,
+      "base_rate": 0.5209205020920502,
+      "spread": 0.16263209328258088
+     },
+     "exit": {
+      "n": 478,
+      "n_pos": 6,
+      "fitted": false,
+      "base_rate": null,
+      "spread": null
+     },
+     "last_train_exit": "2007-12-11",
+     "test_first": "2008-01-02"
+    },
+    {
+     "year": 2009,
+     "take": {
+      "n": 516,
+      "n_pos": 268,
+      "fitted": true,
+      "base_rate": 0.5193798449612403,
+      "spread": 0.15250107744664224
+     },
+     "exit": {
+      "n": 516,
+      "n_pos": 7,
+      "fitted": false,
+      "base_rate": null,
+      "spread": null
+     },
+     "last_train_exit": "2008-11-04",
+     "test_first": "2009-01-02"
+    },
+    {
+     "year": 2010,
+     "take": {
+      "n": 612,
+      "n_pos": 325,
+      "fitted": true,
+      "base_rate": 0.5310457516339869,
+      "spread": 0.12846274960221754
+     },
+     "exit": {
+      "n": 612,
+      "n_pos": 8,
+      "fitted": false,
+      "base_rate": null,
+      "spread": null
+     },
+     "last_train_exit": "2009-12-16",
+     "test_first": "2010-01-04"
+    },
+    {
+     "year": 2011,
+     "take": {
+      "n": 717,
+      "n_pos": 386,
+      "fitted": true,
+      "base_rate": 0.5383542538354253,
+      "spread": 0.12507071517130636
+     },
+     "exit": {
+      "n": 717,
+      "n_pos": 9,
+      "fitted": false,
+      "base_rate": null,
+      "spread": null
+     },
+     "last_train_exit": "2010-12-16",
+     "test_first": "2011-01-03"
+    },
+    {
+     "year": 2012,
+     "take": {
+      "n": 847,
+      "n_pos": 444,
+      "fitted": true,
+      "base_rate": 0.5242030696576151,
+      "spread": 0.12523313359033658
+     },
+     "exit": {
+      "n": 847,
+      "n_pos": 19,
+      "fitted": false,
+      "base_rate": null,
+      "spread": null
+     },
+     "last_train_exit": "2011-12-13",
+     "test_first": "2012-01-03"
+    },
+    {
+     "year": 2013,
+     "take": {
+      "n": 983,
+      "n_pos": 505,
+      "fitted": true,
+      "base_rate": 0.513733468972533,
+      "spread": 0.12010463627332406
+     },
+     "exit": {
+      "n": 983,
+      "n_pos": 26,
+      "fitted": true,
+      "base_rate": 0.026449643947100712,
+      "spread": 0.04738635436182339
+     },
+     "last_train_exit": "2012-12-07",
+     "test_first": "2013-01-02"
+    },
+    {
+     "year": 2014,
+     "take": {
+      "n": 1078,
+      "n_pos": 558,
+      "fitted": true,
+      "base_rate": 0.5176252319109462,
+      "spread": 0.12083606946374513
+     },
+     "exit": {
+      "n": 1078,
+      "n_pos": 29,
+      "fitted": true,
+      "base_rate": 0.026901669758812616,
+      "spread": 0.044867522340058155
+     },
+     "last_train_exit": "2013-12-16",
+     "test_first": "2014-01-02"
+    },
+    {
+     "year": 2015,
+     "take": {
+      "n": 1184,
+      "n_pos": 618,
+      "fitted": true,
+      "base_rate": 0.5219594594594594,
+      "spread": 0.11340547511711967
+     },
+     "exit": {
+      "n": 1184,
+      "n_pos": 30,
+      "fitted": true,
+      "base_rate": 0.02533783783783784,
+      "spread": 0.04359301692759565
+     },
+     "last_train_exit": "2014-12-17",
+     "test_first": "2015-01-02"
+    },
+    {
+     "year": 2016,
+     "take": {
+      "n": 1268,
+      "n_pos": 666,
+      "fitted": true,
+      "base_rate": 0.5252365930599369,
+      "spread": 0.10814068155469803
+     },
+     "exit": {
+      "n": 1268,
+      "n_pos": 30,
+      "fitted": true,
+      "base_rate": 0.02365930599369085,
+      "spread": 0.040843549494715733
+     },
+     "last_train_exit": "2015-11-18",
+     "test_first": "2016-01-04"
+    },
+    {
+     "year": 2017,
+     "take": {
+      "n": 1366,
+      "n_pos": 717,
+      "fitted": true,
+      "base_rate": 0.5248901903367497,
+      "spread": 0.10751918925735061
+     },
+     "exit": {
+      "n": 1366,
+      "n_pos": 31,
+      "fitted": true,
+      "base_rate": 0.022693997071742314,
+      "spread": 0.040792666990512504
+     },
+     "last_train_exit": "2016-12-06",
+     "test_first": "2017-01-03"
+    },
+    {
+     "year": 2018,
+     "take": {
+      "n": 1489,
+      "n_pos": 792,
+      "fitted": true,
+      "base_rate": 0.5319006044325051,
+      "spread": 0.10712227368168213
+     },
+     "exit": {
+      "n": 1489,
+      "n_pos": 34,
+      "fitted": true,
+      "base_rate": 0.022834116856950974,
+      "spread": 0.0421502412542093
+     },
+     "last_train_exit": "2017-12-08",
+     "test_first": "2018-01-02"
+    },
+    {
+     "year": 2019,
+     "take": {
+      "n": 1592,
+      "n_pos": 840,
+      "fitted": true,
+      "base_rate": 0.5276381909547738,
+      "spread": 0.10464377090521092
+     },
+     "exit": {
+      "n": 1592,
+      "n_pos": 37,
+      "fitted": true,
+      "base_rate": 0.023241206030150754,
+      "spread": 0.04171073564530169
+     },
+     "last_train_exit": "2018-11-27",
+     "test_first": "2019-01-02"
+    },
+    {
+     "year": 2020,
+     "take": {
+      "n": 1693,
+      "n_pos": 890,
+      "fitted": true,
+      "base_rate": 0.5256940342587123,
+      "spread": 0.10142469018973552
+     },
+     "exit": {
+      "n": 1693,
+      "n_pos": 38,
+      "fitted": true,
+      "base_rate": 0.02244536326048435,
+      "spread": 0.04003370286439701
+     },
+     "last_train_exit": "2019-12-16",
+     "test_first": "2020-01-02"
+    },
+    {
+     "year": 2021,
+     "take": {
+      "n": 1788,
+      "n_pos": 941,
+      "fitted": true,
+      "base_rate": 0.5262863534675615,
+      "spread": 0.09984401788944754
+     },
+     "exit": {
+      "n": 1788,
+      "n_pos": 41,
+      "fitted": true,
+      "base_rate": 0.022930648769574943,
+      "spread": 0.03990178012305002
+     },
+     "last_train_exit": "2020-12-15",
+     "test_first": "2021-01-04"
+    },
+    {
+     "year": 2022,
+     "take": {
+      "n": 1943,
+      "n_pos": 1031,
+      "fitted": true,
+      "base_rate": 0.5306227483273289,
+      "spread": 0.09951620945896361
+     },
+     "exit": {
+      "n": 1943,
+      "n_pos": 42,
+      "fitted": true,
+      "base_rate": 0.02161605764282038,
+      "spread": 0.036837369502217554
+     },
+     "last_train_exit": "2021-12-06",
+     "test_first": "2022-01-03"
+    },
+    {
+     "year": 2023,
+     "take": {
+      "n": 1986,
+      "n_pos": 1048,
+      "fitted": true,
+      "base_rate": 0.527693856998993,
+      "spread": 0.09784805874602316
+     },
+     "exit": {
+      "n": 1986,
+      "n_pos": 43,
+      "fitted": true,
+      "base_rate": 0.0216515609264854,
+      "spread": 0.036631964843740226
+     },
+     "last_train_exit": "2022-12-12",
+     "test_first": "2023-01-03"
+    },
+    {
+     "year": 2024,
+     "take": {
+      "n": 2085,
+      "n_pos": 1114,
+      "fitted": true,
+      "base_rate": 0.5342925659472422,
+      "spread": 0.09722249207453972
+     },
+     "exit": {
+      "n": 2085,
+      "n_pos": 44,
+      "fitted": true,
+      "base_rate": 0.021103117505995205,
+      "spread": 0.03536309534123139
+     },
+     "last_train_exit": "2023-11-14",
+     "test_first": "2024-01-02"
+    }
+   ],
+   "features": [
+    "r5",
+    "r21",
+    "r63",
+    "d50",
+    "d200",
+    "vol21",
+    "vol_ratio",
+    "rsi2",
+    "rsi14",
+    "dd252",
+    "spy_d200",
+    "spy_vol21",
+    "spy_r21",
+    "credit",
+    "tdom",
+    "to_eom",
+    "dow",
+    "m_sin",
+    "m_cos",
+    "crowding",
+    "since_last",
+    "ac_us_equity",
+    "ac_intl_equity",
+    "ac_sector",
+    "ac_bond",
+    "ac_commodity",
+    "ac_real_estate",
+    "macro_vix",
+    "macro_term",
+    "macro_credit"
+   ],
+   "first_test": "2008-01-02",
+   "n_events": 2249,
+   "n_labelled": 2246,
+   "warnings": [
+    "FRED VIXCLS: no data (feature left blank)",
+    "FRED T10Y2Y: no data (feature left blank)",
+    "FRED BAA10Y: no data (feature left blank)"
+   ]
+  }
+ },
+ "costs": "IBKR Fixed commission + modelled slippage (engine); labels net of label.cost_bp",
+ "honesty_now": {
+  "strategy_key": "dip_n10+tom",
+  "trials_submitted": 2,
+  "trials_completed": 2,
+  "trials_failed": 0,
+  "trials_cancelled": 0,
+  "prior_preregistered_trials": 16,
+  "prior_study": "docs/ml_tuning_2026-12-25.md",
+  "trials_total": 18,
+  "holdout_seen_by_prior_studies": "docs/ml_tuning_2026-12-25.md read data through 2026-12-22, inside this strategy's sealed holdout: the holdout is not untouched by research",
+  "post_unseal": false,
+  "note": "DSR and Holm cover every completed console trial of this strategy plus the pre-registered studies' tuned variants; they move as trials are added. With one trial DSR is just the probability the Sharpe beats 0",
+  "dsr": 0.9632394148154686,
+  "dsr_benchmark_sharpe_ann": 0.126088995317728,
+  "dsr_trials": 18,
+  "p_raw": 0.5605852226792665,
+  "p_holm": 1.0,
+  "holm_trials": 18
+ },
+ "state": "done"
+}

@@ -1,0 +1,513 @@
+{
+ "schema_version": 1,
+ "strategies": [
+  {
+   "name": "brk_20",
+   "kind": "etf_pattern",
+   "description": "20-session closing high; exit below the 20-SMA",
+   "trade_symbols": [
+    "SPY",
+    "QQQ",
+    "IWM",
+    "TLT",
+    "GLD",
+    "EFA",
+    "EEM",
+    "XLK",
+    "XLE",
+    "XLF",
+    "XLV",
+    "XLU",
+    "XLP"
+   ],
+   "universe_lever": true
+  },
+  {
+   "name": "dip_n10",
+   "kind": "etf_pattern",
+   "description": "RSI(2) < 5 above the 200-SMA; exit RSI(2) > 70, close > 5-SMA or 10 sessions",
+   "trade_symbols": [
+    "SPY",
+    "QQQ",
+    "IWM",
+    "TLT",
+    "GLD",
+    "EFA",
+    "EEM",
+    "XLK",
+    "XLE",
+    "XLF",
+    "XLV",
+    "XLU",
+    "XLP"
+   ],
+   "universe_lever": true
+  },
+  {
+   "name": "tom",
+   "kind": "etf_pattern",
+   "description": "last session of the month to the 3rd session of the next",
+   "trade_symbols": [
+    "SPY",
+    "QQQ"
+   ],
+   "universe_lever": true
+  },
+  {
+   "name": "trend",
+   "kind": "etf_pattern",
+   "description": "above the 200-SMA (yardstick; 0.92 correlated with the deployed trend sleeve)",
+   "trade_symbols": [
+    "SPY",
+    "QQQ",
+    "IWM",
+    "TLT",
+    "GLD",
+    "EFA",
+    "EEM",
+    "XLK",
+    "XLE",
+    "XLF",
+    "XLV",
+    "XLU",
+    "XLP"
+   ],
+   "universe_lever": true
+  },
+  {
+   "name": "xsmom",
+   "kind": "sleeve",
+   "description": "CreditGatedMomentum (deployed): top-15 of PIT-50, monthly, credit gate; events = monthly picks; ~1 h per run"
+  }
+ ],
+ "levers": [
+  {
+   "key": "strategies",
+   "type": "strategies",
+   "default": [
+    {
+     "name": "dip_n10",
+     "weight": 1.0
+    }
+   ],
+   "help": "strategies to tune; two or more form a blend at these weights (sum 1), each sleeve tuned on its own, returns combined daily (strategy selection)",
+   "allowed": [
+    "brk_20",
+    "dip_n10",
+    "tom",
+    "trend",
+    "xsmom"
+   ],
+   "min": 1,
+   "max": 4,
+   "applies_to": [
+    "etf_pattern",
+    "sleeve"
+   ]
+  },
+  {
+   "key": "universe",
+   "type": "symbols",
+   "default": "default",
+   "help": "'default' or a list of ETFs to trade (a subset of the 30-ETF pool); ETF patterns only",
+   "applies_to": [
+    "etf_pattern"
+   ]
+  },
+  {
+   "key": "training_pool",
+   "type": "enum",
+   "default": "default",
+   "help": "what the model learns from: the pattern's pool (30 ETFs; momentum: PIT-50 + PIT-200 candidates) or only the traded universe",
+   "allowed": [
+    "default",
+    "trade_only"
+   ],
+   "applies_to": [
+    "etf_pattern"
+   ]
+  },
+  {
+   "key": "start",
+   "type": "date",
+   "default": "2003-01-02",
+   "help": "first day the model may learn from (labels of trades opened earlier are not used); the engine runs from Jan 2 of the year before walk_forward.first_test_year",
+   "applies_to": [
+    "etf_pattern",
+    "sleeve"
+   ]
+  },
+  {
+   "key": "end",
+   "type": "date",
+   "default": "latest",
+   "help": "last session; always clipped to the day before the sealed holdout ('latest' = the holdout boundary)",
+   "applies_to": [
+    "etf_pattern",
+    "sleeve"
+   ]
+  },
+  {
+   "key": "label.mode",
+   "type": "enum",
+   "default": "absolute",
+   "help": "absolute: the trade nets > 0 after cost; relative: beats what would have been held instead (ETFs: the traded universe equal-weight; momentum: the sleeve's average pick); vs_spy: beats SPY over the same closes",
+   "allowed": [
+    "absolute",
+    "relative",
+    "vs_spy"
+   ],
+   "applies_to": [
+    "etf_pattern",
+    "sleeve"
+   ]
+  },
+  {
+   "key": "label.horizon",
+   "type": "int",
+   "default": 0,
+   "help": "label horizon in sessions; 0 = the strategy's own exit (momentum: one month, fixed)",
+   "min": 0,
+   "max": 252,
+   "unit": "sessions",
+   "applies_to": [
+    "etf_pattern",
+    "sleeve"
+   ]
+  },
+  {
+   "key": "label.cost_bp",
+   "type": "float",
+   "default": 8.0,
+   "help": "round-trip cost taken off the labelled return",
+   "min": 0,
+   "max": 50,
+   "unit": "bp",
+   "applies_to": [
+    "etf_pattern",
+    "sleeve"
+   ]
+  },
+  {
+   "key": "label.barrier_mult",
+   "type": "float",
+   "default": 1.5,
+   "help": "barrier width for the EXIT label (x 21d sigma x sqrt(horizon))",
+   "min": 0.25,
+   "max": 5,
+   "applies_to": [
+    "etf_pattern"
+   ]
+  },
+  {
+   "key": "features.price",
+   "type": "bool",
+   "default": true,
+   "help": "returns, trend distance, realised vol and its ratio, RSI(2/14), 252d drawdown",
+   "applies_to": [
+    "etf_pattern",
+    "sleeve"
+   ]
+  },
+  {
+   "key": "features.regime",
+   "type": "bool",
+   "default": true,
+   "help": "SPY trend/vol/21d return and the HYG/LQD credit ratio vs its 100d mean",
+   "applies_to": [
+    "etf_pattern",
+    "sleeve"
+   ]
+  },
+  {
+   "key": "features.calendar",
+   "type": "bool",
+   "default": true,
+   "help": "session of month, sessions to month end, weekday, month (sin/cos)",
+   "applies_to": [
+    "etf_pattern",
+    "sleeve"
+   ]
+  },
+  {
+   "key": "features.crowding",
+   "type": "bool",
+   "default": true,
+   "help": "share of the pool firing the same pattern that session; sessions since this symbol's last event",
+   "applies_to": [
+    "etf_pattern"
+   ]
+  },
+  {
+   "key": "features.pattern",
+   "type": "bool",
+   "default": true,
+   "help": "the strategy's own features (breakout margin; momentum score, rank gap, formation vol, liquidity rank)",
+   "applies_to": [
+    "etf_pattern",
+    "sleeve"
+   ]
+  },
+  {
+   "key": "features.sector",
+   "type": "bool",
+   "default": true,
+   "help": "ETFs: asset class; stocks: SIC division and the sector's mean momentum",
+   "applies_to": [
+    "etf_pattern",
+    "sleeve"
+   ]
+  },
+  {
+   "key": "features.macro",
+   "type": "bool",
+   "default": false,
+   "help": "FRED VIX, 10y-2y slope and Baa-10y spread (unrevised series), each used from the session after its date",
+   "applies_to": [
+    "etf_pattern",
+    "sleeve"
+   ]
+  },
+  {
+   "key": "features.fundamentals",
+   "type": "bool",
+   "default": false,
+   "help": "ROA, cash ROA, accruals, revenue and earnings growth from filings filed before the decision (EDGAR)",
+   "applies_to": [
+    "sleeve"
+   ]
+  },
+  {
+   "key": "features.earnings",
+   "type": "bool",
+   "default": false,
+   "help": "days since the last earnings release (8-K Item 2.02) and estimated days to the next, from past releases only",
+   "applies_to": [
+    "sleeve"
+   ]
+  },
+  {
+   "key": "features.estimates",
+   "type": "bool",
+   "default": false,
+   "help": "Benzinga analyst estimates ($99/month): needs owner approval; not built",
+   "applies_to": [
+    "etf_pattern",
+    "sleeve"
+   ],
+   "disabled": "needs owner approval"
+  },
+  {
+   "key": "model.kind",
+   "type": "enum",
+   "default": "lr",
+   "help": "lr: numpy logistic regression; gbt: scikit-learn gradient boosting (research venv)",
+   "allowed": [
+    "lr",
+    "gbt"
+   ],
+   "applies_to": [
+    "etf_pattern",
+    "sleeve"
+   ]
+  },
+  {
+   "key": "model.lr_C",
+   "type": "float",
+   "default": 1.0,
+   "help": "lr inverse L2 penalty (larger = weaker)",
+   "min": 0.01,
+   "max": 100,
+   "applies_to": [
+    "etf_pattern",
+    "sleeve"
+   ]
+  },
+  {
+   "key": "model.gbt_max_depth",
+   "type": "int",
+   "default": 3,
+   "help": "gbt tree depth",
+   "min": 1,
+   "max": 6,
+   "applies_to": [
+    "etf_pattern",
+    "sleeve"
+   ]
+  },
+  {
+   "key": "model.gbt_learning_rate",
+   "type": "float",
+   "default": 0.05,
+   "help": "gbt learning rate",
+   "min": 0.01,
+   "max": 0.3,
+   "applies_to": [
+    "etf_pattern",
+    "sleeve"
+   ]
+  },
+  {
+   "key": "model.gbt_max_iter",
+   "type": "int",
+   "default": 200,
+   "help": "gbt boosting rounds",
+   "min": 50,
+   "max": 500,
+   "applies_to": [
+    "etf_pattern",
+    "sleeve"
+   ]
+  },
+  {
+   "key": "model.gbt_min_samples_leaf",
+   "type": "int",
+   "default": 50,
+   "help": "gbt minimum events per leaf",
+   "min": 10,
+   "max": 500,
+   "applies_to": [
+    "etf_pattern",
+    "sleeve"
+   ]
+  },
+  {
+   "key": "walk_forward.retrain",
+   "type": "enum",
+   "default": "yearly",
+   "help": "how often the model is refitted (expanding window)",
+   "allowed": [
+    "yearly",
+    "half_yearly",
+    "quarterly"
+   ],
+   "applies_to": [
+    "etf_pattern",
+    "sleeve"
+   ]
+  },
+  {
+   "key": "walk_forward.embargo",
+   "type": "int",
+   "default": 10,
+   "help": "gap between the last training label and the test period: sessions for ETF patterns, rebalances for momentum (max 12 there)",
+   "min": 0,
+   "max": 63,
+   "applies_to": [
+    "etf_pattern",
+    "sleeve"
+   ]
+  },
+  {
+   "key": "walk_forward.min_events",
+   "type": "int",
+   "default": 200,
+   "help": "fewer labelled training events -> no model that period (trade untuned)",
+   "min": 50,
+   "max": 5000,
+   "applies_to": [
+    "etf_pattern",
+    "sleeve"
+   ]
+  },
+  {
+   "key": "walk_forward.min_class",
+   "type": "int",
+   "default": 20,
+   "help": "minimum events of each label class",
+   "min": 5,
+   "max": 500,
+   "applies_to": [
+    "etf_pattern",
+    "sleeve"
+   ]
+  },
+  {
+   "key": "walk_forward.first_test_year",
+   "type": "int",
+   "default": 2008,
+   "help": "first year traded out of sample; the result is scored from here",
+   "min": 2006,
+   "max": 2030,
+   "applies_to": [
+    "etf_pattern",
+    "sleeve"
+   ]
+  },
+  {
+   "key": "policy.sizing",
+   "type": "enum",
+   "default": "binary",
+   "help": "binary: take if p >= base rate + threshold, else skip; phi: size Phi((p-b)/s); linear: size clip(0.5 + (p-b)/(4 s), 0, 1)",
+   "allowed": [
+    "binary",
+    "phi",
+    "linear"
+   ],
+   "applies_to": [
+    "etf_pattern",
+    "sleeve"
+   ]
+  },
+  {
+   "key": "policy.threshold",
+   "type": "float",
+   "default": 0.0,
+   "help": "added to the base rate before comparing p",
+   "min": -0.25,
+   "max": 0.25,
+   "applies_to": [
+    "etf_pattern",
+    "sleeve"
+   ]
+  },
+  {
+   "key": "policy.exit_model",
+   "type": "bool",
+   "default": false,
+   "help": "exit at the volatility barrier when the exit model says so",
+   "applies_to": [
+    "etf_pattern"
+   ]
+  },
+  {
+   "key": "policy.barrier_mult",
+   "type": "float",
+   "default": 1.5,
+   "help": "executed barrier width (x 21d sigma x sqrt(horizon))",
+   "min": 0.25,
+   "max": 5,
+   "applies_to": [
+    "etf_pattern"
+   ]
+  },
+  {
+   "key": "policy.replace_skipped",
+   "type": "bool",
+   "default": false,
+   "help": "a skipped pick is replaced by the next-ranked name the model takes (binary sizing only)",
+   "applies_to": [
+    "sleeve"
+   ]
+  },
+  {
+   "key": "note",
+   "type": "text",
+   "default": "",
+   "help": "free text kept with the run in the ledger",
+   "applies_to": [
+    "etf_pattern",
+    "sleeve"
+   ]
+  }
+ ],
+ "holdout": {
+  "years": 2,
+  "rule": "the most recent years are sealed per strategy at its first run; runs never read them until an explicit, logged, one-time unseal"
+ },
+ "honesty": [
+  "every submitted run is a trial in the append-only ledger",
+  "Deflated Sharpe and Holm are computed over ALL trials of a strategy",
+  "results after an unseal are labelled post_unseal"
+ ]
+}

@@ -1,0 +1,24 @@
+{
+ "job_id": "j20261226T085102094384a150",
+ "state": "done",
+ "submitted": "2026-12-26T08:51:02+00:00",
+ "strategy_key": "dip_n10+tom",
+ "spec_hash": "6c32f2cdc2fd1bc0",
+ "note": "console smoke run 2 (tsk_18298e0e74): blend, relative label, macro, phi sizing",
+ "cancel_requested": false,
+ "attempts": 1,
+ "waiting": null,
+ "started": "2026-12-26T08:51:02+00:00",
+ "child_pid": 92183,
+ "finished": "2026-12-26T08:55:12+00:00",
+ "error": null,
+ "ledger_error": null,
+ "progress": {
+  "stage": "scoring",
+  "step": 6,
+  "steps": 7,
+  "updated": "2026-12-26T08:55:11+00:00"
+ },
+ "dispatch_window_now": null,
+ "worker_alive": false
+}
