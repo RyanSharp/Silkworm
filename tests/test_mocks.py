@@ -375,12 +375,13 @@ def test_playground_page_runs_mocks_only_in_the_sandbox():
         return
     page = V.PAGE
     sandboxes = re.findall(r'sandbox="([^"]*)"', page)
-    check("no sandbox the page draws allows the same origin",
-          sandboxes == ["${MOCK_SANDBOX}"] and "allow-same-origin" not in V.MOCK_SANDBOX, sandboxes)
+    check("no sandbox the page draws allows the same origin (the Playground's frame and the Docs reader's, one sandbox)",
+          sandboxes == ["${MOCK_SANDBOX}", "${MOCK_SANDBOX}"] and "allow-same-origin" not in V.MOCK_SANDBOX, sandboxes)
     check("the page's sandbox is the server's", f'const MOCK_SANDBOX = "{V.MOCK_SANDBOX}";' in page
           and V.MOCK_SANDBOX == "allow-scripts")
-    check("exactly one iframe is ever drawn, by playFrame", page.count("<iframe") == 1
-          and "function playFrame" in page)
+    check("exactly two iframes are ever drawn: playFrame's, and the Docs reader's (an HTML report)",
+          page.count("<iframe") == 2 and "function playFrame" in page
+          and page.index("<iframe", page.index("function dcReader")) < page.index("function dcBar"))
     check("a mock's bytes never enter the page: it is only ever an iframe's src",
           "srcdoc" not in page)
     js = re.search(r"<script>(.*?)</script>", page, re.S).group(1)

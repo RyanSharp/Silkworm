@@ -265,7 +265,7 @@ def test_phone_tab_bar_markup_and_css():
           re.search(r"#tabbar \{[^}]*padding: [^;]*var\(--safe-b\)", phone) is not None
           and "env(safe-area-inset-left)" in phone)
     check("panels stop above it, so it can switch away from them -- not while reading or typing, when it is gone",
-          "body:not(.reading):not(.kb) :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal) "
+          "body:not(.reading):not(.kb) :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal, #docmodal) "
           "{ bottom: var(--tabbar-h); }" in phone
           and "body.reading #tabbar, body.kb #tabbar { display: none; }" in phone)
     check("a laptop never sees it (its sidebar is untouched)",
@@ -273,8 +273,8 @@ def test_phone_tab_bar_markup_and_css():
           and 'id="sidenav"' in page and "#tabbar" not in css[css.index("/* --- desktop (min-width: 1024px)"):at])
     more = page[page.index('<div id="moresheet"'):]
     more = more[:more.index("</div>\n</div>")]
-    check("More holds Trader, Conversations, Playground, Calendar, Spend, Learnings and Settings",
-          re.findall(r"moreGo\('(\w+)'\)", more) == ["trader", "conversations", "playground", "calendar", "spend", "learnings", "settings"])
+    check("More holds Trader, Conversations, Playground, Calendar, Docs, Spend, Learnings and Settings",
+          re.findall(r"moreGo\('(\w+)'\)", more) == ["trader", "conversations", "playground", "calendar", "docs", "spend", "learnings", "settings"])
     check("the header's emoji row and the list's segment are gone",
           'id="hometabs"' not in page and 'id="alertslot"' not in page and 'id="menubtn"' not in page
           and 'id="alertsheet"' not in page)
@@ -448,7 +448,7 @@ def test_app_shell_never_scrolls():
     rule = re.search(r"(?m)^  (nav, main,[^{]*)\{ overscroll-behavior: contain; \}", css[:at])
     sel = rule.group(1) if rule else ""
     for want in ("nav", "main", "#bdetail", "#filesheet .fsbox", ".mv-stage", ".mv-side",
-                 "#taskmodal", "#boardmodal", "#learnmodal", "#tradermodal", "#playmodal", "#calmodal", "#convmodal"):
+                 "#taskmodal", "#boardmodal", "#learnmodal", "#tradermodal", "#playmodal", "#calmodal", "#convmodal", "#docmodal"):
         check(f"{want} keeps its overscroll to itself", want in sel, sel)
     phone = css[at:]
     check("Needs you, the sheets and the attachments drawer contain theirs on a phone",

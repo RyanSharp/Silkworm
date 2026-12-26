@@ -145,6 +145,10 @@ TRADER_FIXTURE = REPO / "tests" / "fixtures" / "trader_status_real.json"
 #: A trader checkout's research files, as trader really wrote them: data/
 #: research/catalog.json and the study docs (the Research tab's input).
 RESEARCH_FIXTURE = REPO / "tests" / "fixtures" / "trader_research"
+#: The Docs tab's delivered files (docs.py; copied to the home's artifacts/): an invented report, markdown and
+#: HTML, in a thread's artifacts folder. Its project docs are the stand-in
+#: trader's study docs and a stand-in Silkworm checkout holding this repo's docs/.
+DOCS_FIXTURE = REPO / "tests" / "fixtures" / "docs"
 #: The Conversations views' inbound store and accounts (pubinbound.py).
 INBOUND_FIXTURE = REPO / "tests" / "fixtures" / "publishing_inbound"
 #: trader's company profiles, as trader wrote them: data/companies/index.json
@@ -610,6 +614,18 @@ def trader_projects(home: Path, tmp: Path, live: bool) -> None:
         {"trader": {"slug": "trader", "title": "Trader", "scope": {"cwd": cwd}}}))
 
 
+def seed_docs(source: Path, tmp: Path) -> None:
+    """The Docs tab's input: a stand-in Silkworm checkout holding this repo's
+    docs/, registered beside trader, and the fixture's delivered files."""
+    co = tmp / "silkworm-checkout"
+    if (source / "docs").is_dir():
+        shutil.copytree(source / "docs", co / "docs", dirs_exist_ok=True)
+    projects = json.loads((tmp / "projects.json").read_text())
+    projects["silkworm"] = {"slug": "silkworm", "title": "Silkworm", "scope": {"cwd": str(co)}}
+    (tmp / "projects.json").write_text(json.dumps(projects))
+    shutil.copytree(DOCS_FIXTURE / "delivered", tmp / "artifacts", dirs_exist_ok=True)
+
+
 PROBE_JS = REPO / "bin" / "scrollprobe.js"
 PERF_JS = REPO / "bin" / "perfprobe.js"
 THREAD_JS = REPO / "bin" / "threadprobe.js"
@@ -757,6 +773,7 @@ def start_dashboard(source: Path, home: Path, tmp: Path, bot_port: int, port: in
                     trader_live: bool = False, probe: bool = False, label: str = "",
                     tap_ms: int = 8000):
     trader_projects(home, tmp, trader_live)
+    seed_docs(source, tmp)
     for f in source.glob("*.py"):
         shutil.copy2(f, tmp / f.name)
     if probe:
@@ -1246,6 +1263,12 @@ def views(ex: dict, project: str) -> list[tuple[str, str]]:
         ("calendar-now", "/?view=calendar"),
         ("light-calendar", f"/?view=calendar&week={PUBLISHING_WEEK if PUBLISHING_WEEK is not None else 0}&theme=light"),
         ("conversations", "/?view=conversations"),
+        ("docs", "/?view=docs"),
+        ("docs-search", "/?view=docs&dq=halt%20margin"),
+        ("docs-doc", "/?view=docs&doc=trader%3Aresearch_digest_2026-11-29.md"),
+        ("light-docs-doc", "/?view=docs&doc=trader%3Aresearch_digest_2026-11-29.md&theme=light"),
+        ("docs-delivered", "/?view=docs&doc=%40artifacts%3AD0FIXTURE__1798300000.000100%2F1798300100-launch-checklist.md"),
+        ("docs-html", "/?view=docs&doc=%40artifacts%3AD0FIXTURE__1798300000.000100%2F1798300200-weekly-report.html"),
         ("playground", "/?view=playground"),
         *([("mock", f"/?view=playground&mock={quote(ex['mock'])}"),
            ("mock-comments", f"/?view=playground&mock={quote(ex['mock'])}&comments=1"),

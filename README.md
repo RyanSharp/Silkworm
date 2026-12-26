@@ -1155,6 +1155,31 @@ its CLI (`BambuStudio --export-3mf`, `--slice 1` with the stock X1C
 profiles) loads the Bailey chair's and the foot-pad coupon's `.3mf` and
 slices them.
 
+## Docs: every project's design docs and reports
+
+The dashboard's **Docs** (sidebar, or More on a phone; `?view=docs`) is one
+list, newest first, of what there is to read: each registered (unarchived)
+project's `docs/` folder -- design docs, studies, digests, deploy notes -- and
+the markdown, text and HTML files tasks delivered to their threads
+(`artifacts/`, and `outbox/` before they are sent). Filter by project, or
+search titles and text (`&project=<slug>`, `&dq=<words>`; the unfiled lane is
+`-`). A doc opens in place (`&doc=<id>`): markdown drawn with headings, tables,
+code and its own pictures, a relative link to another listed doc opening that
+doc; plain text as it is; an HTML report in the Playground's sandbox (scripts
+only, no network, no dashboard). Each names the last commit that touched it
+and, where a landing's recorded range holds that commit (or the commit names
+it), the task -- and a task's own page lists the docs it wrote or delivered.
+The Trader Research tab's Reports open here too.
+
+It is read-only and serves only what it listed (`docs.py`): nothing outside
+those folders, no symlink, nothing larger than 2 MB (pictures 8 MB), and
+nothing that is or may hold a secret -- dotfiles such as `.env`, key and
+certificate files (`*.p8`, `*.pem`, ...), names saying secret, credentials,
+password or private key, anything git ignores in a checkout's `docs/`, and any
+file whose text holds a token or private key. The listing is rebuilt at most
+once a minute; the routes (`GET /api/docs`, `/api/doc`, `/api/doc/asset`,
+`/docs/raw/`) sit behind the same owner gate as the rest of the dashboard.
+
 ## Publishing: release events and the Calendar
 
 Phase 2 of the publishing design (docs/publishing-v2.md §2.1, §2.2, §2.4 —

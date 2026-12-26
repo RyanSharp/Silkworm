@@ -3548,8 +3548,8 @@ def test_dashboard_motion():
     check("reduced motion zeroes every duration token and drops the closing copies",
           "--dur-1: 0ms; --dur-2: 0ms; --dur-3: 0ms;" in rm and ".sheet-ghost, #fxlayer > * { display: none !important; }" in rm
           and "animation: none !important" in rm)
-    for sel in ("#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal, #fmodal, #moresheet.open {\n    animation: fade-in",
-                "#taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box, #convmodal .box, #fmodal .fbox {\n    animation: sheet-in",
+    for sel in ("#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal, #docmodal, #fmodal, #moresheet.open {\n    animation: fade-in",
+                "#taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box, #convmodal .box, #docmodal .box, #fmodal .fbox {\n    animation: sheet-in",
                 "#bdetail { animation: from-right"):
         check(f"opening animates: {sel.split('{')[0].strip()[:40]}…", sel in css)
     phone = css[css.index("@media (max-width: 1023px)"):]

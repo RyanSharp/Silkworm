@@ -597,8 +597,8 @@ def test_research_tab_draws_the_catalog():
 
     # (5) reports
     r = o["reports"]
-    names = re.findall(r'data-rs="report" data-doc="([^"]+)"', r)
-    check("the reports list every study doc, newest first",
+    names = re.findall(r'data-rs="docs" data-doc="([^"]+)"', r)
+    check("the reports list every study doc, newest first, each opening in the Docs tab",
           len(names) == 12 and names[0] == "research_digest_2026-11-29.md" and names[-1].startswith("quant_landscape_2026-11-17"))
     md = o["md"]
     tables = {n: len(re.findall(r"^\s*\|?\s*:?-{3,}:?\s*\|", (RESEARCH / "docs" / n).read_text(), re.M)) for n in md}

@@ -28,7 +28,7 @@ import urllib.request
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse, parse_qs, unquote
+from urllib.parse import urlparse, parse_qs, quote, unquote
 
 import email.header
 import hmac
@@ -50,6 +50,7 @@ import revision
 import slacklinks
 import threadnotes
 import dismissals
+import docs as docsindex
 import threemf
 import trader_companies
 import trader_research
@@ -2187,7 +2188,7 @@ def from_mock(headers, path: str) -> str:
     `Origin: null`, and arrive cross-site. The dashboard's own never do, and
     a person's link from elsewhere is a cross-site *document* (a tab or the
     page), which this lets through."""
-    if path.startswith("/mocks/raw/"):
+    if path.startswith(("/mocks/raw/", "/docs/raw/")):
         return ""
     if (headers.get("Origin") or "").strip().lower() == "null":
         return "Refused: a request from a sandboxed page (a mock)."
@@ -2196,6 +2197,56 @@ def from_mock(headers, path: str) -> str:
     if site == "cross-site" and dest not in ("", "document"):
         return f"Refused: a cross-site {dest} request (a mock's, or another page's)."
     return ""
+
+
+# --- the Docs tab ----------------------------------------------------------
+# Every project's docs/ and what tasks delivered, read-only (docs.py says what
+# is listed and what never is). Markdown and text come to the page as text and
+# are drawn there, escaped; an HTML report runs only in the Playground's
+# sandbox -- an iframe with scripts alone, from /docs/raw/, every response under
+# a policy like a mock's whose sources are the report's own folder.
+
+DOCS = docsindex.Docs(BASE_DIR)
+#: What a report's raw path carries in place of a login (see MOCK_KEY): good
+#: for one folder of one root, and nothing else.
+DOCS_KEY = hashlib.sha256(b"silkworm-docs\0" + MOCK_KEY).digest()
+
+
+def doc_cap(root: str, folder: str) -> str:
+    return hmac.new(DOCS_KEY, f"{root}\0{folder}".encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def doc_raw_url(root: str, rel: str) -> str:
+    """/docs/raw/<cap>/<root>/<folder>/<file>: the cap covers the folder."""
+    folder = rel.rsplit("/", 1)[0] if "/" in rel else ""
+    return f"/docs/raw/{doc_cap(root, folder)}/{quote(root, safe='')}/{quote(rel)}"
+
+
+def parse_doc_raw(path: str):
+    """(root, rel, prefix) for /docs/raw/<cap>/<root>/<rel> when the cap is
+    good for a folder holding rel; else None. The prefix is that folder's,
+    what the policy names as the report's only source."""
+    parts = path.split("/", 5)
+    if len(parts) < 6 or parts[:3] != ["", "docs", "raw"]:
+        return None
+    cap, root, rel = parts[3], unquote(parts[4]), unquote(parts[5])
+    if not re.fullmatch(r"[0-9a-f]{32}", cap) or not re.fullmatch(r"@?[a-z0-9][a-z0-9_-]{0,63}", root):
+        return None
+    segs = rel.split("/")
+    for n in range(len(segs) - 1, -1, -1):        # the deepest folder first
+        folder = "/".join(segs[:n])
+        if hmac.compare_digest(cap, doc_cap(root, folder)):
+            enc = "/".join(quote(x) for x in segs[:n])
+            return root, rel, f"/docs/raw/{cap}/{quote(root, safe='')}/" + (enc + "/" if enc else "")
+    return None
+
+
+def doc_answer(did: str) -> dict:
+    """/api/doc: one doc, with the sandboxed URL an HTML one opens at."""
+    out = DOCS.read(did)
+    if out.get("ok") and out.get("kind") == "html":
+        out["raw"] = doc_raw_url(out["root"], out["path"])
+    return out
 
 
 def mocks_listing(project: str | None = None) -> dict:
@@ -2774,6 +2825,34 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(data)
 
+    def _serve_doc_raw(self, url) -> None:
+        """An HTML report, or a picture or stylesheet in its folder, for the
+        Docs tab's sandboxed frame: the mock's headers and policy (sources:
+        the report's folder alone), its path's cap standing in for the token,
+        serve's owner check first."""
+        refusal = tailnet_refusal(self.headers)
+        if refusal:
+            self._send(403, (refusal + "\n").encode(), "text/plain; charset=utf-8", MOCK_HEADERS)
+            return
+        got = parse_doc_raw(url.path)
+        found = DOCS.raw(got[0], got[1]) if got else None
+        if found is None:
+            self._send(404, b"no such document file", "text/plain; charset=utf-8", MOCK_HEADERS)
+            return
+        body, ctype = found               # read without following a link, scrubbed (docs.py)
+        host = self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or ""
+        heads = dict(MOCK_HEADERS, **{"Content-Security-Policy": mock_csp(host, got[2]),
+                                      "Cache-Control": "private, no-cache"})
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Silkworm-Build", BUILD)
+        for k, val in heads.items():
+            self.send_header(k, val)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
     def _serve_mock(self, url) -> None:
         """A file of a published mock, under MOCK_HEADERS -- the only way any
         of a mock's bytes leave this server. Its path's cap stands in for the
@@ -2807,8 +2886,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urlparse(self.path)
-        if url.path.startswith(("/mocks/raw/", "/models/3mf/")):   # keyed paths, their own gates
-            (self._serve_3mf if url.path.startswith("/models/3mf/") else self._serve_mock)(url)
+        if url.path.startswith(("/mocks/raw/", "/models/3mf/", "/docs/raw/")):   # keyed paths, their own gates
+            (self._serve_3mf if url.path.startswith("/models/3mf/")
+             else self._serve_doc_raw if url.path.startswith("/docs/raw/") else self._serve_mock)(url)
             return
         if not self._authed(url):
             return
@@ -2916,6 +2996,21 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._send(200, got[0], got[1], {"Cache-Control": "private, max-age=300",
                                              "X-Content-Type-Options": "nosniff"})
+        elif url.path == "/api/docs":
+            # The Docs tab's list (docs.py): every project's docs/ and what
+            # tasks delivered. GET only; there is nothing to post.
+            self._cached(DOCS.listing(task=qs.get("task", [""])[0][:40], q=qs.get("q", [""])[0][:200],
+                                      project=qs.get("project", [""])[0][:64]))
+        elif url.path == "/api/doc":
+            self._cached(doc_answer(qs.get("id", [""])[0][:1200]))
+        elif url.path == "/api/doc/asset":
+            got = DOCS.asset(qs.get("id", [""])[0][:1200], qs.get("path", [""])[0][:1024])
+            if not got:
+                self._send(404, b"not a picture a listed doc shows", "text/plain")
+                return
+            self._send(200, got[0], got[1], {"Cache-Control": "private, max-age=300",
+                                             "Content-Disposition": "inline",
+                                             "X-Content-Type-Options": "nosniff"})
         elif url.path == "/api/search":
             self._json(search(qs.get("q", [""])[0]))
         elif url.path == "/api/calendar":
@@ -2982,8 +3077,9 @@ class Handler(BaseHTTPRequestHandler):
         # Only a video's inline answer: a player may ask its size and type
         # first. Behind the same gate as GET; anything else is not offered.
         url = urlparse(self.path)
-        if url.path.startswith(("/mocks/raw/", "/models/3mf/")):   # keyed paths, their own gates
-            (self._serve_3mf if url.path.startswith("/models/3mf/") else self._serve_mock)(url)
+        if url.path.startswith(("/mocks/raw/", "/models/3mf/", "/docs/raw/")):   # keyed paths, their own gates
+            (self._serve_3mf if url.path.startswith("/models/3mf/")
+             else self._serve_doc_raw if url.path.startswith("/docs/raw/") else self._serve_mock)(url)
             return
         if not self._authed(url):
             return
@@ -4321,6 +4417,35 @@ PAGE = r"""<!doctype html>
   .cal-list .it.x { color: var(--muted); text-decoration: line-through; }
   #calmodal h3 { font-size: var(--fs-sm); color: var(--muted); font-weight: var(--fw-semi);
                  text-transform: uppercase; letter-spacing: .04em; margin: var(--sp-4) 0 var(--sp-2); }
+  /* the Docs tab: every project's docs/ and what tasks delivered (docs.py) */
+  #docmodal { position: fixed; inset: 0; background: var(--scrim); z-index: 40;
+              display: none; align-items: flex-start; justify-content: center; padding: var(--sp-8) var(--sp-4); }
+  #docmodal .box { background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-lg);
+                   width: min(1180px, 100%); max-height: 90vh; overflow: auto; padding: var(--sp-5) var(--sp-5); }
+  #docmodal .asof { font: var(--fs-xs) var(--mono); color: var(--muted); font-weight: var(--fw-regular); }
+  .dc-bar { display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; margin: 0 0 var(--sp-4); }
+  .dc-bar select { flex: 0 1 220px; min-height: var(--tap); max-width: 100%; }
+  .dc-bar input { flex: 1 1 220px; min-width: 0; min-height: var(--tap); }
+  #docmodal.reading-doc .dc-bar { display: none; }
+  .dc-count { margin: 0 0 var(--sp-2); }
+  .dc-rows { display: flex; flex-direction: column; gap: var(--sp-15); }
+  .dc-row { display: flex; flex-direction: column; gap: var(--sp-05); text-align: left; background: var(--panel); color: inherit;
+            border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--sp-25) var(--sp-3); font: inherit;
+            cursor: pointer; min-height: var(--tap); min-width: 0; }
+  .dc-row .dc-t { font-weight: var(--fw-semi); overflow-wrap: anywhere; }
+  .dc-row .dc-p, .dc-meta .dc-p { overflow-wrap: anywhere; font-size: var(--fs-xs); }
+  .dc-k { font: var(--fs-xs) var(--mono); color: var(--muted); border: 1px solid var(--line); border-radius: var(--r-xs);
+          padding: 0 var(--sp-1); margin-right: var(--sp-15); font-weight: var(--fw-regular); }
+  .dc-snip { font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
+  .dc-h { font-size: var(--fs-xl); margin: 0 0 var(--sp-1); line-height: 1.3; overflow-wrap: anywhere; }
+  .dc-meta { display: flex; flex-direction: column; gap: var(--sp-05); margin: 0 0 var(--sp-4); padding: 0 0 var(--sp-25);
+             border-bottom: 1px solid var(--line-soft); }
+  .dc-links { font-size: var(--fs-sm); display: flex; flex-direction: column; gap: var(--sp-05); overflow-wrap: anywhere; }
+  .dc-pre { white-space: pre-wrap; overflow-wrap: anywhere; font: var(--fs-sm) var(--mono); background: var(--sunken);
+            border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--sp-25); }
+  .dc-frame { border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; margin: 0 0 var(--sp-1); }
+  .dc-frame iframe { display: block; width: 100%; height: 75vh; border: 0; background: var(--panel); }
+  .dc-doc { max-width: 820px; }
   /* Conversations: comments and mentions on our accounts, labelled (pubinbound.py) */
   #convmodal { position: fixed; inset: 0; background: var(--scrim); z-index: 40;
                display: none; align-items: flex-start; justify-content: center; padding: var(--sp-8) var(--sp-4); }
@@ -5016,18 +5141,18 @@ PAGE = r"""<!doctype html>
      Tasks, Projects, Learnings, Trader and the forms are one kind of thing:
      a sheet over a dimmed backdrop, its title row stuck to the top while
      the rest scrolls under it, ✕ in that row. */
-  #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box, #convmodal .box {
+  #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box, #convmodal .box, #docmodal .box {
     --box-pt: var(--sp-4); --box-px: var(--sp-6);
     padding: 0 var(--box-px) var(--sp-6); box-shadow: var(--el-3); overscroll-behavior: contain; }
   #fmodal .fbox { box-shadow: var(--el-3); border-color: var(--line); overscroll-behavior: contain; }
-  :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal) .box > h2 { position: sticky; top: 0; z-index: 3; background: var(--bg);
+  :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal, #docmodal) .box > h2 { position: sticky; top: 0; z-index: 3; background: var(--bg);
               display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap;
               margin: 0 calc(-1 * var(--box-px)) var(--sp-3);
               padding: var(--box-pt) calc(var(--box-px) + var(--tap) + var(--sp-2)) var(--sp-3) var(--box-px);
               border-bottom: 1px solid var(--line-soft); font-weight: var(--fw-semi); }
   /* ✕ rides the title row: in the flow but taking no room (a float beside
      a flex title would push the title's full-bleed edge in), stuck with it */
-  :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal) .box > .xclose { --xtop: calc(var(--box-pt) - var(--sp-05)); position: sticky; top: var(--xtop); z-index: 4;
+  :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal, #docmodal) .box > .xclose { --xtop: calc(var(--box-pt) - var(--sp-05)); position: sticky; top: var(--xtop); z-index: 4;
                    float: none; display: flex; width: var(--tap);
                    margin: var(--xtop) 0 calc(-1 * (var(--tap) + var(--xtop))) auto; }
   input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
@@ -5073,9 +5198,9 @@ PAGE = r"""<!doctype html>
   @keyframes toast-out { to { opacity: 0; transform: translate(-50%, 10px) scale(.98); } }
   /* a sheet opening: the backdrop fades, the sheet rises (a full-height
      sheet slides up on a phone); the panel over the board slides in */
-  #taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal, #fmodal, #moresheet.open {
+  #taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal, #docmodal, #fmodal, #moresheet.open {
     animation: fade-in var(--dur-2) var(--ease-std); }
-  #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box, #convmodal .box, #fmodal .fbox {
+  #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box, #convmodal .box, #docmodal .box, #fmodal .fbox {
     animation: sheet-in var(--dur-3) var(--ease-out); }
   #bdetail { animation: from-right var(--dur-3) var(--ease-out); box-shadow: var(--el-3); }
   /* ...and closing: a copy of it (closeSheet) leaves the way it came */
@@ -5177,7 +5302,7 @@ PAGE = r"""<!doctype html>
   /* What scrolls, scrolls to its own ends and stops there: a fling never
      carries on into the (fixed) page behind it. */
   nav, main, #bdetail, #filesheet .fsbox, .mv-stage, .mv-side,
-    :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal) .box { overscroll-behavior: contain; }
+    :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal, #docmodal) .box { overscroll-behavior: contain; }
   #backbtn { display: none; }
   .xclose { float: right; margin-left: var(--sp-2); }
   header { padding-top: max(var(--sp-25), env(safe-area-inset-top));
@@ -5273,16 +5398,16 @@ PAGE = r"""<!doctype html>
     .listtop { display: none; }      /* Needs you and + New thread live in the sidebar */
 
     /* the panels are pages beside the sidebar: no backdrop, no floating box */
-    #taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal { left: var(--side-w); top: var(--head-h); padding: 0;
+    #taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal, #docmodal { left: var(--side-w); top: var(--head-h); padding: 0;
       background: var(--bg); align-items: stretch; justify-content: stretch; z-index: 40; }
-    #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box, #convmodal .box {
+    #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box, #convmodal .box, #docmodal .box {
       --box-pt: var(--sp-4); --page-max: var(--doc-max);
       --box-px: max(var(--sp-8), calc((100vw - var(--side-w) - var(--page-max)) / 2));
       width: 100%; max-width: none; max-height: none; height: 100%; border: 0; border-radius: 0; box-shadow: none;
       animation: view-in var(--dur-2) var(--ease-out); --view-dx: 0px; }
-    #boardmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box, #convmodal .box { --page-max: var(--wide-max); }
+    #boardmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box, #convmodal .box, #docmodal .box { --page-max: var(--wide-max); }
     #boardmodal .box.pagemode { --page-max: var(--doc-max); }
-    :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal) .box > h2 { font-size: var(--fs-xl); }
+    :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal, #docmodal) .box > h2 { font-size: var(--fs-xl); }
     .bcols { grid-template-columns: repeat(5, minmax(0, 1fr)); overflow-x: visible; }
     .bfilters input { width: auto; flex: 0 1 320px; }
     .pcards { grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); gap: var(--sp-4); }
@@ -5439,8 +5564,8 @@ PAGE = r"""<!doctype html>
                         font-size: var(--fs-2xs); font-weight: var(--fw-bold); line-height: 18px; text-align: center; }
     #tabbar .tab .tbc:empty { display: none; }
     /* panels stop at the tab bar, so it stays to switch from them */
-    body:not(.reading):not(.kb) :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal) { bottom: var(--tabbar-h); }
-    #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box, #convmodal .box { padding-bottom: var(--sp-5); }
+    body:not(.reading):not(.kb) :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal, #docmodal) { bottom: var(--tabbar-h); }
+    #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box, #convmodal .box, #docmodal .box { padding-bottom: var(--sp-5); }
     body:not(.reading):not(.kb) #toast { bottom: calc(var(--tabbar-h) + var(--sp-3)); }
     /* More: the rest of the sections, a sheet over the page above the bar */
     #moresheet.open { display: flex; position: fixed; left: 0; right: 0; top: 0; bottom: var(--tabbar-h); z-index: 43;
@@ -5607,20 +5732,20 @@ PAGE = r"""<!doctype html>
     #composer label.attach { padding: 0; }
 
     /* panels: whole-screen sheets, scrolling inside, closed by their ✕ */
-    #taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal, #fmodal { padding: 0; }
-    #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box, #convmodal .box, #fmodal .fbox {
+    #taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal, #docmodal, #fmodal { padding: 0; }
+    #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box, #convmodal .box, #docmodal .box, #fmodal .fbox {
       width: 100%; max-width: 100%; height: 100%; max-height: none; border-radius: 0;
       border: 0; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; box-shadow: none;
       padding: var(--safe-t) var(--safe-r) calc(var(--sp-5) + var(--safe-b)) var(--safe-l);
       animation-name: sheet-up; }
-    #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box, #convmodal .box {
+    #taskmodal .box, #boardmodal .box, #learnmodal .box, #tradermodal .box, #playmodal .box, #calmodal .box, #convmodal .box, #docmodal .box {
       --box-pt: var(--safe-t); --box-px: var(--safe-l); padding-top: 0; }
     .sheet-ghost > .box, .sheet-ghost > .fbox { animation-name: sheet-down !important; }
-    #taskmodal h2, #boardmodal h2, #learnmodal h2, #tradermodal h2, #playmodal h2, #calmodal h2, #convmodal h2 { font-size: var(--fs-xl); gap: var(--sp-2); }
-    :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal) .box > h2 { min-height: calc(var(--box-pt) + var(--tap) + var(--sp-25)); padding-right: calc(var(--box-px) + var(--tap)); }
+    #taskmodal h2, #boardmodal h2, #learnmodal h2, #tradermodal h2, #playmodal h2, #calmodal h2, #convmodal h2, #docmodal h2 { font-size: var(--fs-xl); gap: var(--sp-2); }
+    :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal, #docmodal) .box > h2 { min-height: calc(var(--box-pt) + var(--tap) + var(--sp-25)); padding-right: calc(var(--box-px) + var(--tap)); }
     #tradermodal .box { --box-px: max(var(--sp-3), var(--safe-l)); padding-left: max(var(--sp-3), var(--safe-l)); padding-right: max(var(--sp-3), var(--safe-r)); }
     .xclose { position: sticky; top: 0; z-index: 2; }
-    :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal) .box > .xclose { --xtop: calc(var(--box-pt) - var(--sp-05)); }
+    :is(#taskmodal, #boardmodal, #learnmodal, #tradermodal, #playmodal, #calmodal, #convmodal, #docmodal) .box > .xclose { --xtop: calc(var(--box-pt) - var(--sp-05)); }
     /* a mock on a phone: the frame takes the width, comments a sheet over it */
     .mv-stage { padding: 0; }
     .mv-stage iframe { border: 0; border-radius: 0; box-shadow: none; }
@@ -5769,6 +5894,7 @@ PAGE = r"""<!doctype html>
     <button class="snitem" id="sn-conversations" onclick="deskNav('conversations')" title="Conversations — comments and mentions on our accounts">💬<span class="snl">Conversations</span></button>
     <button class="snitem" id="sn-playground" onclick="deskNav('playground')" title="Playground — mocks agents shared, running live">🧪<span class="snl">Playground</span><span class="sncount" id="snc-playground"></span></button>
     <button class="snitem" id="sn-calendar" onclick="deskNav('calendar')" title="Calendar — publishing slots and campaign beats">🗓<span class="snl">Calendar</span></button>
+    <button class="snitem" id="sn-docs" onclick="deskNav('docs')" title="Docs — design docs and reports from every project">📄<span class="snl">Docs</span></button>
     <button class="snitem" id="sn-tasks" onclick="deskNav('tasks')" title="Tasks — the work Silkworm manages">📋<span class="snl">Tasks</span><span class="sncount" id="snc-tasks"></span></button>
     <button class="snitem" id="sn-spend" onclick="deskNav('spend')" title="Spend — per project per week">💰<span class="snl">Spend</span></button>
     <button class="snitem" id="sn-learnings" onclick="deskNav('learnings')" title="Learnings — what threads are told">🧠<span class="snl">Learnings</span></button>
@@ -5860,6 +5986,7 @@ PAGE = r"""<!doctype html>
     <button class="mrow" id="mr-conversations" onclick="moreGo('conversations')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><span>Conversations</span><span class="mnote">comments on our accounts</span></button>
     <button class="mrow" id="mr-playground" onclick="moreGo('playground')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/></svg><span>Playground</span><span class="mnote">mocks agents shared</span></button>
     <button class="mrow" id="mr-calendar" onclick="moreGo('calendar')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg><span>Calendar</span><span class="mnote">publishing slots and beats</span></button>
+    <button class="mrow" id="mr-docs" onclick="moreGo('docs')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg><span>Docs</span><span class="mnote">design docs and reports</span></button>
     <button class="mrow" id="mr-spend" onclick="moreGo('spend')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M14.5 9.5c-.5-1-1.4-1.5-2.5-1.5-1.4 0-2.5.8-2.5 2s1 1.6 2.5 2 2.5.8 2.5 2-1.1 2-2.5 2c-1.1 0-2-.5-2.5-1.5M12 6.5v11"/></svg><span>Spend</span><span class="mnote">per project per week</span></button>
     <button class="mrow" id="mr-learnings" onclick="moreGo('learnings')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg><span>Learnings</span><span class="mnote">what threads are told</span></button>
     <button class="mrow" id="mr-settings" onclick="moreGo('settings')"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Settings</span><span class="mnote">theme, notifications</span></button>
@@ -5975,6 +6102,14 @@ PAGE = r"""<!doctype html>
     <h2>💬 Conversations <span class="asof" id="cvasof"></span></h2>
     <div class="cv-bar"><span class="hint">Comments, replies and mentions on our publishing accounts, each with one label. Bug reports are filed as proposals in the app's project. Nothing here replies, likes or hides anything.</span></div>
     <div id="cvlist"><div class="hint">Reading the conversations…</div></div>
+  </div>
+</div>
+<div id="docmodal" onclick="if(event.target.id==='docmodal')toggleDocs()">
+  <div class="box">
+    <button class="ghost xclose" onclick="toggleDocs()" title="close">✕</button>
+    <h2>📄 Docs <span class="asof" id="dcasof"></span></h2>
+    <div class="dc-bar"><select id="dcproj" onchange="dcSetProject(this.value)" aria-label="project"><option value="">All projects</option></select><input id="dcq" type="search" placeholder="Search titles and text" aria-label="search the docs" oninput="dcSearch(this.value)" autocomplete="off"></div>
+    <div id="dclist" onclick="dcClick(event)"><div class="hint">Reading the docs…</div></div>
   </div>
 </div>
 <div id="playmodal" onclick="if(event.target.id==='playmodal')togglePlay()">
@@ -6519,7 +6654,7 @@ for (const id of ["taskmodal", "boardmodal", "learnmodal"]) {
 
 // --- minimal markdown -> html (escaped first) ---
 function md(src) {
-  let s = esc(src);
+  let s = esc(String(src == null ? "" : src).replace(/\x00/g, ""));     // NUL marks its fences
   const fences = [];
   s = s.replace(/```(\w*)\n?([\s\S]*?)```/g, (_, lang, code) => {
     fences.push(code); return "\x00F" + (fences.length-1) + "\x00";
@@ -6698,7 +6833,7 @@ function unreadOf(s) {
 // Something over the open thread: a panel, a form, the alerts, the image
 // viewer, the attachments drawer. The thread under it is not being read.
 function threadCovered() {
-  for (const id of ["fmodal", "taskmodal", "boardmodal", "learnmodal", "tradermodal", "playmodal", "calmodal", "convmodal"]) {
+  for (const id of ["fmodal", "taskmodal", "boardmodal", "learnmodal", "tradermodal", "playmodal", "calmodal", "convmodal", "docmodal"]) {
     const el = document.getElementById(id);
     if (el && el.style.display === "flex") return true;
   }
@@ -11396,6 +11531,261 @@ function drawCal() {
 // and /api -- from /mocks/raw/, whose every response carries the CSP that
 // blocks all its connections (visualizer.MOCK_CSP). Nothing of a mock is
 // ever put into this page itself.
+// --- markdown for documents (the Research tab's study docs, the Docs tab) ---
+// Headings, paragraphs, lists, tables, code, quotes, rules, emphasis, links
+// and pictures. Escaped first; what a picture or a relative link becomes is
+// the caller's resolver `R` -- {img(raw, alt) -> markup | null,
+// link(href) -> [open, close] | null} -- and an http(s) link is always a
+// plain new-tab link. Anything a resolver turns down is shown as text.
+function mdAttr(v) { return String(v).replace(/'/g, "&#39;"); }
+function mdInline(s, R) {
+  // Code, pictures and links become placeholders as they are found, so no
+  // later pattern (a link's, emphasis) ever scans markup this wrote -- a
+  // picture's alt text could otherwise open a link inside its own attribute.
+  // NUL is this function's own placeholder mark: one smuggled in from a doc
+  // would expand to earlier markup inside an attribute, so none comes in.
+  s = String(s).replace(/\x00/g, "");
+  const keep = [], codes = [];
+  const put = h => { keep.push(h); return "\x00K" + (keep.length - 1) + "\x00"; };
+  const plain = v => String(v).replace(/\x00K(\d+)\x00/g, (_, i) => codes[+i] != null ? codes[+i] : "");
+  s = s.replace(/`([^`]+)`/g, (_, c) => { const k = keep.length; codes[k] = c; return put("<code>" + c + "</code>"); });
+  s = s.replace(/!\[([^\]]*)\]\(\s*([^)\s]+)\s*\)/g, (_, alt, src) => {
+    const h = R.img(src.replace(/&amp;/g, "&"), plain(alt));
+    return put(h || `<span class="sub">[picture: ${plain(alt)}]</span>`);
+  });
+  s = s.replace(/\[([^\]]+)\]\(\s*([^)\s]+)\s*\)/g, (_, text, href) => {
+    if (/^https?:\/\/[^"'<>\s]+$/.test(href)) return put(`<a href="${mdAttr(href)}" target="_blank" rel="noopener noreferrer">`) + text + put("</a>");
+    const w = R.link(href);
+    return w ? put(w[0]) + text + put(w[1]) : text + put(` <span class="sub mono">(${href})</span>`);
+  });
+  s = s.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/(^|[^\w*])\*([^*\s][^*]*)\*(?!\w)/g, "$1<i>$2</i>")
+       .replace(/(^|[^\w])_([^_\s][^_]*)_(?!\w)/g, "$1<i>$2</i>");
+  for (let n = 0; n < 3 && s.includes("\x00K"); n++) s = s.replace(/\x00K(\d+)\x00/g, (_, i) => keep[+i]);
+  return s;
+}
+function mdBlocks(src, R) {
+  const lines = esc(String(src).replace(/\x00/g, "")).replace(/\r/g, "").split("\n");
+  const out = [];
+  let para = [], list = null;
+  const inl = x => mdInline(x, R);
+  const flushP = () => { if (para.length) { out.push("<p>" + inl(para.join(" ")) + "</p>"); para = []; } };
+  const flushL = () => { if (list) { out.push(`<${list.t}>` + list.items.map(x => "<li>" + inl(x) + "</li>").join("") + `</${list.t}>`); list = null; } };
+  const cells = l => l.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => c.trim());
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (/^\s*```/.test(l)) {
+      flushP(); flushL();
+      const code = [];
+      for (i++; i < lines.length && !/^\s*```/.test(lines[i]); i++) code.push(lines[i]);
+      out.push("<pre><code>" + code.join("\n") + "</code></pre>");
+      continue;
+    }
+    const h = /^(#{1,6})\s+(.*)$/.exec(l);
+    if (h) { flushP(); flushL(); const n = Math.min(6, h[1].length + 1); out.push(`<h${n}>${inl(h[2])}</h${n}>`); continue; }
+    if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(l)) { flushP(); flushL(); out.push("<hr>"); continue; }
+    if (/^\s*\|/.test(l) && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1])) {
+      flushP(); flushL();
+      const head = cells(l), rows = [];
+      for (i += 2; i < lines.length && /^\s*\|/.test(lines[i]); i++) rows.push(cells(lines[i]));
+      i--;
+      out.push(`<div class="tr-x"><table><tr>${head.map(c => `<th>${inl(c)}</th>`).join("")}</tr>`
+        + rows.map(r => `<tr>${r.map(c => `<td>${inl(c)}</td>`).join("")}</tr>`).join("") + `</table></div>`);
+      continue;
+    }
+    const q = /^\s*&gt;\s?(.*)$/.exec(l);
+    if (q) { flushP(); flushL(); out.push(`<blockquote>${inl(q[1])}</blockquote>`); continue; }
+    const li = /^\s*(?:([-*+])|(\d+)[.)])\s+(.*)$/.exec(l);
+    if (li) {
+      flushP();
+      const t = li[1] ? "ul" : "ol";
+      if (!list || list.t !== t) { flushL(); list = {t, items: []}; }
+      list.items.push(li[3]);
+      continue;
+    }
+    if (!l.trim()) { flushP(); flushL(); continue; }
+    if (list && /^\s{2,}\S/.test(l)) { list.items[list.items.length - 1] += " " + l.trim(); continue; }
+    flushL();
+    para.push(l.trim());
+  }
+  flushP(); flushL();
+  return out.join("\n");
+}
+
+// --- the Docs tab ---
+// Design docs and reports from every project's docs/ folder, and what tasks
+// delivered to their threads (docs.py), newest first; one project's, or a
+// search of titles and text. A doc opens here: markdown drawn by mdBlocks,
+// its pictures from /api/doc/asset and its links to other listed docs opened
+// in place; plain text as it is; an HTML report in the Playground's sandbox
+// (scripts alone, from /docs/raw/, which can reach nothing). Read-only: GETs
+// only, the dashboard reading the files itself, bot up or down.
+let dcAnswer = null, dcAsk = 0, dcProject = "", dcQ = "", dcOpen = null, dcTimer = 0;
+const dcDocs = {};
+function docIsOpen() { return panelOpen("docmodal"); }
+function toggleDocs() {
+  const m = document.getElementById("docmodal");
+  const open = !docIsOpen();
+  showSheet(m, open);
+  if (open) { skelIfEmpty(document.getElementById("dclist"), "row", 4); refreshDocs(); if (dcOpen) dcLoad(dcOpen, true); }
+}
+// Open one doc (from a task page, the Research tab, a link).
+function openDoc(id) {
+  if (!id) return;
+  closePanels("docs");
+  dcOpen = id;
+  if (!docIsOpen()) toggleDocs(); else { dcDraw(); dcLoad(id, true); }
+  deskSync();
+}
+function dcBack() { dcOpen = null; dcDraw(); deskSync(); }
+async function refreshDocs() {
+  const ask = ++dcAsk;
+  const q = new URLSearchParams();
+  if (dcProject) q.set("project", dcProject);
+  if (dcQ.trim()) q.set("q", dcQ.trim());
+  let a;
+  try { a = await readJSON("/api/docs" + (q.toString() ? "?" + q : ""), {}, "/api/docs"); }
+  catch (e) { a = {ok: false, error: "the dashboard did not answer (" + (e && e.message || e) + ")"}; }
+  if (ask !== dcAsk) return a;
+  // A failed read keeps the list it had, said beside it.
+  dcAnswer = a && a.ok ? a : Object.assign({}, dcAnswer || {docs: [], projects: []}, {ok: false, error: (a && a.error) || "no answer"});
+  dcDraw();
+  return dcAnswer;
+}
+async function dcLoad(id, force) {
+  if (!id || (dcDocs[id] && dcDocs[id].ok && !force)) { dcDraw(); return; }
+  // Held: only the last few opened (each can be 2 MB).
+  const held = Object.keys(dcDocs);
+  if (held.length > 12) for (const k of held.slice(0, held.length - 12)) if (k !== id) delete dcDocs[k];
+  let a;
+  try { a = await readJSON("/api/doc?id=" + encodeURIComponent(id)); }
+  catch (e) { a = {ok: false, error: "the dashboard did not answer (" + (e && e.message || e) + ")"}; }
+  dcDocs[id] = a || {ok: false, error: "no answer"};
+  dcDraw();
+}
+function dcSearch(v) {
+  dcQ = v || "";
+  clearTimeout(dcTimer);
+  dcTimer = setTimeout(() => { refreshDocs(); deskSync(); }, 250);
+}
+function dcSetProject(v) { dcProject = v || ""; refreshDocs(); deskSync(); }
+// A doc's own path as written in its folder: docs/... for a project's.
+function dcWhere(d) {
+  return d.source === "docs" ? "docs/" + d.path : (d.label || d.name || d.path);
+}
+const DC_SOURCES = {docs: "docs/", delivered: "delivered", outbox: "not sent yet"};
+const DC_KINDS = {md: "markdown", txt: "text", html: "HTML report"};
+function dcMeta(d) {
+  const bits = [];
+  if (d.project) bits.push(esc(d.project_title || d.project));
+  else bits.push("unfiled");
+  bits.push(esc(DC_SOURCES[d.source] || d.source));
+  if (d.mtime) bits.push(`updated ${esc(age(d.mtime))}`);
+  return bits.join(" · ");
+}
+function dcRow(d) {
+  const tag = d.kind === "html" ? `<span class="dc-k">HTML</span>` : d.kind === "txt" ? `<span class="dc-k">text</span>` : "";
+  return `<button class="dc-row" data-dc="open" data-doc="${esc(d.id)}"><span class="dc-t">${tag}${esc(d.title || d.name)}</span>`
+    + `<span class="sub">${dcMeta(d)}</span><span class="sub mono dc-p">${esc(dcWhere(d))}</span>`
+    + (d.snippet ? `<span class="dc-snip">…${esc(d.snippet)}…</span>` : "") + `</button>`;
+}
+function dcListHtml(a) {
+  if (!a) return `<div class="hint">Reading the docs…</div>`;
+  const rows = a.docs || [];
+  const err = a.ok === false ? `<div class="warn">${esc(a.error || "The docs could not be read.")}${rows.length ? " Showing the last list read." : ""}</div>` : "";
+  if (!rows.length) return err + `<div class="hint">${dcQ.trim() ? "No document matches that." : "No documents yet: nothing in any project's docs/, and nothing delivered."}</div>`;
+  return err + `<div class="sub dc-count">${rows.length} document${rows.length === 1 ? "" : "s"}${a.q ? ` matching “${esc(a.q)}”` : ""}</div><div class="dc-rows">${rows.map(dcRow).join("")}</div>`;
+}
+// What a doc's pictures and relative links become: a picture it names, from
+// /api/doc/asset (which checks it is named, and inside its root); a link to
+// another listed doc opens it here.
+function dcJoin(base, link) {
+  if (!link || link.startsWith("/") || link.includes("://") || link.includes("\\")) return "";
+  const parts = base.split("/").slice(0, -1);
+  for (const p of link.split("/")) {
+    if (p === "" || p === ".") continue;
+    if (p === "..") { if (!parts.length) return ""; parts.pop(); } else parts.push(p);
+  }
+  return parts.join("/");
+}
+// Known to the listing as a whole, whatever the list is filtered to (its `ids`).
+function dcKnown(id) { return !!(dcDocs[id] || (dcAnswer && ((dcAnswer.ids || []).includes(id) || (dcAnswer.docs || []).some(d => d.id === id)))); }
+function dcLinks(d) {
+  return {
+    img: (raw, alt) => /\.(png|jpe?g|gif|webp)$/i.test(raw.split(/[?#]/)[0]) && dcJoin(d.path, raw.split(/[?#]/)[0])
+      ? `<img class="rs-img" loading="lazy" alt="${mdAttr(alt)}" src="/api/doc/asset?id=${encodeURIComponent(d.id)}&amp;path=${encodeURIComponent(raw)}">`
+      : null,
+    link: href => {
+      const raw = href.replace(/&amp;/g, "&");
+      if (raw.startsWith("#")) return ["", ""];
+      const path = raw.split("#")[0];
+      let p = "";
+      try { p = dcJoin(d.path, decodeURIComponent(path).replace(/^\.\//, "")); } catch (e) { return null; }
+      // From a checkout's root, as READMEs write it: docs/x.md.
+      if (d.source === "docs" && /^docs\//.test(path) && !dcKnown(d.root + ":" + p)) p = path.slice(5);
+      const id = d.root + ":" + p;
+      return p && dcKnown(id) ? [`<button class="linkish" data-dc="open" data-doc="${mdAttr(esc(id))}">`, "</button>"] : null;
+    },
+  };
+}
+function dcReader(id) {
+  const a = dcDocs[id];
+  const back = `<p class="rs-back"><button class="linkish" data-dc="back">← All docs</button></p>`;
+  if (!a) return back + `<div class="hint">Reading it…</div>`;
+  if (!a.ok) return back + `<div class="warn">${esc(a.error || "It could not be read.")}</div>`;
+  const links = [];
+  if (a.commit) links.push(`<span class="mono">${esc(a.commit.sha.slice(0, 8))}</span> ${esc(a.commit.subject)} · ${esc(age(a.commit.at))}`);
+  if (a.task) links.push(`<button class="linkish" data-dc="task" data-task="${esc(a.task)}">${esc(a.task_title || a.task)}</button> <span class="mono">${esc(a.task)}</span>`);
+  if (a.thread) links.push(`<button class="linkish" data-dc="thread" data-thread="${esc(a.thread)}">its thread</button>`);
+  const meta = `<div class="dc-meta"><div class="sub">${dcMeta(a)} · ${esc(DC_KINDS[a.kind] || a.kind)}</div>`
+    + `<div class="sub mono dc-p">${esc(dcWhere(a))}</div>`
+    + (links.length ? `<div class="dc-links">${links.map(l => `<div>${l}</div>`).join("")}</div>` : `<div class="sub">no commit or task recorded for it</div>`) + `</div>`;
+  let body;
+  if (a.kind === "html") body = `<div class="dc-frame"><iframe sandbox="${MOCK_SANDBOX}" referrerpolicy="no-referrer" title="${esc(a.title || a.name)}" src="${esc(a.raw || "")}"></iframe></div>`
+    + `<div class="sub">Run sandboxed: it cannot reach the dashboard, its cookies or the network.</div>`;
+  else if (a.kind === "txt") body = `<pre class="dc-pre">${esc(a.text || "")}</pre>`;
+  else {
+    // Its own first heading is the title already drawn above it.
+    const text = String(a.text || "").replace(/^\s*#\s+(.+?)\s*#*\s*(\n|$)/, (m, h) => h.replace(/[*_`]/g, "").trim() === (a.title || "") ? "" : m);
+    body = `<article class="rs-doc dc-doc">${mdBlocks(text, dcLinks(a))}</article>`;
+  }
+  return back + `<h3 class="dc-h">${esc(a.title || a.name)}</h3>` + meta + body;
+}
+function dcBar() {
+  const ps = (dcAnswer && dcAnswer.projects) || [];
+  const opts = [`<option value="">All projects</option>`].concat(ps.map(p =>
+    `<option value="${esc(p.slug || "-")}"${(p.slug || "-") === dcProject ? " selected" : ""}>${esc(p.slug ? p.title : "Unfiled")} (${p.count})</option>`));
+  if (dcProject && !ps.some(p => (p.slug || "-") === dcProject)) opts.push(`<option value="${esc(dcProject)}" selected>${esc(dcProject)}</option>`);
+  return opts.join("");
+}
+function dcDraw() {
+  const sel = document.getElementById("dcproj");
+  if (sel) setHTML(sel, dcBar());
+  const box = document.getElementById("docmodal");
+  if (box && box.classList) box.classList.toggle("reading-doc", !!dcOpen);
+  const el = document.getElementById("dclist");
+  if (!el) return;
+  setHTML(el, dcOpen ? dcReader(dcOpen) : dcListHtml(dcAnswer));
+  const asof = document.getElementById("dcasof");
+  if (asof) asof.textContent = dcAnswer && dcAnswer.built_at ? "read " + age(dcAnswer.built_at) : "";
+}
+function dcClick(e) {
+  const t = e && e.target, el = t && t.closest ? t.closest("[data-dc]") : null;
+  if (!el || !el.getAttribute) return false;
+  const act = el.getAttribute("data-dc");
+  if (act === "open") { dcOpen = el.getAttribute("data-doc"); dcDraw(); dcLoad(dcOpen, true); deskSync();
+                        const b = document.querySelector && document.querySelector("#docmodal .box"); if (b) b.scrollTop = 0; }
+  else if (act === "back") dcBack();
+  else if (act === "task") { const id = el.getAttribute("data-task"); toggleDocs(); openTaskPage(id); }
+  else if (act === "thread") { const k = el.getAttribute("data-thread"); toggleDocs(); openTarget("/?thread=" + encodeURIComponent(k)); }
+  else return false;
+  if (e.preventDefault) e.preventDefault();
+  return true;
+}
+// The docs a task wrote or delivered, for its page.
+function tpDocs(list) {
+  return `<div class="dc-rows">${list.map(d => `<button class="dc-row" onclick="openDoc(this.dataset.doc)" data-doc="${esc(d.id)}">`
+    + `<span class="dc-t">${esc(d.title || d.name)}</span><span class="sub mono dc-p">${esc(dcWhere(d))}</span></button>`).join("")}</div>`;
+}
 // --- Conversations ---
 // Publishing's inbound (pubinbound.py, docs/publishing-v2.md §3): what people
 // said to our accounts, labelled, with what each account cannot see said
@@ -14626,7 +15016,8 @@ function rsMapPage() {
 function rsReportsPage() {
   const R = rsAnswer && Array.isArray(rsAnswer.reports) ? rsAnswer.reports : [];
   if (!R.length) return `<p class="sub">${trBadge("unknown", "no reports")} No study docs found in trader's docs/.</p>`;
-  return `<div class="rs-reps">` + R.map(r => `<button class="rs-rep" data-rs="report" data-doc="${rsE(r.name)}">`
+  return `<p class="sub">Each opens in Docs, beside every other project's docs and what tasks delivered.</p>`
+    + `<div class="rs-reps">` + R.map(r => `<button class="rs-rep" data-rs="docs" data-doc="${rsE(r.name)}">`
     + `<span class="rs-name">${rsE(r.title || r.name)}</span>`
     + `<span class="sub">${rsE(r.date || "undated")} · ${r.kind === "pre-registration" ? "pre-registration" : "study"} · <span class="mono">${rsE(r.name)}</span></span></button>`).join("") + `</div>`;
 }
@@ -14642,78 +15033,20 @@ function rsReportPage(name) {
 // quotes, rules, emphasis, links and pictures. Escaped first; a picture is
 // only ever one the doc names, from /api/trader/asset; a link to another
 // study doc opens it here, any other link is a plain new-tab link.
-function rsInline(s, doc) {
-  // Code, pictures and links become placeholders as they are found, so no
-  // later pattern (a link's, emphasis) ever scans markup this wrote -- a
-  // picture's alt text could otherwise open a link inside its own attribute.
-  const keep = [], codes = [];
-  const put = h => { keep.push(h); return "\x00K" + (keep.length - 1) + "\x00"; };
-  const attr = v => String(v).replace(/'/g, "&#39;");
-  const plain = v => String(v).replace(/\x00K(\d+)\x00/g, (_, i) => codes[+i] != null ? codes[+i] : "");
-  s = s.replace(/`([^`]+)`/g, (_, c) => { const k = keep.length; codes[k] = c; return put("<code>" + c + "</code>"); });
-  s = s.replace(/!\[([^\]]*)\]\(\s*([^)\s]+)\s*\)/g, (_, alt, src) => {
-    const raw = src.replace(/&amp;/g, "&");
-    return put(/^[\w.\-\/]+$/.test(raw) && !raw.startsWith("/") && !raw.includes("..")
-      ? `<img class="rs-img" data-rssec="picture" alt="${attr(plain(alt))}" src="/api/trader/asset?name=${encodeURIComponent(doc)}&amp;path=${encodeURIComponent(raw)}">`
-      : `<span class="sub">[picture: ${plain(alt)}]</span>`);
-  });
-  s = s.replace(/\[([^\]]+)\]\(\s*([^)\s]+)\s*\)/g, (_, text, href) => {
-    if (/^https?:\/\/[^"'<>\s]+$/.test(href)) return put(`<a href="${attr(href)}" target="_blank" rel="noopener noreferrer">`) + text + put("</a>");
-    const name = href.replace(/^(\.\/|docs\/)/, "").split("#")[0];
-    const listed = /^[\w.\-]+$/.test(name) && rsAnswer && Array.isArray(rsAnswer.reports) && rsAnswer.reports.some(r => r.name === name);
-    return listed ? put(`<button class="linkish" data-rs="report" data-doc="${attr(name)}">`) + text + put("</button>")
-      : text + put(` <span class="sub mono">(${href})</span>`);
-  });
-  s = s.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/(^|[^\w*])\*([^*\s][^*]*)\*(?!\w)/g, "$1<i>$2</i>")
-       .replace(/(^|[^\w])_([^_\s][^_]*)_(?!\w)/g, "$1<i>$2</i>");
-  for (let n = 0; n < 3 && s.includes("\x00K"); n++) s = s.replace(/\x00K(\d+)\x00/g, (_, i) => keep[+i]);
-  return s;
-}
-function rsMd(src, doc) {
-  const lines = esc(String(src)).replace(/\r/g, "").split("\n");
-  const out = [];
-  let para = [], list = null;
-  const flushP = () => { if (para.length) { out.push("<p>" + rsInline(para.join(" "), doc) + "</p>"); para = []; } };
-  const flushL = () => { if (list) { out.push(`<${list.t}>` + list.items.map(x => "<li>" + rsInline(x, doc) + "</li>").join("") + `</${list.t}>`); list = null; } };
-  const cells = l => l.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => c.trim());
-  for (let i = 0; i < lines.length; i++) {
-    const l = lines[i];
-    if (/^\s*```/.test(l)) {
-      flushP(); flushL();
-      const code = [];
-      for (i++; i < lines.length && !/^\s*```/.test(lines[i]); i++) code.push(lines[i]);
-      out.push("<pre><code>" + code.join("\n") + "</code></pre>");
-      continue;
-    }
-    const h = /^(#{1,6})\s+(.*)$/.exec(l);
-    if (h) { flushP(); flushL(); const n = Math.min(6, h[1].length + 1); out.push(`<h${n}>${rsInline(h[2], doc)}</h${n}>`); continue; }
-    if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(l)) { flushP(); flushL(); out.push("<hr>"); continue; }
-    if (/^\s*\|/.test(l) && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1])) {
-      flushP(); flushL();
-      const head = cells(l), rows = [];
-      for (i += 2; i < lines.length && /^\s*\|/.test(lines[i]); i++) rows.push(cells(lines[i]));
-      i--;
-      out.push(`<div class="tr-x"><table><tr>${head.map(c => `<th>${rsInline(c, doc)}</th>`).join("")}</tr>`
-        + rows.map(r => `<tr>${r.map(c => `<td>${rsInline(c, doc)}</td>`).join("")}</tr>`).join("") + `</table></div>`);
-      continue;
-    }
-    const q = /^\s*&gt;\s?(.*)$/.exec(l);
-    if (q) { flushP(); flushL(); out.push(`<blockquote>${rsInline(q[1], doc)}</blockquote>`); continue; }
-    const li = /^\s*(?:([-*+])|(\d+)[.)])\s+(.*)$/.exec(l);
-    if (li) {
-      flushP();
-      const t = li[1] ? "ul" : "ol";
-      if (!list || list.t !== t) { flushL(); list = {t, items: []}; }
-      list.items.push(li[3]);
-      continue;
-    }
-    if (!l.trim()) { flushP(); flushL(); continue; }
-    if (list && /^\s{2,}\S/.test(l)) { list.items[list.items.length - 1] += " " + l.trim(); continue; }
-    flushL();
-    para.push(l.trim());
-  }
-  flushP(); flushL();
-  return out.join("\n");
+function rsInline(s, doc) { return mdInline(s, rsLinks(doc)); }
+function rsMd(src, doc) { return mdBlocks(src, rsLinks(doc)); }
+// What a study doc's pictures and links become (mdInline's resolver).
+function rsLinks(doc) {
+  return {
+    img: (raw, alt) => /^[\w.\-\/]+$/.test(raw) && !raw.startsWith("/") && !raw.includes("..")
+      ? `<img class="rs-img" data-rssec="picture" alt="${mdAttr(alt)}" src="/api/trader/asset?name=${encodeURIComponent(doc)}&amp;path=${encodeURIComponent(raw)}">`
+      : null,
+    link: href => {
+      const name = href.replace(/^(\.\/|docs\/)/, "").split("#")[0];
+      const listed = /^[\w.\-]+$/.test(name) && rsAnswer && Array.isArray(rsAnswer.reports) && rsAnswer.reports.some(r => r.name === name);
+      return listed ? [`<button class="linkish" data-rs="report" data-doc="${mdAttr(name)}">`, "</button>"] : null;
+    },
+  };
 }
 
 // --- reading, and acting on the tab's own buttons ---
@@ -14789,6 +15122,7 @@ function rsClick(e) {
   if (act === "open") rsGo("entry", id);
   else if (act === "page") rsGo(el.getAttribute("data-page"));
   else if (act === "report") rsGo("report", el.getAttribute("data-doc"));
+  else if (act === "docs") openDoc("trader:" + el.getAttribute("data-doc"));
   else if (act === "cmp") { if (rsToggleCmp(id)) rsDraw(); }
   else if (act === "clear") { rsFilter = {family: "", verdict: "", q: ""}; rsDraw(); }
   else return false;
@@ -15347,7 +15681,7 @@ function renderDetail(t) {
 // sheet as a project's page is. Its images are its thread's own, from the
 // window the task ran in.
 let taskPageId = null, taskPageData = null;
-const TP_SECTIONS = ["state", "result", "changes", "images", "videos", "models", "cost", "timeline", "links"];
+const TP_SECTIONS = ["state", "result", "changes", "docs", "images", "videos", "models", "cost", "timeline", "links"];
 function openTaskPage(id) {
   if (!id) return;
   const tm = document.getElementById("taskmodal");
@@ -15399,18 +15733,22 @@ async function loadTaskPage() {
       esc(id)}</h3></div><div class="hint">${esc((r && r.error) || "bot offline")}</div>`);
     return;
   }
-  let files = [];
+  let files = [], docs = [];
   if (r.page.thread) {
     try { files = await readJSON("/api/artifacts?key=" + encodeURIComponent(r.page.thread)); }
     catch (e) { files = []; }
     if (ask !== boardAsk || taskPageId !== id) return;
   }
-  taskPageData = r.page;
+  // The docs it wrote (its landed commits) or delivered (its thread): Docs'.
+  try { const d = await readJSON("/api/docs?task=" + encodeURIComponent(id)); docs = d && d.ok ? d.docs || [] : []; }
+  catch (e) { docs = []; }
+  if (ask !== boardAsk || taskPageId !== id) return;
+  taskPageData = Object.assign({}, r.page, {docs});
   const got = Array.isArray(files) ? files : [];
   const imgs = taskImages(r.page, got), vids = taskImages(r.page, got, "video");
   taskMedia = imgs.concat(vids);          // what the viewer steps through, from this page
   taskFiles = got;                        // the file sheet's records, for this page's links
-  drawKeyed(el, taskPageHtml(r.page, imgs, vids, got), ".pgsec[data-sec]", "data-sec");
+  drawKeyed(el, taskPageHtml(taskPageData, imgs, vids, got), ".pgsec[data-sec]", "data-sec");
   if (pageMediaTo) {
     // ?task=<id>&media=<path>: one of its own only.
     const want = pageMediaTo;
@@ -15510,6 +15848,7 @@ function taskPageHtml(pg, imgs, vids, files) {
     review(pg)}${landing(pg)}${pg.goal ? `<details class="pgev tpgoal"><summary>What it was asked</summary><pre class="goal">${
       esc(pg.goal)}</pre></details>` : ""}</section>`;
   const changes = pgSection("changes", "What changed", null, tpChanges(pg.changes));
+  const docsSec = (pg.docs || []).length ? pgSection("docs", "Docs", pg.docs.length, tpDocs(pg.docs)) : "";
   // Tiles, as on its thread's messages, opening the viewer on this page's own.
   const tiles = fs => `<div class="tpimgs">${fs.map(f => `<figure class="tpimg">${mediaTile(f, "task")}<figcaption>${
     esc(f.name)}</figcaption></figure>`).join("")}</div>`;
@@ -15528,7 +15867,7 @@ function taskPageHtml(pg, imgs, vids, files) {
     pg.thread_link ? `<a class="ghost" href="${esc(pg.thread_link)}" target="_blank" rel="noopener">Slack ↗</a>` : ""}${
     pg.project ? `<button class="ghost" onclick="openProjectPage('${esc(pg.project)}')">🗂 Project page</button>` : ""}</div>${
     pg.parent ? tpTask(pg.parent, "filed from") : ""}${kids}`);
-  return head + `<div class="tpage">${state}${result}${changes}${images}${videos}${modelsSec}${cost}${timeline}${links}</div>`;
+  return head + `<div class="tpage">${state}${result}${changes}${docsSec}${images}${videos}${modelsSec}${cost}${timeline}${links}</div>`;
 }
 
 // --- releasing a project, from its card or its board -----------------------------
@@ -16850,7 +17189,7 @@ function setHome(tab) {
 // (tabNow), so a deep link, a panel's ✕ or the back gesture all leave the bar
 // right -- the bar is never the thing that remembers.
 const TAB_NAMES = {inbox: "Needs you", threads: "Threads", projects: "Projects", tasks: "Tasks", more: "More"};
-const MORE_NAMES = {trader: "Trader", conversations: "Conversations", playground: "Playground", calendar: "Calendar", spend: "Spend", learnings: "Learnings", settings: "Settings"};
+const MORE_NAMES = {trader: "Trader", conversations: "Conversations", playground: "Playground", calendar: "Calendar", docs: "Docs", spend: "Spend", learnings: "Learnings", settings: "Settings"};
 // What More's rows have open, if any.
 function moreSection() {
   if (boardIsOpen() && spendOpen) return "spend";
@@ -16858,6 +17197,7 @@ function moreSection() {
   if (convIsOpen()) return "conversations";
   if (playIsOpen() || mockIsOpen()) return "playground";
   if (calIsOpen()) return "calendar";
+  if (docIsOpen()) return "docs";
   if (panelOpen("learnmodal")) return "learnings";
   return "";
 }
@@ -16997,6 +17337,7 @@ if (window.addEventListener)
 //                                         the mocks agents shared; one running full-screen
 //   ?view=spend[&sec=weeks|top|roles]     what was spent, per project per week
 //   ?view=calendar[&week=<n>]             publishing's slots and beats, n weeks from this one
+//   ?view=docs[&project=<slug>][&dq=<words>][&doc=<id>]  every project's docs, one open
 //   ?card=<task id>                       a task's detail, over the board
 //   ?modal=new-thread | new-project | new-task | settings&slug= | release&slug= | alerts
 //        | keys | prefs                  the shortcut list, and the sidebar's Settings
@@ -17125,6 +17466,13 @@ async function openLink(q) {
     if (!calIsOpen()) toggleCal(); else refreshCal();
   } else if (view === "conversations") {
     if (!convIsOpen()) toggleConv(); else refreshConv();
+  } else if (view === "docs") {
+    dcProject = q.get("project") || "";
+    dcQ = q.get("dq") || "";
+    const qi = document.getElementById("dcq");
+    if (qi) qi.value = dcQ;
+    dcOpen = q.get("doc") || null;
+    if (!docIsOpen()) toggleDocs(); else { refreshDocs(); if (dcOpen) dcLoad(dcOpen); dcDraw(); }
   } else if (view === "playground") {
     playProject = q.has("project") ? q.get("project") : null;
     if (!playIsOpen()) togglePlay(); else refreshPlay();
@@ -17396,7 +17744,7 @@ function store() {
 // filled in, files picked, a message still on its way -- or any panel open,
 // since the reload brings back only the thread (a task opened from a
 // notification, say, which is exactly how an idle app comes back).
-const PANELS = ["fmodal", "taskmodal", "boardmodal", "learnmodal", "tradermodal", "playmodal", "calmodal", "convmodal"];
+const PANELS = ["fmodal", "taskmodal", "boardmodal", "learnmodal", "tradermodal", "playmodal", "calmodal", "convmodal", "docmodal"];
 function midTask() {
   if (staged.reply.length || staged.nt.length) return true;
   if (mockIsOpen()) return true;
@@ -17493,7 +17841,7 @@ function panelOpen(id) {
 }
 // Which list j/k walk when no panel is open: Needs you (home) or the threads.
 let deskRegion = "inbox", kselKey = "";
-const DESK_SECTIONS = ["inbox", "threads", "projects", "trader", "conversations", "playground", "calendar", "tasks", "spend", "learnings"];
+const DESK_SECTIONS = ["inbox", "threads", "projects", "trader", "conversations", "playground", "calendar", "docs", "tasks", "spend", "learnings"];
 // The sidebar item for what is on screen.
 function deskSection() {
   if (boardIsOpen()) {
@@ -17506,6 +17854,7 @@ function deskSection() {
   if (convIsOpen()) return "conversations";
   if (playIsOpen()) return "playground";
   if (calIsOpen()) return "calendar";
+  if (docIsOpen()) return "docs";
   if (panelOpen("learnmodal")) return "learnings";
   return active ? "threads" : "inbox";
 }
@@ -17517,6 +17866,7 @@ function closePanels(keep) {
   if (keep !== "conversations" && convIsOpen()) toggleConv();
   if (keep !== "playground" && playIsOpen()) togglePlay();
   if (keep !== "calendar" && calIsOpen()) toggleCal();
+  if (keep !== "docs" && docIsOpen()) toggleDocs();
   if (keep !== "learnings" && panelOpen("learnmodal")) toggleLearn();
   closeCtx();
 }
@@ -17543,6 +17893,7 @@ function deskNav(k) {
   else if (k === "conversations") { closePanels("conversations"); if (!convIsOpen()) toggleConv(); }
   else if (k === "playground") { closePanels("playground"); if (!playIsOpen()) togglePlay(); }
   else if (k === "calendar") { closePanels("calendar"); if (!calIsOpen()) toggleCal(); }
+  else if (k === "docs") { closePanels("docs"); if (!docIsOpen()) toggleDocs(); }
   else if (k === "learnings") { closePanels("learnings"); if (!panelOpen("learnmodal")) toggleLearn(); }
   deskSync();
 }
@@ -17581,6 +17932,11 @@ function deskQuery() {
   } else if (calIsOpen()) {
     q.set("view", "calendar");
     if (calWeek) q.set("week", String(calWeek));
+  } else if (docIsOpen()) {
+    q.set("view", "docs");
+    if (dcProject) q.set("project", dcProject);
+    if (dcQ.trim()) q.set("dq", dcQ.trim());
+    if (dcOpen) q.set("doc", dcOpen);
   } else if (panelOpen("learnmodal")) q.set("view", "learnings");
   else if (active) q.set("thread", active.key);
   // The viewer, over what it was opened from: its file, to come back to.
@@ -17737,6 +18093,7 @@ function deskEscape(e) {
   if (boardIsOpen()) { closeBoard(); taskPageId = null; spendOpen = false; return deskSync(); }
   if (traderIsOpen()) { toggleTrader(); return deskSync(); }
   if (convIsOpen()) { toggleConv(); return deskSync(); }
+  if (docIsOpen()) { if (dcOpen) dcBack(); else toggleDocs(); return deskSync(); }
   if (playIsOpen()) { togglePlay(); return deskSync(); }
   if (panelOpen("learnmodal")) { toggleLearn(); return deskSync(); }
   if (panelOpen("taskmodal")) { toggleTasks(); return deskSync(); }
