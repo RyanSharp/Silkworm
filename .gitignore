@@ -43,3 +43,5 @@ ml_presets.json
 # Publishing state (pubevents.py, pubinbound.py: the inbound store, v1's
 # accounts); the campaign templates beside it are tracked.
 publishing/*.json
+# accounts.py's cross-process registry lock.
+publishing/*.lock

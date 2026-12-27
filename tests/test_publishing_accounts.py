@@ -16,6 +16,7 @@ import hashlib
 import http.server
 import secrets as _secrets
 import stat
+import textwrap
 import threading
 import urllib.parse
 import urllib.request
@@ -339,6 +340,60 @@ def test_a_channel_already_recorded_for_another_account_is_refused():
         check("--replace never takes a channel another account holds",
               "yt-fathom" in _refused(lambda: _connect(home, g, env, "yt-stryin", replace=True)))
     finally:
+        g.close()
+
+
+def test_a_concurrent_connect_of_the_same_channel_is_refused():
+    print("\npublishing accounts: the duplicate check and the record are one step under the registry lock")
+    home, creds, g, env = _setup()
+    real = A.my_channel
+    try:
+        A.add(home, "yt-stryin", owner="studio", env=env)
+        A.add(home, "yt-fathom", owner="fathom", env=env)
+        ready = Path(tempfile.mkdtemp()) / "holding"
+        # Another process -- a second `silkworm social connect` -- takes the
+        # registry lock, then records channel A for yt-stryin a moment later.
+        other = textwrap.dedent(f"""
+            import fcntl, json, os, sys, time
+            sys.path.insert(0, {str(BASE)!r})
+            fd = os.open({str(A.lock_path(home))!r}, os.O_RDWR | os.O_CREAT, 0o600)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            open({str(ready)!r}, "w").close()
+            time.sleep(0.6)
+            import jsonstore
+            from pathlib import Path
+            p = Path({str(A.accounts_path(home))!r})
+            acc = jsonstore.load(p)
+            acc["yt-stryin"]["platform_account_id"] = {CH_A!r}
+            jsonstore.save(p, acc)
+            os.close(fd)
+        """)
+        procs = []
+
+        def racing_channel(token, http, api):
+            got = real(token, http, api)
+            procs.append(subprocess.Popen([sys.executable, "-c", other]))
+            deadline = time.time() + 10
+            while not ready.exists() and time.time() < deadline:
+                time.sleep(0.01)
+            return got
+
+        A.my_channel = racing_channel
+        why = _refused(lambda: _connect(home, g, env, "yt-fathom"))
+        procs[0].wait(timeout=30)
+        check("the lock holder finished cleanly", procs[0].returncode == 0)
+        check("connect waited for it, saw channel A taken, and refused",
+              CH_A in why and "yt-stryin" in why and "nothing was written" in why, why)
+        acc = A.load(home)
+        check("only one account records channel A",
+              [a for a, r in acc.items() if r.get("platform_account_id") == CH_A] == ["yt-stryin"], acc)
+        check("and no token file was written for the refused account",
+              not (creds / "yt-fathom.json").exists())
+        check("the lock file is ignored by git",
+              subprocess.run(["git", "-C", str(BASE), "check-ignore", "-q", "--no-index",
+                              "publishing/accounts.json.lock"]).returncode == 0)
+    finally:
+        A.my_channel = real
         g.close()
 
 

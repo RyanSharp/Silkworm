@@ -24,6 +24,8 @@ Stdlib only: bin/silkworm imports this.
 from __future__ import annotations
 
 import base64
+import contextlib
+import fcntl
 import hashlib
 import http.server
 import json
@@ -116,6 +118,26 @@ def scrub(text, known=()) -> str:
 _lock = threading.Lock()
 
 
+def lock_path(home: Path) -> Path:
+    return accounts_path(home).with_name(ACCOUNTS_NAME + ".lock")
+
+
+@contextlib.contextmanager
+def _registry(home: Path):
+    """Hold the registry: this process's threads, and every other process
+    (each `silkworm social` command is its own), wait while one reads,
+    checks and writes accounts.json."""
+    with _lock:
+        path = lock_path(home)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            os.close(fd)  # closing releases the flock
+
+
 def load(home: Path, repair: bool = False) -> dict:
     acc = jsonstore.load(accounts_path(home), default={}, strict=False, repair=repair)
     return acc if isinstance(acc, dict) else {}
@@ -176,7 +198,7 @@ def add(home: Path, acct_id: str, *, owner: str, handle: str = "", slots=None,
                             "slots": slots or ["17:00"], "daily_cap": daily_cap,
                             "min_gap_h": min_gap_h})
     creds = Path(creds or cred_dir(env))
-    with _lock:
+    with _registry(home):
         accounts = load(home, repair=True)
         if acct_id in accounts:
             raise Refused(f"{acct_id} already exists (use `account edit`)")
@@ -198,7 +220,7 @@ def edit(home: Path, acct_id: str, env=None, **fields) -> dict:
         changes["platform_account_id"] = ""
     if not changes:
         raise Refused("nothing to change")
-    with _lock:
+    with _registry(home):
         accounts = load(home, repair=True)
         if acct_id not in accounts:
             raise Refused(f"no account {acct_id}")
@@ -213,7 +235,7 @@ def disable(home: Path, acct_id: str, env=None) -> dict:
 
 
 def _record(home: Path, acct_id: str, **changes) -> None:
-    with _lock:
+    with _registry(home):
         accounts = load(home, repair=True)
         if acct_id in accounts:
             accounts[acct_id].update(changes)
@@ -451,27 +473,36 @@ def connect_youtube(home: Path, acct_id: str, *, http=http_json, browser=None, s
             raise Refused("Google gave no refresh token; remove Silkworm's access at "
                           "myaccount.google.com/permissions and run connect again")
         channel = my_channel(body["access_token"], http, api)
-        others = sorted(a for a, r in load(home).items()
-                        if a != acct_id and r.get("platform") == "youtube"
-                        and r.get("platform_account_id") == channel["id"])
-        if others:
-            raise Refused(f"that token is for channel {channel['id']} ({channel['title']}), "
-                          f"already recorded for {', '.join(others)}; nothing was written. "
-                          f"Run connect again and pick the other channel in Google's picker")
-        old = acct.get("platform_account_id") or ""
-        if old and old != channel["id"] and not replace:
-            raise Refused(f"{acct_id} was connected to channel {old}; this consent is for "
-                          f"{channel['id']} ({channel['title']}). Nothing was written; "
-                          f"pass --replace to switch it")
-        path = cred_path(acct_id, acct, creds)
-        _ensure_dir(path.parent)
-        at = now()
-        write_cred(path, {"refresh_token": body["refresh_token"], "channel_id": channel["id"],
-                          "channel_title": channel["title"], "obtained_at": at,
-                          "scope": body.get("scope", " ".join(SCOPES))})
-        _record(home, acct_id, platform_account_id=channel["id"], channel_title=channel["title"],
-                credentials=str(path), connected_at=at, last_refresh_ok=at,
-                last_refresh_error="", token_expires_at=None)
+        # The duplicate check, the token write and the record are one step
+        # under the registry lock: two connects at once cannot both record
+        # one channel, and the checks read the registry as it is now.
+        with _registry(home):
+            accounts = load(home, repair=True)
+            acct = accounts.get(acct_id)
+            if acct is None:
+                raise Refused(f"{acct_id} was removed while consent ran; nothing was written")
+            others = sorted(a for a, r in accounts.items()
+                            if a != acct_id and r.get("platform") == "youtube"
+                            and r.get("platform_account_id") == channel["id"])
+            if others:
+                raise Refused(f"that token is for channel {channel['id']} ({channel['title']}), "
+                              f"already recorded for {', '.join(others)}; nothing was written. "
+                              f"Run connect again and pick the other channel in Google's picker")
+            old = acct.get("platform_account_id") or ""
+            if old and old != channel["id"] and not replace:
+                raise Refused(f"{acct_id} was connected to channel {old}; this consent is for "
+                              f"{channel['id']} ({channel['title']}). Nothing was written; "
+                              f"pass --replace to switch it")
+            path = cred_path(acct_id, acct, creds)
+            _ensure_dir(path.parent)
+            at = now()
+            write_cred(path, {"refresh_token": body["refresh_token"], "channel_id": channel["id"],
+                              "channel_title": channel["title"], "obtained_at": at,
+                              "scope": body.get("scope", " ".join(SCOPES))})
+            acct.update(platform_account_id=channel["id"], channel_title=channel["title"],
+                        credentials=str(path), connected_at=at, last_refresh_ok=at,
+                        last_refresh_error="", token_expires_at=None)
+            _save(home, accounts)
         done = f"{acct_id} connected to channel {channel['id']} ({channel['title']}); token saved"
         say(scrub(done, known))
         return {"channel_id": channel["id"], "title": channel["title"],
