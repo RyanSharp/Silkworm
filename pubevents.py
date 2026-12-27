@@ -63,6 +63,12 @@ CONFIG = HERE / "publishing.toml"
 #: posts about trading performance bring financial-promotion rules).
 NEVER = frozenset({"trader"})
 
+#: How many applied event ids stories.json remembers. Only a re-emitted event
+#: needs the memory, and a source re-emits only what events.json still holds
+#: (Store.EVENTS_KEEP, 500) or what it sees again after a restart between the
+#: two saves, so a few times that bound is plenty and the file stops growing.
+APPLIED_KEEP = 2000
+
 # App Store states, by what they mean for a campaign. A state not listed
 # (PREPARE_FOR_SUBMISSION, READY_FOR_REVIEW, ...) means nothing yet.
 IN_REVIEW = ("WAITING_FOR_REVIEW", "IN_REVIEW")
@@ -312,6 +318,8 @@ def apply_events(state: dict, events, config: dict, now: float, campaigns=None) 
         project = ev.get("project") or ""
         done.add(ev["id"])
         applied.append(ev["id"])
+        if len(applied) > APPLIED_KEEP:
+            del applied[:-APPLIED_KEEP]
         if project in NEVER:
             log.warning("pubevents: dropped a %s event naming %s", ev.get("kind"), project)
             continue

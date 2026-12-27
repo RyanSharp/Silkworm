@@ -355,6 +355,26 @@ def test_announce_points_feed_the_next_whats_new():
           and "talking_points" not in state["stories"]["release:fathom:v11:1:announcement"]["facts"])
 
 
+def test_applied_event_ids_are_capped():
+    print("\npubevents: stories.json remembers a bounded number of applied ids")
+    check("the cap covers everything events.json can hold",
+          pubevents.APPLIED_KEEP >= pubevents.Store.EVENTS_KEEP)
+    n = pubevents.APPLIED_KEEP + 50
+    evs = [pubevents.event("announce", "fathom", float(i), {"sha": f"s{i}", "points": []},
+                           "announce", f"s{i}") for i in range(n)]
+    state = {}
+    pubevents.apply_events(state, evs[:10], CONFIG, 1.0)
+    keep = state["applied"]
+    pubevents.apply_events(state, evs, CONFIG, 2.0)
+    check("only the newest ids are kept, oldest dropped first",
+          state["applied"] == [e["id"] for e in evs[-pubevents.APPLIED_KEEP:]])
+    check("trimmed in place, so the state dict's list stays the one saved",
+          state["applied"] is keep)
+    before = copy.deepcopy(state)
+    pubevents.apply_events(state, evs[-pubevents.Store.EVENTS_KEEP:], CONFIG, 3.0)
+    check("re-emitting what events.json still holds changes nothing", state == before)
+
+
 def test_testflight_and_release_tags():
     print("\npubevents: TestFlight builds and !release tags")
     b = lambda bid, st: {"id": bid, "attributes": {"version": bid[-3:], "processingState": st}}  # noqa: E731
