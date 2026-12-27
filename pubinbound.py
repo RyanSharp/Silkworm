@@ -501,9 +501,14 @@ BUG_WORDS = re.compile(
     r"(?:won'?t|doesn'?t|does not|will not|can'?t|cannot) (?:load|open|start|launch|work)|"
     r"lost (?:my|all(?: my)?) (?:progress|data|levels?|coins|save)|black screen|"
     r"stuck (?:on|at) (?:the )?(?:loading|level)|glitch(?:es|ed|y)?|bug(?:s|gy)?)\b")
+# Phrases, not bare words: "press the link", "great rates" and "collab?" are
+# what spam says. The model's spam/abuse verdict also stands against these
+# (see overrides), so a keyword can't lift spam into the high-priority list.
 PRESS_WORDS = re.compile(
-    r"(?i)\b(?:press|journalist|reporter|publisher|rates|sponsor(?:s|ed|ship)?|"
-    r"collab(?:oration)?|partnership|media kit)\b")
+    r"(?i)\b(?:journalists?|reporters?|publishers?|editor at|"
+    r"press (?:inquiry|inquiries|enquiry|enquiries|release|kit|contact|coverage|pass)|"
+    r"media kit|rate card|(?:ad|advertising|sponsorship) rates|sponsorship|partnership|"
+    r"(?:writing|working on) (?:an?|my|our) (?:article|story|piece|feature|review))\b")
 MONEY_WORDS = re.compile(
     r"(?i)\b(?:refund(?:s|ed)?|charged?|purchases?|purchased|paid|payments?|"
     r"subscriptions?|billing|billed|money|price|cost)\b")
@@ -551,12 +556,13 @@ def parse_triage(out: str) -> dict | None:
 
 def overrides(item: dict, verdict: dict) -> dict:
     """Code over the model, after it: bug and press words force their labels
-    (a false positive costs one more card), money talk goes to you undrafted."""
+    (a false positive costs one more card), money talk goes to you undrafted.
+    Press words never overrule spam or abuse: spam borrows them to jump the queue."""
     text = item.get("text") or ""
     v = dict(verdict)
     if BUG_WORDS.search(text) and v["label"] != "bug":
         v.update(label="bug", by=f"keyword (model said {v['label']})")
-    elif PRESS_WORDS.search(text) and v["label"] not in ("bug", "press_or_business"):
+    elif PRESS_WORDS.search(text) and v["label"] not in ("bug", "press_or_business", "spam", "abuse"):
         v.update(label="press_or_business", by=f"keyword (model said {v['label']})")
     if v["label"] not in LABELS:                 # belt and braces: never stored
         v.update(label="other", by="fallback")

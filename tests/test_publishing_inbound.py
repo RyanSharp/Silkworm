@@ -205,6 +205,17 @@ def test_keyword_overrides():
     check("money talk is flagged for you, high", v["money"] and v["priority"] == "high", v)
     v = P.triage({"text": "won't load after the update"}, _model("spam"))
     check("even spam-labelled, a won't-load is a bug card", v["label"] == "bug", v)
+    v = P.triage({"text": "press the link for free coins"}, _model("spam"))
+    check("bare 'press' in spam stays spam, not high", v["label"] == "spam" and v["priority"] != "high", v)
+    v = P.triage({"text": "Best rates on followers, sponsorship deals, DM me"}, _model("spam"))
+    check("press-looking words can't lift spam to press", v["label"] == "spam" and v["priority"] != "high", v)
+    for text in ("press the button twice and it works", "great rates of new levels", "collab?"):
+        v = P.triage({"text": text}, _model("other"))
+        check(f"bare word in {text!r} forces nothing", v["label"] == "other", v)
+    for text in ("Press inquiry: can we talk about Fathom?", "What are your ad rates?",
+                 "I'm writing an article on puzzle games", "Our publisher would like a chat"):
+        v = P.triage({"text": text}, _model("question"))
+        check(f"press phrase in {text!r} still forces press", v["label"] == "press_or_business" and v["priority"] == "high", v)
 
 
 def _bug(cid, text, at=NOW, platform="youtube"):
