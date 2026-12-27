@@ -21,6 +21,9 @@ SECRETS = [
     re.compile(r"(?i)(bearer\s+)[^\s\"']+"),
     re.compile(r"\b(?:nodekey|mkey|discokey|nlpub|privkey):[0-9a-f]{8,}"),  # Tailscale keys
     re.compile(r"tskey-[A-Za-z0-9-]{8,}"),               # a Tailscale auth key
+    re.compile(r"ya29\.[A-Za-z0-9_-]{8,}"),              # a Google access token
+    re.compile(r"\b1//[A-Za-z0-9_-]{8,}"),               # a Google refresh token
+    re.compile(r"GOCSPX-[A-Za-z0-9_-]{8,}"),             # a Google OAuth client secret
     re.compile(r"(login\.tailscale\.com/a/)[A-Za-z0-9]+"),  # a login link
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)"),
 ]

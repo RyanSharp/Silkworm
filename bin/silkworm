@@ -70,6 +70,12 @@
                                     decline the waiting plan (nothing in it runs) and clear
                                     its card off the dashboard -- a stuck one included
     silkworm publish <project> on|off [--notes N]   push landings to origin, or stop
+    silkworm social account add|edit|disable|list   publishing accounts (docs/publishing.md);
+                                    changes only from your own terminal, never a turn
+    silkworm social connect youtube <account> [--no-browser] [--replace]
+                                    Google consent for one channel; saves its token
+    silkworm social status [--live] [--json]   per account: token set, channel matches,
+                                    last refresh (--live checks with Google); never a secret
     silkworm push [status|test|forget-all]  phone notifications: what is set up, send a
                                     test to every subscribed device, or drop them all
     silkworm deploy [--now] [--skip-tests] [--max-wait 2h]
@@ -3972,6 +3978,160 @@ def do_after_turn_detached(argv) -> int:
                               REPO, text, title="Silkworm deploy", thread=thread))
 
 
+def install_home(repo: Path = REPO, env=None) -> Path:
+    """The install whose state files a command reads: SILKWORM_HOME (the
+    bot's), else the main checkout this one belongs to -- a task worktree and
+    the pinned live checkout are both worktrees of it -- else this checkout."""
+    env = os.environ if env is None else env
+    if (env.get("SILKWORM_HOME") or "").strip():
+        return Path(env["SILKWORM_HOME"]).expanduser()
+    try:
+        r = subprocess.run(["git", "-C", str(repo), "rev-parse", "--path-format=absolute",
+                            "--git-common-dir"], capture_output=True, text=True, timeout=10)
+        if r.returncode == 0 and r.stdout.strip():
+            return Path(r.stdout.strip()).parent
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return repo
+
+
+SOCIAL_USAGE = """usage:
+  silkworm social account add <yt-name|bsky-name> --owner <studio|project> [--handle H]
+                              [--slots 17:00,19:00] [--daily-cap N] [--min-gap-h H]
+  silkworm social account edit <id> [--owner O] [--handle H] [--slots …] [--daily-cap N]
+                              [--min-gap-h H] [--enable|--disable] [--dry-run on|off] [--clear-channel]
+  silkworm social account disable <id>
+  silkworm social account list
+  silkworm social connect youtube <id> [--no-browser] [--replace]
+  silkworm social status [--live] [--json]"""
+
+
+def _social_opts(argv: list, flags: dict, switches: set) -> tuple[list, dict]:
+    """Positional args and option values; raises ValueError on anything unknown."""
+    pos, opts, i = [], {}, 0
+    while i < len(argv):
+        a = argv[i]
+        if a in switches:
+            opts[a] = True
+        elif a in flags:
+            if i + 1 >= len(argv):
+                raise ValueError(f"{a} needs a value")
+            opts[a] = argv[i + 1]
+            i += 1
+        elif a.startswith("--"):
+            raise ValueError(f"unknown option {a}")
+        else:
+            pos.append(a)
+        i += 1
+    return pos, opts
+
+
+def do_social(argv: list, *, home: Path | None = None, env=None, http=None, browser=None,
+              out=print) -> int:
+    """`silkworm social …`: the publishing accounts (publishing/accounts.py).
+
+    Changing an account, connecting one and `status --live` run only from the
+    owner's own terminal; `account list` and `status` only read, anywhere.
+    Nothing printed carries a secret. Exit 0 done, 1 refused, 2 usage."""
+    sys.path.insert(0, str(REPO))
+    from publishing import accounts as A
+    home = Path(home) if home else install_home(env=env)
+    sub = argv[0] if argv else ""
+    rest = argv[1:]
+    try:
+        if sub == "account" and rest[:1] == ["list"]:
+            rows = A.load(home)
+            if not rows:
+                out("no publishing accounts yet")
+            for aid, r in sorted(rows.items()):
+                out(f"{aid:<14} {r.get('platform', ''):<8} owner {r.get('owner', ''):<8} "
+                    f"handle {r.get('handle') or '-'}  "
+                    f"{'enabled' if r.get('enabled') else 'disabled'}, "
+                    f"{'dry run' if r.get('dry_run', True) else 'LIVE'}; slots "
+                    f"{','.join(r.get('slots') or [])}, cap {r.get('daily_cap')}/day, "
+                    f"gap {r.get('min_gap_h')} h; channel {r.get('platform_account_id') or '-'}")
+            return 0
+        if sub == "account" and rest[:1] in (["add"], ["edit"], ["disable"]):
+            what = rest[0]
+            pos, o = _social_opts(rest[1:], {"--owner", "--handle", "--slots", "--daily-cap",
+                                             "--min-gap-h", "--dry-run"},
+                                  {"--enable", "--disable", "--clear-channel"})
+            if len(pos) != 1:
+                raise ValueError("name exactly one account id")
+            aid = pos[0]
+            slots = o["--slots"].split(",") if "--slots" in o else None
+            if what == "add":
+                if "--owner" not in o:
+                    raise ValueError("add needs --owner studio|<project>")
+                if set(o) & {"--enable", "--disable", "--dry-run", "--clear-channel"}:
+                    raise ValueError("a new account starts disabled and in dry run; "
+                                     "change that with `account edit` once it is connected")
+                rec = A.add(home, aid, owner=o["--owner"], handle=o.get("--handle", ""),
+                            slots=slots, daily_cap=int(o.get("--daily-cap", 1)),
+                            min_gap_h=float(o.get("--min-gap-h", 4)), env=env)
+                out(f"added {aid} ({rec['platform']}, owner {rec['owner']}): disabled, dry run; "
+                    f"next: `silkworm social connect {rec['platform']} {aid}`")
+                return 0
+            if what == "disable":
+                if o:
+                    raise ValueError("disable takes only the account id")
+                A.disable(home, aid, env=env)
+                out(f"{aid} disabled")
+                return 0
+            if "--enable" in o and "--disable" in o:
+                raise ValueError("--enable or --disable, not both")
+            dry = o.get("--dry-run")
+            if dry is not None and dry not in ("on", "off"):
+                raise ValueError("--dry-run on|off")
+            rec = A.edit(home, aid, env=env, owner=o.get("--owner"), handle=o.get("--handle"),
+                         slots=slots,
+                         daily_cap=int(o["--daily-cap"]) if "--daily-cap" in o else None,
+                         min_gap_h=float(o["--min-gap-h"]) if "--min-gap-h" in o else None,
+                         enabled=True if "--enable" in o else (False if "--disable" in o else None),
+                         dry_run=None if dry is None else dry == "on",
+                         clear_channel="--clear-channel" in o)
+            out(f"{aid}: {'enabled' if rec.get('enabled') else 'disabled'}, "
+                f"{'dry run' if rec.get('dry_run', True) else 'LIVE'}")
+            return 0
+        if sub == "connect":
+            pos, o = _social_opts(rest, set(), {"--no-browser", "--replace"})
+            if len(pos) != 2:
+                raise ValueError("connect <platform> <account id>")
+            platform, aid = pos
+            if platform == "bluesky":
+                out("connecting Bluesky arrives with the poster (docs/publishing.md P1.4); "
+                    "for now just place the app password file (owner step 4)")
+                return 1
+            if platform != "youtube":
+                raise ValueError("connect youtube <account id>")
+            if browser is None and "--no-browser" not in o:
+                import webbrowser
+                browser = webbrowser.open
+            kw = {"http": http} if http else {}
+            A.connect_youtube(home, aid, browser=None if "--no-browser" in o else browser,
+                              say=out, env=env, replace="--replace" in o, **kw)
+            out("check it with `silkworm social status --live`")
+            return 0
+        if sub == "status":
+            _, o = _social_opts(rest, set(), {"--live", "--json"})
+            kw = {"http": http} if http else {}
+            rows = A.status(home, live="--live" in o, env=env, **kw)
+            if "--json" in o:
+                out(json.dumps(rows, indent=2))
+            else:
+                for line in A.render_status(rows):
+                    out(line)
+            return 0
+    except ValueError as e:
+        out(f"{e}\n{SOCIAL_USAGE}")
+        return 2
+    except A.Refused as e:
+        out(f"refused: {e}")
+        return 1
+    out(SOCIAL_USAGE)
+    return 2
+
+
 def do_launch(args: list[str]) -> None:
     cwd = os.getcwd()
     title_parts = []
@@ -4179,6 +4339,8 @@ def main() -> None:
         sys.exit(do_ops(args[1:]))                # args[0] is the subcommand
     elif cmd == "publish":
         sys.exit(do_publish(args[1:]))            # args[0] is the subcommand
+    elif cmd == "social":
+        sys.exit(do_social(args[1:]))
     elif cmd == "push":
         sys.exit(do_push(args[1:]))               # args[0] is the subcommand
     elif cmd == "health":

@@ -1025,6 +1025,12 @@ result is recorded in this doc's YouTube section: either two different
 channel ids under Personal mode, or the exact error and the fallback (External
 → Production) as a needs_user step. The task ends needs_input until the owner
 has run it.
+*Status 2026-12-26:* built (`publishing/accounts.py`, `silkworm social
+account|connect|status`, tests/test_publishing_accounts.py). Consent asks
+once for `youtube.upload`, `youtube.force-ssl` (pubinbound's comments) and
+`yt-analytics.readonly`. `status --live` refreshes each token and re-asks
+`channels.list`. The owner's connect run (steps 1–3, 5) is pending; its
+result goes here.
 
 **P1.2 Store, targets and cross-post rules, plus clip import.** Add
 `publishing/store.py`: pieces, posts and accounts on jsonstore (new paths
