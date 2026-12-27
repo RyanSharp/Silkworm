@@ -1182,8 +1182,7 @@ once a minute; the routes (`GET /api/docs`, `/api/doc`, `/api/doc/asset`,
 
 ## Publishing: release events and the Calendar
 
-Phase 2 of the publishing design (docs/publishing-v2.md §2.1, §2.2, §2.4 —
-the design doc lives on the research branch `silkworm/tsk_0d14eb7fc2`).
+Phase 2 of the publishing design (docs/publishing-v2.md §2.1, §2.2, §2.4).
 `pubevents.py` turns what Silkworm already reads into event records and
 release campaigns. **Nothing is posted, pushed or put on Needs you**: the
 beats are draft stubs for the content, approval and posting steps that later
@@ -1214,10 +1213,9 @@ phases build.
 
 ## Conversations: what people say back to our accounts
 
-Publishing v2 phase 5 (docs/publishing-v2.md §3, on the research branch
-`silkworm/tsk_0d14eb7fc2`). `pubinbound.py` reads comments, replies and
-mentions on every publishing account into `publishing/inbound.json`, labels
-each one, and files the bug reports. It posts, replies, likes and hides
+Publishing v2 phase 5 (docs/publishing-v2.md §3). `pubinbound.py` reads
+comments, replies and mentions on every publishing account into
+`publishing/inbound.json`, labels each one, and files the bug reports. It posts, replies, likes and hides
 nothing: drafted replies are phase 7.
 
 - **What is read, every 15 minutes:** YouTube comment threads on the

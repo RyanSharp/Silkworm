@@ -1,10 +1,10 @@
 """Publishing inbound: what people say back to our accounts.
 
-docs/publishing-v2.md §3 (on the research branch silkworm/tsk_0d14eb7fc2),
-phase 5: poll comments, replies and mentions on every connected account into
-an inbound store, label each one, and file the bug reports as proposals in
-the app's own project. Nothing here posts, replies, likes or moderates --
-drafted replies are phase 7, and every one of them will go past you.
+docs/publishing-v2.md §3, phase 5: poll comments, replies and mentions on
+every connected account into an inbound store, label each one, and file the
+bug reports as proposals in the app's own project. Nothing here posts,
+replies, likes or moderates -- drafted replies are phase 7, and every one of
+them will go past you.
 
 Three parts, each testable without a network or a model:
 
