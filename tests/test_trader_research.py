@@ -62,14 +62,26 @@ def test_research_reader():
         check("an unknown entry says so", R.entry(str(root), "NOPE", clock) == {
             "ok": False, "error": "no entry 'NOPE' in data/research/catalog.json"})
 
-        # The reports: trader's study docs by prefix, newest first, results
-        # before their pre-registration; nothing else in docs/.
+        # The reports: trader's dated docs, newest first, results before their
+        # pre-registration; nothing undated in docs/.
         (root / "docs" / "CLAUDE_notes.md").write_text("# not a study\n")
-        (root / "docs" / "quant_candidates_2026-10-25.md").write_text("# an older study, not listed\n")
+        (root / "docs" / "ml_console.md").write_text("# a design note, undated\n")
+        (root / "docs" / "notes_2026-12-28.txt").write_text("not markdown\n")
+        (root / "docs" / "linked_2026-12-29.md").symlink_to(root / "docs" / "CLAUDE_notes.md")
         reps = a["reports"] if False else R.reports(root)
         names = [r["name"] for r in reps]
         check("the reports are the study docs, each one", sorted(names) == sorted(
             p.name for p in (RESEARCH / "docs").glob("*.md")) and len(names) == 12, names)
+        # A new study listed by its dated name alone -- no code change.
+        new = root / "docs" / "halt_levers_ibkr_2026-12-28.md"
+        new.write_text("# Halt levers under IBKR costs\n")
+        (root / "docs" / "halt_levers_ibkr_prereg_2026-12-28.md").write_text("# Pre-registration\n")
+        later = R.reports(root)
+        check("a new dated study doc and its pre-registration appear without a code change",
+              [r["name"] for r in later][:2] == ["halt_levers_ibkr_2026-12-28.md", "halt_levers_ibkr_prereg_2026-12-28.md"]
+              and later[0]["title"] == "Halt levers under IBKR costs" and later[1]["kind"] == "pre-registration"
+              and R.report(str(root), "halt_levers_ibkr_2026-12-28.md")["ok"], [r["name"] for r in later][:3])
+        new.unlink(); (root / "docs" / "halt_levers_ibkr_prereg_2026-12-28.md").unlink()
         check("newest first", [r["date"] for r in reps] == sorted((r["date"] for r in reps), reverse=True))
         check("on one date the results come before their pre-registration",
               names.index("book_volscale_2026-11-27.md") < names.index("book_volscale_prereg_2026-11-27.md")
@@ -83,7 +95,8 @@ def test_research_reader():
               r["ok"] and r["text"] == (RESEARCH / "docs" / "research_digest_2026-11-29.md").read_text()
               and r["images"] == [f"research_digest_2026-11-29/{n}.png" for n in ("drawdown", "equity", "scatter", "sleeve_halt")])
         for bad in ("../data/research/catalog.json", "CLAUDE_notes.md", "/etc/passwd", ".hidden.md",
-                    "quant_candidates_2026-10-25.md", "", "docs/research_digest_2026-11-29.md"):
+                    "ml_console.md", "linked_2026-12-29.md", "notes_2026-12-28.txt", "",
+                    "docs/research_digest_2026-11-29.md"):
             if R.report(str(root), bad)["ok"]:
                 check(f"only listed docs are read ({bad!r})", False)
                 break

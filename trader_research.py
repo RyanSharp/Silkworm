@@ -30,9 +30,10 @@ from pathlib import Path
 CATALOG = "data/research/catalog.json"
 #: The schema this page reads (catalog.json's schema_version).
 SCHEMA = 1
-#: The study docs the Reports list shows: trader's docs/<prefix>*.md.
-REPORT_PREFIXES = ("quant_landscape", "eap_8k", "book_volscale", "gross_profitability",
-                   "residual_bhm", "research_digest", "halt_margin")
+#: The study docs the Reports list shows: every trader docs/*.md whose name
+#: carries a YYYY-MM-DD date (each study and its pre-registration is written
+#: that way), so a new study appears without a code change. Undated docs --
+#: schemas, design notes, CLAUDE.md -- are not reports.
 #: A study doc larger than this is refused rather than sent whole.
 MAX_REPORT_BYTES = 2 * 1024 * 1024
 MAX_CATALOG_BYTES = 64 * 1024 * 1024
@@ -44,6 +45,7 @@ ASSET_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
 CURVE_ARRAYS = ("dates", "growth", "drawdown", "rolling_sharpe_1y")
 
 _DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")
+_REPORT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\d{4}-\d{2}-\d{2}[A-Za-z0-9_.-]*\.md")
 _IMG = re.compile(r"!\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
 
 _lock = threading.Lock()
@@ -141,7 +143,7 @@ def reports(root: Path) -> list:
     except OSError:
         return []
     for n in names:
-        if not n.endswith(".md") or not n.startswith(REPORT_PREFIXES):
+        if not _REPORT.fullmatch(n):
             continue
         p = d / n
         try:
